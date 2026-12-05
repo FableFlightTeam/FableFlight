@@ -2393,6 +2393,16 @@ impl Renderer {
         #[cfg(any(windows, target_os = "linux"))]
         let mut xr_error: Option<String> = None;
 
+        let make_instance = |force_dx12: bool| {
+            let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+            if force_dx12 {
+                desc.backends = wgpu::Backends::DX12;
+            } else if let Some(b) = wgpu::Backends::from_env() {
+                desc.backends = b;
+            }
+            wgpu::Instance::new(desc)
+        };
+
         #[cfg(target_os = "linux")]
         let (instance, surface, adapter) = if vr_requested {
             match crate::vr::XrVulkanBootstrap::init() {
@@ -2405,7 +2415,7 @@ impl Renderer {
                     let msg = e.to_string();
                     log::error!("VR startup failed (falling back to desktop): {msg}");
                     xr_error = Some(msg);
-                    let inst = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+                    let inst = make_instance(false);
                     let surf = inst.create_surface(window.clone())?;
                     let adap = inst
                         .request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, force_fallback_adapter: false, compatible_surface: Some(&surf), ..Default::default() })
@@ -2414,7 +2424,7 @@ impl Renderer {
                 }
             }
         } else {
-            let inst = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+            let inst = make_instance(false);
             let surf = inst.create_surface(window.clone())?;
             let adap = inst
                 .request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, force_fallback_adapter: false, compatible_surface: Some(&surf), ..Default::default() })
@@ -2424,12 +2434,7 @@ impl Renderer {
 
         #[cfg(not(target_os = "linux"))]
         let (instance, surface, adapter) = {
-            let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
-            if vr_requested {
-                #[cfg(windows)]
-                { instance_desc.backends = wgpu::Backends::DX12; }
-            }
-            let inst = wgpu::Instance::new(instance_desc);
+            let inst = make_instance(cfg!(windows) && vr_requested);
             let surf = inst.create_surface(window.clone())?;
             let adap = inst
                 .request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, force_fallback_adapter: false, compatible_surface: Some(&surf), ..Default::default() })
@@ -2437,7 +2442,13 @@ impl Renderer {
             (inst, surf, adap)
         };
         let info = adapter.get_info();
-        log::info!("GPU: {} ({:?})", info.name, info.device_type);
+        let driver = format!("{} {}", info.driver, info.driver_info);
+        let driver = driver.trim();
+        if driver.is_empty() {
+            log::info!("GPU: {} ({:?}, {:?})", info.name, info.device_type, info.backend);
+        } else {
+            log::info!("GPU: {} ({:?}, {:?}, {driver})", info.name, info.device_type, info.backend);
+        }
         crate::progress::step("gpu");
         let integrated = info.device_type == wgpu::DeviceType::IntegratedGpu;
         let vram = vram_bytes(&adapter);
@@ -2615,24 +2626,33 @@ impl Renderer {
         let facade = include_str!("shaders/facade.wgsl");
         let sky = include_str!("shaders/sky.wgsl");
         let obj_src = format!("{}\n{}\n{}\n{}\n{}\n{}\n{}", include_str!("shaders/plane.wgsl"), crate::aircraft::b747::deck::strings_wgsl(), include_str!("shaders/deck747.wgsl"), include_str!("shaders/pit18.wgsl"), include_str!("shaders/deck650.wgsl"), include_str!("shaders/deck350.wgsl"), include_str!("shaders/skin320.wgsl"));
+        // Spawn a scoped shader/pipeline worker with a 16 MB stack: Rust's 2 MB
+        // default on Windows is tight for Naga / DXC / driver shader compilers.
+        fn spawn_shader<'scope, 'env, F, T>(s: &'scope std::thread::Scope<'scope, 'env>, name: &str, f: F) -> std::thread::ScopedJoinHandle<'scope, T>
+        where
+            F: FnOnce() -> T + Send + 'scope,
+            T: Send + 'scope,
+        {
+            std::thread::Builder::new().name(name.into()).stack_size(16 << 20).spawn_scoped(s, f).expect("spawn shader thread")
+        }
         // Compile shader modules in parallel across threads so startup does not block on one core.
         let (m_obj, (m_lut, m_atmlut, m_terrain, m_photo, m_build), (m_comp, m_cloud, m_post, m_psim, m_pdraw), (m_road, m_field, m_lights, m_tree, m_inst), (m_vol, m_ao, m_taa, m_precip, m_contrails, m_dres)) = std::thread::scope(|s| {
-            let t_obj = s.spawn(|| module("plane", &obj_src));
-            let t1 = s.spawn(|| (
+            let t_obj = spawn_shader(s, "shader plane", || module("plane", &obj_src));
+            let t1 = spawn_shader(s, "shader world", || (
                 module("lut", include_str!("shaders/lut.wgsl")),
                 module("atmlut", include_str!("shaders/atmlut.wgsl")),
                 module("terrain", include_str!("shaders/terrain.wgsl")),
                 module("photo", include_str!("shaders/photo.wgsl")),
                 module("buildings", &format!("{facade}\n{}", include_str!("shaders/buildings.wgsl"))),
             ));
-            let t2 = s.spawn(|| (
+            let t2 = spawn_shader(s, "shader sky", || (
                 module("composite", &crate::single_sample::for_samples(&format!("{sky}\n{}", include_str!("shaders/composite.wgsl")), msaa())),
                 module("clouds", &format!("{sky}\n{}", include_str!("shaders/clouds.wgsl"))),
                 module("post", include_str!("shaders/post.wgsl")),
                 module("psim", include_str!("shaders/particles_sim.wgsl")),
                 module("pdraw", include_str!("shaders/particles_draw.wgsl")),
             ));
-            let t3 = s.spawn(|| (
+            let t3 = spawn_shader(s, "shader misc", || (
                 module("roads", include_str!("shaders/roads.wgsl")),
                 module("airfield", include_str!("shaders/airfield.wgsl")),
                 module("lights", include_str!("shaders/lights.wgsl")),
@@ -3090,14 +3110,13 @@ impl Renderer {
         const A_BOLT: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
 
         crate::progress::step("shaders");
-        let (
-            (p_cshadow_in, p_cshadow_out, p_cshadow_in_plain, p_cshadow_out_plain, p_cshadow_mix, (p_ap_build, p_sky_build, p_cloud_refl, p_cloud_refl_plain), (p_comp_cls, p_comp_sky, p_comp_opaque, p_comp_glass, p_comp_water, p_comp_edge, p_composite, p_composite_edge), p_cloud, p_cloud_plain, p_cloud_classify, p_cloud_plain_cls, p_cloud_storm_cls, p_cloud_rain, p_cloud_temporal, p_cloud_apply),
-            (p_terrain, p_terrain_far, p_terrain_water, p_terrain_tess, p_terrain_cells, p_terrain_photo, p_terrain_tess_photo, p_terrain_cells_photo, p_build, p_build_whole, p_build_shadow, p_photo, p_skin, p_photo_shadow, p_photo_shadow_fast, p_photo_mask, p_water_top, p_shore_cover),
-            (p_road, p_field, p_lights, p_lamp_top, p_rain, p_bolt, p_veil, p_contrails, p_tree, imp, p_tree_near, p_tree_shadow, p_tree_shadow_fixed, p_card, p_inst, p_inst_shadow, p_scenery, p_scenery_shadow, p_wires),
-            (p_trans, p_ms, p_sky, p_gtao, p_ao_blur, p_taa, p_down, p_up, p_final, p_final_taa, p_blit, p_xr_blit, p_particles, p_psim, p_vol, p_dres),
-        ) = std::thread::scope(|s| {
-
-            let t_cloud = s.spawn(|| {
+        // AMD's Windows Vulkan driver (amdvlk64.dll) crashes with STATUS_ACCESS_VIOLATION
+        // (0xC0000005) during concurrent multi-threaded pipeline compilation on RDNA 4
+        // (RX 9060 XT / RX 9070, issue #130). Build pipelines sequentially there, or when
+        // FABLE_SERIAL_SHADERS=1 is set.
+        let serial_pipelines = (cfg!(windows) && info.vendor == 0x1002 && info.backend == wgpu::Backend::Vulkan)
+            || std::env::var("FABLE_SERIAL_SHADERS").is_ok_and(|v| v == "1");
+        let b_cloud = || {
                 let p_cshadow_in = full("cloud shadow", &pl0, &m_cloud, "fs_cshadow_in", CS_FMT, None);
                 let p_cshadow_out = full("cloud shadow", &pl0, &m_cloud, "fs_cshadow_out", CS_FMT, None);
                 let p_cshadow_in_plain = full("cloud shadow plain", &pl0, &m_cloud, "fs_cshadow_in_plain", CS_FMT, None);
@@ -3191,9 +3210,9 @@ impl Renderer {
                 let p_cloud_apply = full("cloud apply", &pl(&l_cloud_apply), &m_cloud, "fs_apply", HDR, Some(wgpu::BlendState { color: over, alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add } }));
                 crate::progress::step("shaders-part");
                 (p_cshadow_in, p_cshadow_out, p_cshadow_in_plain, p_cshadow_out_plain, p_cshadow_mix, (p_ap_build, p_sky_build, p_cloud_refl, p_cloud_refl_plain), (p_comp_cls, p_comp_sky, p_comp_opaque, p_comp_glass, p_comp_water, p_comp_edge, p_composite, p_composite_edge), p_cloud, p_cloud_plain, p_cloud_classify, p_cloud_plain_cls, p_cloud_storm_cls, p_cloud_rain, p_cloud_temporal, p_cloud_apply)
-            });
+        };
 
-            let t_world = s.spawn(|| {
+        let b_world = || {
                 let p_terrain = geom("terrain", Some(&l_tile), &m_terrain, &[vb(40, false, &A_TERRAIN)], 15);
                 let p_terrain_far = geom("terrain far", Some(&l_tile), &m_terrain, &[vb(40, false, &A_TERRAIN)], 19);
                 let p_terrain_water = geom("terrain water", Some(&l_tile), &m_terrain, &[vb(40, false, &A_TERRAIN)], 20);
@@ -3245,9 +3264,9 @@ impl Renderer {
                 });
                 crate::progress::step("shaders-part");
                 (p_terrain, p_terrain_far, p_terrain_water, p_terrain_tess, p_terrain_cells, p_terrain_photo, p_terrain_tess_photo, p_terrain_cells_photo, p_build, p_build_whole, p_build_shadow, p_photo, p_skin, p_photo_shadow, p_photo_shadow_fast, p_photo_mask, p_water_top, p_shore_cover)
-            });
+        };
 
-            let t_misc = s.spawn(|| {
+        let b_misc = || {
                 let p_road = geom("road", Some(&l_tileu), &m_road, &[vb(32, false, &A_ROAD)], 2);
                 let p_field = geom("airfield", Some(&l_tileu), &m_field, &[vb(56, false, &A_AIR)], 2);
                 let p_lights = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -3359,8 +3378,9 @@ impl Renderer {
                 let p_wires = geom("wires", None, &m_wires, &[vb(48, true, &A_WIRE)], 0);
                 crate::progress::step("shaders-part");
                 (p_road, p_field, p_lights, p_lamp_top, p_rain, p_bolt, p_veil, p_contrails, p_tree, imp, p_tree_near, p_tree_shadow, p_tree_shadow_fixed, p_card, p_inst, p_inst_shadow, p_scenery, p_scenery_shadow, p_wires)
-            });
+        };
 
+        let b_post = || {
             let p_trans = full("trans", &pl0, &m_lut, "fs_trans", HDR, None);
             let p_ms = full("ms", &pl0, &m_lut, "fs_ms", HDR, None);
             let p_sky = full("sky", &pl0, &m_lut, "fs_sky", HDR, None);
@@ -3404,13 +3424,25 @@ impl Renderer {
                 cache: None,
             });
             crate::progress::step("shaders-part");
-            (
-                t_cloud.join().unwrap(),
-                t_world.join().unwrap(),
-                t_misc.join().unwrap(),
-                (p_trans, p_ms, p_sky, p_gtao, p_ao_blur, p_taa, p_down, p_up, p_final, p_final_taa, p_blit, p_xr_blit, p_particles, p_psim, p_vol, p_dres),
-            )
-        });
+            (p_trans, p_ms, p_sky, p_gtao, p_ao_blur, p_taa, p_down, p_up, p_final, p_final_taa, p_blit, p_xr_blit, p_particles, p_psim, p_vol, p_dres)
+        };
+        let (
+            (p_cshadow_in, p_cshadow_out, p_cshadow_in_plain, p_cshadow_out_plain, p_cshadow_mix, (p_ap_build, p_sky_build, p_cloud_refl, p_cloud_refl_plain), (p_comp_cls, p_comp_sky, p_comp_opaque, p_comp_glass, p_comp_water, p_comp_edge, p_composite, p_composite_edge), p_cloud, p_cloud_plain, p_cloud_classify, p_cloud_plain_cls, p_cloud_storm_cls, p_cloud_rain, p_cloud_temporal, p_cloud_apply),
+            (p_terrain, p_terrain_far, p_terrain_water, p_terrain_tess, p_terrain_cells, p_terrain_photo, p_terrain_tess_photo, p_terrain_cells_photo, p_build, p_build_whole, p_build_shadow, p_photo, p_skin, p_photo_shadow, p_photo_shadow_fast, p_photo_mask, p_water_top, p_shore_cover),
+            (p_road, p_field, p_lights, p_lamp_top, p_rain, p_bolt, p_veil, p_contrails, p_tree, imp, p_tree_near, p_tree_shadow, p_tree_shadow_fixed, p_card, p_inst, p_inst_shadow, p_scenery, p_scenery_shadow, p_wires),
+            (p_trans, p_ms, p_sky, p_gtao, p_ao_blur, p_taa, p_down, p_up, p_final, p_final_taa, p_blit, p_xr_blit, p_particles, p_psim, p_vol, p_dres),
+        ) = if serial_pipelines {
+            log::info!("compiling pipelines sequentially");
+            (b_cloud(), b_world(), b_misc(), b_post())
+        } else {
+            std::thread::scope(|s| {
+                let t_cloud = spawn_shader(s, "pipelines cloud", b_cloud);
+                let t_world = spawn_shader(s, "pipelines world", b_world);
+                let t_misc = spawn_shader(s, "pipelines misc", b_misc);
+                let post = b_post();
+                (t_cloud.join().unwrap(), t_world.join().unwrap(), t_misc.join().unwrap(), post)
+            })
+        };
         // Smoke and steam plumes (smoke.rs): blended over the scene like the contrails.
         let l_smoke = layout(
             "smoke",

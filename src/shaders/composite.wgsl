@@ -29,9 +29,11 @@ const CLS_SKY: u32 = 14u;
 
 const CREFL_S: f32 = 20000.0;
 
-@vertex fn vs_cls(@builtin(vertex_index) i: u32, @builtin(instance_index) inst: u32) -> FsIn {
+struct ClsFsIn { @invariant @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+
+@vertex fn vs_cls(@builtin(vertex_index) i: u32, @builtin(instance_index) inst: u32) -> ClsFsIn {
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
-  return FsIn(vec4f(p * 2.0 - 1.0, f32(inst) / 15.0, 1.0), vec2f(p.x, 1.0 - p.y));
+  return ClsFsIn(vec4f(p * 2.0 - 1.0, f32(inst) / 15.0, 1.0), vec2f(p.x, 1.0 - p.y));
 }
 
 // Lookup precomputed reflected cloud premultiplied radiance (.rgb) and cover (.a).
