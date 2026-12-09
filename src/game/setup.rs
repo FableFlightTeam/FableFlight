@@ -261,8 +261,8 @@ impl Game {
             gkey: src.google.key(), gkey_show: false, gm_logo: None, stills: std::collections::HashMap::new(), window, r, world, src, spec, model, piece_mesh, group_mesh, piece_cut, piece_inner, piece_cockpit_glass, group_pivots, hangar: Vec::new(), building: Vec::new(), crashed: false, crash: None, crash_real: 0.0, egui_ctx, egui_state, keys: HashSet::new(), drag: false, lean_drag: None, last_cursor: None,
             minimap: minimap::Minimap::new(&prefs),
             cam_yaw: cy.to_radians(), cam_pitch: cp, cam_dist: cd, cam_mode: start_cam_mode, view_before_tail: 0, cam_pos, cam_dir: -plane.forward(), cam_look: plane.pos, orbit: 0.0, cam_rise: 0.0, cam_clear_t: 0.0, cam_ang: None, cam_hold: 0.0,
-            utc: (args.hour - lon / 15.0).rem_euclid(24.0), doy: args.day.unwrap_or(doy), wx, time: 0.0, real: 0.0, last: Instant::now(), acc: 0.0, wave_off: DVec2::ZERO, shore: shore::Shore::default(), ocean_off: DVec2::ZERO, prev_cam: cam_pos, prev_vp: [[0.0; 4]; 4], gfx, gfx_applied: None, shown_at: 0, dyn_k: 1.0, dyn_ms: 0.0, dyn_seen: 0, dyn_skip: 0, dyn_t: 0.0, gfx_eff: gfx, dynq: dynamic::Dynamic::default(), storms_seen: false, topple_buildings: prefs.topple_buildings, atc_voices: prefs.atc_voices, atc_mic: prefs.atc_mic.clone(), casc_keep: [([[0.0; 4]; 4], DVec3::ZERO); 2], casc_ok: 0, casc_res: 0, dyn_cli: args.dynamic.is_some(), prev_plane: Mat4::IDENTITY, plane_box, lamps,
-            frame: 0, fps: 60.0, fps_log: (args.fps_log, Instant::now(), 0, 0.0), paused: false, show_help: false, show_hud: !args.no_hud && prefs.show_hud, hud_cockpit: prefs.hud_cockpit, path_marker: prefs.path_marker, fullscreen: prefs.fullscreen, plan: flightplan::Plan::new(), mouse_yoke: false, yoke: (0.0, 0.0), yoke_thr: 0.0, planner: Default::default(), ap_bar_on: false, warp: 1, ap_alt_seen: (0.0, 0.0), ils_auto: None, prefs_simbrief: prefs.simbrief.clone(), profile: profile::Profile::load(), toasts: Vec::new(), pilot_tab: 0, activity_tab: 0, arcade: args.arcade || prefs.arcade, auto_trim: prefs.auto_trim, goto_open: false, goto_text: String::new(), goto_rx: None,
+            utc: (args.hour - lon / 15.0).rem_euclid(24.0), doy: args.day.unwrap_or(doy), wx, time: 0.0, real: 0.0, last: Instant::now(), acc: 0.0, wave_off: DVec2::ZERO, shore: shore::Shore::default(), ocean_off: DVec2::ZERO, prev_cam: cam_pos, prev_vp: [[0.0; 4]; 4], gfx, display: args.display_settings(), x11: args.x11, view_cx: 0.5, span_tries: if args.display_settings().mode == display::Mode::Span { 10 } else { 0 }, gfx_applied: None, shown_at: 0, dyn_k: 1.0, dyn_ms: 0.0, dyn_seen: 0, dyn_skip: 0, dyn_t: 0.0, gfx_eff: gfx, dynq: dynamic::Dynamic::default(), storms_seen: false, topple_buildings: prefs.topple_buildings, atc_voices: prefs.atc_voices, atc_mic: prefs.atc_mic.clone(), casc_keep: [([[0.0; 4]; 4], DVec3::ZERO); 2], casc_ok: 0, casc_res: 0, dyn_cli: args.dynamic.is_some(), prev_plane: Mat4::IDENTITY, plane_box, lamps,
+            frame: 0, fps: 60.0, fps_log: (args.fps_log, Instant::now(), 0, 0.0), paused: false, show_help: false, show_hud: !args.no_hud && prefs.show_hud, hud_cockpit: prefs.hud_cockpit, path_marker: prefs.path_marker, fullscreen: display::Display::load().mode != display::Mode::Windowed, plan: flightplan::Plan::new(), mouse_yoke: false, yoke: (0.0, 0.0), yoke_thr: 0.0, planner: Default::default(), ap_bar_on: false, warp: 1, ap_alt_seen: (0.0, 0.0), ils_auto: None, prefs_simbrief: prefs.simbrief.clone(), profile: profile::Profile::load(), toasts: Vec::new(), pilot_tab: 0, activity_tab: 0, arcade: args.arcade || prefs.arcade, auto_trim: prefs.auto_trim, goto_open: false, goto_text: String::new(), goto_rx: None,
             status, status_until: 8.0, shots: args.shots.clone(), crash_at: args.crash_at, boost_at: args.boost_at, stage_at: args.stage_at, engines: args.engines, hold: args.hold, gilrs: open_gamepads(), pad: Controls::default(), pad_id: None, pad_fixed: Vec::new(), pad_events: Vec::new(), pad_step: None, pad_skip: None, pad_rep: None, pad_home: false, pad_home_age: 0, vcursor: false, vcursor_hold: None, pad_script: pad_script_from_env(), pad_y: false, pad_y_combo: false, pad_held: Vec::new(), pad_note: (String::new(), 0.0), pad_aim: false, pad_live: None, ap: autopilot::Autopilot::default(), ap_off_t: -100.0, ap_script: args.ap_script.clone(), cam_home: (cy.to_radians(), cp), rng: crash::Rng(secs.to_bits() | 1),
             audio: if args.record.is_some() { Some(audio::Audio::offline()) } else if args.mute { None } else { audio::Audio::new() },
             record: args.record.clone(), rec_audio: Vec::new(), rec_n: 0, rec_t0: Instant::now(), sound_on: prefs.sound_on, volume: prefs.volume, effects_volume: prefs.effects_volume, music_volume: prefs.music_volume, snow: args.snow.unwrap_or(prefs.snow), info_open: args.weather_panel, radial: Default::default(), info_page: if args.weather_panel { menu::Page::Weather } else { menu::Page::Flight }, pause_open: false, pause_page: menu::Page::Game, flight: None, logbook: flightlog::Logbook::load(), challenge: None, challenge_records: challenge::Records::load(), pending_challenge: args.challenge.as_deref().and_then(challenge::by_id), pending_mission: args.mission.as_deref().and_then(missions::by_id), logbook_saves: !std::env::args().any(|a| a == "--headless" || a == "--shot" || a == "--record" || a == "--bench"), pause_at: args.pause_menu, radial_at: args.flight_menu, settings_sec: args.settings.unwrap_or(settings_ui::Section::General), settings_find: String::new(), look_sens: prefs.look_sens, vr, invert_look_cockpit: prefs.invert_look_cockpit, invert_look_outside_x: prefs.invert_look_outside_x, invert_look_outside_y: prefs.invert_look_outside_y, head: cockpit::Head::new(cy.to_radians(), cp), cockpit_fov: args.fov.unwrap_or(prefs.cockpit_fov).clamp(30.0, 90.0), head_live: false, warn: audio::Warn::default(), warn_t: [-10.0; 4], flt_t0: std::cell::Cell::new(-1.0), fu_ref: std::cell::Cell::new(-1.0),
@@ -580,14 +580,13 @@ impl Game {
         self.menu.payload.map(|f| f * most).unwrap_or(usual)
     }
 
-    /// toggles full screen.
-    pub(crate) fn toggle_fullscreen(&mut self) {
-        self.set_fullscreen(self.window.fullscreen().is_none());
-    }
-
+    /// The full-screen switch (Settings, General): full screen as last
+    /// chosen (one monitor or all of them), or a window.
     pub(crate) fn set_fullscreen(&mut self, on: bool) {
-        self.window.set_fullscreen(on.then_some(winit::window::Fullscreen::Borderless(None)));
-        self.fullscreen = on;
+        if on != (self.display.mode != display::Mode::Windowed) {
+            self.display.toggle();
+            self.set_display();
+        }
     }
 
     /// The settings worth keeping, as they are now.
@@ -678,6 +677,122 @@ impl Game {
             self.dyn_t = self.real;
             self.dyn_skip = 8;
             self.dyn_ms = 0.0;
+        }
+    }
+
+    /// Puts the window as `display` says, keeps the choice, and says when
+    /// spanning the monitors needs a restart (Wayland, see display.rs).
+    pub(crate) fn set_display(&mut self) {
+        self.display.apply(&self.window);
+        // (settings.json keeps the full-screen switch in step.)
+        self.fullscreen = self.display.mode != display::Mode::Windowed;
+        self.span_tries = if self.display.mode == display::Mode::Span { 10 } else { 0 };
+        self.display.save();
+        if self.display.mode == display::Mode::Span && !self.x11 && std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            self.status = t!("display.restart_wayland").into();
+            self.status_until = self.real + 6.0;
+        }
+    }
+
+    /// Settings, Graphics, Screens: window, full screen (which monitor) or
+    /// one view across several monitors (display.rs).
+    pub(crate) fn display_settings(&mut self, ui: &mut egui::Ui) {
+        use display::Mode;
+        use egui::RichText;
+        use settings_ui::row;
+        let before = self.display.clone();
+        row(ui, t!("display.window"), t!("display.f11_switches"), |ui| {
+            menu::segments(ui, |ui| {
+                menu::seg(ui, &mut self.display.mode, Mode::Windowed, t!("display.window"));
+                menu::seg(ui, &mut self.display.mode, Mode::Fullscreen, t!("display.full_screen"));
+                menu::seg(ui, &mut self.display.mode, Mode::Span, t!("display.all_screens"));
+            });
+        });
+        if self.display.mode != Mode::Windowed {
+            self.display.last_full = self.display.mode;
+        }
+        let monitors = display::Display::monitors(&self.window);
+        if self.display.mode == Mode::Fullscreen && monitors.len() > 1 {
+            let cur = self.display.monitor.clone();
+            let shown = monitors.iter().find(|(n, _)| Some(n) == cur.as_ref()).map(|m| m.1.clone()).unwrap_or_else(|| t!("display.this_screen").into());
+            row(ui, t!("display.screen"), "", |ui| {
+                egui::ComboBox::from_id_salt("monitor").selected_text(shown).width(240.0).show_ui(ui, |ui| {
+                    if ui.selectable_label(cur.is_none(), t!("display.this_screen")).clicked() {
+                        self.display.monitor = None;
+                    }
+                    for (n, label) in &monitors {
+                        if ui.selectable_label(cur.as_ref() == Some(n), label).clicked() {
+                            self.display.monitor = Some(n.clone());
+                        }
+                    }
+                });
+            });
+        }
+        if self.display.mode == Mode::Span {
+            // The monitors as the system lays them out: click one to take it in or leave it out.
+            let screens = display::layout(self.window.available_monitors());
+            let chosen = self.display.chosen(&screens);
+            let size = display::span_box(&self.display.chosen(&screens)).map(|(_, s)| format!("{} · {}×{}", i18n::plural(chosen.len() as u64, "display.screens_n"), s.width, s.height)).unwrap_or_default();
+            row(ui, t!("display.screens_used"), &size, |ui| {
+                let Some((bp, bs)) = display::span_box(&screens) else { return };
+                let k = (260.0 / bs.width as f32).min(110.0 / bs.height as f32);
+                let (area, _) = ui.allocate_exact_size(egui::vec2(bs.width as f32 * k, bs.height as f32 * k), egui::Sense::hover());
+                let mut toggle: Option<String> = None;
+                for sc in &screens {
+                    let r = egui::Rect::from_min_size(area.min + egui::vec2((sc.x - bp.x) as f32 * k, (sc.y - bp.y) as f32 * k), egui::vec2(sc.w as f32 * k, sc.h as f32 * k)).shrink(2.0);
+                    let resp = ui.interact(r, egui::Id::unique(("screen", &sc.name)), egui::Sense::click());
+                    let on = chosen.contains(sc);
+                    let p = ui.painter();
+                    p.rect_filled(r, 4.0, if on { menu::ACCENT.gamma_multiply(0.35) } else { egui::Color32::from_gray(40) });
+                    p.rect_stroke(r, 4.0, egui::Stroke::new(if resp.hovered() { 2.0 } else { 1.0 }, if on { menu::ACCENT } else { egui::Color32::from_gray(110) }), egui::StrokeKind::Inside);
+                    p.text(r.center(), egui::Align2::CENTER_CENTER, &sc.name, egui::FontId::proportional(11.0), egui::Color32::WHITE);
+                    if resp.clicked() {
+                        toggle = Some(sc.name.clone());
+                    }
+                }
+                if let Some(n) = toggle {
+                    let mut set: Vec<String> = chosen.iter().map(|c| c.name.clone()).collect();
+                    if let Some(i) = set.iter().position(|x| *x == n) {
+                        // (At least one stays.)
+                        if set.len() > 1 {
+                            set.remove(i);
+                        }
+                    } else {
+                        set.push(n);
+                    }
+                    self.display.screens = if set.len() == screens.len() { Vec::new() } else { set };
+                }
+            });
+            if chosen.len() > 1 {
+                let names: Vec<String> = chosen.iter().map(|c| c.name.clone()).collect();
+                let cur = self.display.ui_screen.clone().filter(|n| names.contains(n));
+                row(ui, t!("display.menus_and_instruments"), t!("display.the_screen_they_are_on"), |ui| {
+                    egui::ComboBox::from_id_salt("ui_screen").selected_text(cur.clone().unwrap_or_else(|| t!("display.the_main_screen").into())).show_ui(ui, |ui| {
+                        if ui.selectable_label(cur.is_none(), t!("display.the_main_screen")).clicked() {
+                            self.display.ui_screen = None;
+                        }
+                        for n in &names {
+                            if ui.selectable_label(cur.as_ref() == Some(n), n).clicked() {
+                                self.display.ui_screen = Some(n.clone());
+                            }
+                        }
+                    });
+                });
+                row(ui, t!("display.view_straight_ahead"), t!("display.on_that_screen"), |ui| {
+                    menu::switch(ui, &mut self.display.centre_on_ui);
+                });
+            }
+            row(ui, t!("display.widest_view"), t!("display.keeps_a_wide_view"), |ui| {
+                ui.add(egui::Slider::new(&mut self.display.wide_hfov, 70.0..=150.0).suffix("°").fixed_decimals(0));
+            });
+            ui.label(RichText::new(t!("display.span_note")).size(11.5).color(menu::DIM));
+        }
+        if self.display != before {
+            if self.display.mode != before.mode || self.display.monitor != before.monitor || self.display.screens != before.screens {
+                self.set_display();
+            } else {
+                self.display.save();
+            }
         }
     }
 

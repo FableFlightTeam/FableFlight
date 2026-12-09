@@ -133,6 +133,7 @@ cargo run --release
 | Option | Effect |
 | :-- | :-- |
 | `--windowed` | Start in a window |
+| `--display span` | One view across several monitors (`windowed`, `fullscreen`: one screen) |
 | `--graphics very-low` | Lowest graphics preset |
 | `--offline` | Fly with cached data only |
 | `--mute` | Start with sound off |
@@ -152,6 +153,14 @@ Run `fablegame --help` for everything else.
 | Linux | `~/.config/fablegame/` | `~/.cache/fablegame/` |
 | macOS | `~/Library/Application Support/fablegame/` | `~/Library/Caches/fablegame/` |
 | Windows | `%APPDATA%\fablegame\` | `%LOCALAPPDATA%\fablegame\` |
+
+</details>
+
+<details>
+<summary><b>Several monitors</b></summary>
+<br>
+
+**Settings > Graphics > Screens** picks a window, full screen on one monitor, or **All screens**: one view across several monitors as the system lays them out. A small map of the monitors takes each one in or out. Menus and instruments stay on one screen, and **Widest view** keeps a very wide view from bending at the edges. `F11` switches between the window and the last full-screen choice. On Wayland, All screens runs through XWayland: restart the game after choosing it.
 
 </details>
 

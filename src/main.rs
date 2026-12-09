@@ -39,6 +39,7 @@ mod pilot;
 mod widgets;
 mod cars;
 mod crash;
+mod display;
 mod damage;
 mod destruct;
 mod fetch;
@@ -630,6 +631,15 @@ struct Game {
     /// graphics settings (the pause menu's Graphics page; taa toggles with F2),
     /// and what was last handed to the renderer and world
     gfx: graphics::Graphics,
+    /// window, full screen or across the monitors (display.rs)
+    display: display::Display,
+    /// the game runs through X11 (XWayland), so the window can span the monitors
+    x11: bool,
+    /// where the middle of the view is, across the window (0..1; 0.5 but
+    /// across several monitors, where it is on the menus' screen)
+    view_cx: f64,
+    /// put the window over the chosen monitors (X11) once it is up: tries left
+    span_tries: u32,
     gfx_applied: Option<graphics::Graphics>,
     /// what is drawn with: `gfx`, or below it under dynamic quality (dynamic.rs)
     gfx_eff: graphics::Graphics,
@@ -1268,7 +1278,8 @@ fn main() -> anyhow::Result<()> {
     // Downloaded JSBSim aircraft join the list before `--aircraft` is read.
     hangar::load_installed();
     custom::load_all();
-    let args = parse_args();
+    #[allow(unused_mut)]
+    let mut args = parse_args();
     if args.find_storms {
         let cache = dirs::cache_dir().unwrap_or_else(|| PathBuf::from(".")).join("fablegame");
         match livewx::find_storms(&fetch::Fetcher::new(cache, false)) {
@@ -1287,6 +1298,17 @@ fn main() -> anyhow::Result<()> {
     i18n::set_lang(args.lang.or(settings::Settings::load().lang).unwrap_or_else(i18n::Lang::detect));
     // gamemode while we fly, if installed.
     let _gamemode = gamemode::GameMode::request();
+    // Spanning the monitors takes X11 (XWayland) on a Wayland desktop: display.rs.
+    #[cfg(target_os = "linux")]
+    let el = if display::wants_x11(&args.display_settings()) {
+        use winit::platform::x11::EventLoopBuilderExtX11;
+        args.x11 = true;
+        log::info!("display: across all monitors, through X11");
+        EventLoop::builder().with_x11().build()?
+    } else {
+        EventLoop::new()?
+    };
+    #[cfg(not(target_os = "linux"))]
     let el = EventLoop::new()?;
     el.set_control_flow(ControlFlow::Poll);
     el.run_app(&mut App { args, game: None, frame_pacer: frame_pacer::FramePacer::default() })?;

@@ -788,7 +788,7 @@ impl Game {
             } else {
                 self.choose_airport(i);
             }
-        } else if let Some((lat, lon)) = self.menu.pick_at(x, y, w, h, 60f64.to_radians()) {
+        } else if let Some((lat, lon)) = self.menu.pick_at(x, y, w, h, 60f64.to_radians(), self.view_cx) {
             let double = self.real - self.last_click < 0.45;
             self.last_click = self.real;
             if double && self.menu.pick.is_some() {
@@ -890,7 +890,7 @@ impl Game {
     pub(crate) fn plan_add_at(&mut self, x: f64, y: f64, w: f64, h: f64, r: f64) {
         if let Some(i) = self.menu.marker_near(x, y, r) {
             self.plan.push(flightplan::Waypoint::airport(i));
-        } else if let Some((lat, lon)) = self.menu.pick_at(x, y, w, h, 60f64.to_radians()) {
+        } else if let Some((lat, lon)) = self.menu.pick_at(x, y, w, h, 60f64.to_radians(), self.view_cx) {
             self.plan.push_point(lat, lon);
         }
     }
@@ -899,14 +899,15 @@ impl Game {
     pub(crate) fn pad_pick_centre(&mut self) {
         let size = self.window.inner_size();
         let (w, h) = (size.width.max(1) as f64, size.height.max(1) as f64);
+        let cx = w * self.view_cx;
         if self.planner.open && self.planner.pick_on_globe {
-            self.plan_add_at(w * 0.5, h * 0.5, w, h, 28.0 * self.egui_ctx.pixels_per_point() as f64);
+            self.plan_add_at(cx, h * 0.5, w, h, 28.0 * self.egui_ctx.pixels_per_point() as f64);
             return;
         }
-        let near = self.menu.marker_near(w * 0.5, h * 0.5, 28.0 * self.egui_ctx.pixels_per_point() as f64);
+        let near = self.menu.marker_near(cx, h * 0.5, 28.0 * self.egui_ctx.pixels_per_point() as f64);
         if let Some(i) = near {
             self.choose_airport(i);
-        } else if let Some((lat, lon)) = self.menu.pick_at(w * 0.5, h * 0.5, w, h, 60f64.to_radians()) {
+        } else if let Some((lat, lon)) = self.menu.pick_at(cx, h * 0.5, w, h, 60f64.to_radians(), self.view_cx) {
             self.pick(lat, lon);
         }
     }
@@ -914,7 +915,8 @@ impl Game {
     pub(crate) fn key(&mut self, code: KeyCode) {
         let alt = self.egui_ctx.input(|i| i.modifiers.alt);
         if code == KeyCode::F11 || (alt && matches!(code, KeyCode::Enter | KeyCode::NumpadEnter)) {
-            self.toggle_fullscreen();
+            self.display.toggle();
+            self.set_display();
             return;
         }
         if self.mode == Mode::Menu {
@@ -1178,8 +1180,48 @@ impl Game {
             o.input_options.max_click_dist = max_click_dist;
             o.input_options.max_click_duration = max_click_duration;
         });
-        raw
+        // Across several monitors, the menus and instruments keep to one of
+        // them (else they sit across the gap between screens): egui lays out
+        // in what it takes for the screen less its "safe area".
+        if let Some(r) = self.ui_screen_rect() {
+            let ppp = self.window.scale_factor() as f32;
+            let s = self.window.inner_size();
+            let (w, h) = (s.width as f32, s.height as f32);
+            raw.safe_area_insets = Some(egui::SafeAreaInsets(egui::epaint::MarginF32 { left: r.0 / ppp, top: r.1 / ppp, right: (w - r.0 - r.2) / ppp, bottom: (h - r.1 - r.3) / ppp }));
+        }        raw
     }
+
+    /// Across several monitors: where the interface goes in the window
+    /// (x, y, width, height in pixels): the chosen screen, else the system's
+    /// main one if it is spanned, else the first spanned.
+    /// Where the middle of the view goes, across the window (0..1).
+    pub(crate) fn view_centre(&self, in_menu: bool) -> f64 {
+        if !(in_menu || self.display.centre_on_ui) {
+            return 0.5;
+        }
+        let w = self.window.inner_size().width.max(1) as f64;
+        self.ui_screen_rect().map_or(0.5, |r| ((r.0 + r.2 * 0.5) as f64 / w).clamp(0.0, 1.0))
+    }
+
+    pub(crate) fn ui_screen_rect(&self) -> Option<(f32, f32, f32, f32)> {
+        if self.display.mode != display::Mode::Span {
+            return None;
+        }
+        let all = display::layout(self.window.available_monitors());
+        let chosen = self.display.chosen(&all);
+        if chosen.len() < 2 {
+            return None;
+        }
+        let (origin, _) = display::span_box(&chosen)?;
+        let primary = self.window.primary_monitor().and_then(|m| m.name());
+        let ui = chosen
+            .iter()
+            .find(|c| Some(&c.name) == self.display.ui_screen.as_ref())
+            .or_else(|| chosen.iter().find(|c| Some(&c.name) == primary.as_ref()))
+            .or_else(|| chosen.first())?;
+        Some(((ui.x - origin.x) as f32, (ui.y - origin.y) as f32, ui.w as f32, ui.h as f32))
+    }
+
 
     /// At the start of a UI pass: the d-pad's move, by the last pass's layout.
     /// Text boxes are passed over: a pad cannot type. (A widget only shows
