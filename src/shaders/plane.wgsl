@@ -3096,12 +3096,13 @@ struct Water { h: f32, g: vec2f, cov: f32, f: f32 };
 // fast one smears over a frame), taper narrows it behind into a tail, k
 // flattens it (a film-thin streak), fade is the share of the frame it is
 // there for (a smeared drop only passes over a point for part of it).
-fn rain_cap(w: ptr<function, Water>, q0: vec2f, r: f32, e: f32, taper: f32, sc: f32, k: f32, px: f32, fade: f32) {
+fn rain_cap(w0: Water, q0: vec2f, r: f32, e: f32, taper: f32, sc: f32, k: f32, px: f32, fade: f32) -> Water {
+  var w = w0;
   let sx = 1.0 + taper * max(-q0.y, 0.0) / r;
   let q = vec2f(q0.x * sx, q0.y / e);
   let rho2 = dot(q, q);
   let rp = r + px;
-  if (rho2 >= rp * rp) { return; }
+  if (rho2 >= rp * rp) { return w; }
   let rho = sqrt(rho2);
   let R = r / sc;
   let cc = sqrt(1.0 - sc * sc);
@@ -3109,12 +3110,13 @@ fn rain_cap(w: ptr<function, Water>, q0: vec2f, r: f32, e: f32, taper: f32, sc: 
   let h = max(s - R * cc, 0.0) * k;
   // Footprint edge, a pixel wide (the cap's own slope is steepest there).
   let cov = sat((r - rho) / max(px * 0.75, 1e-6) + 0.5) * fade;
-  if (h > (*w).h || ((*w).h == 0.0 && cov > (*w).cov)) {
+  if (h > w.h || (w.h == 0.0 && cov > w.cov)) {
     let g = -q / s * k;
-    (*w).h = h;
-    (*w).g = vec2f(g.x * sx, g.y / e);
+    w.h = h;
+    w.g = vec2f(g.x * sx, g.y / e);
   }
-  (*w).cov = max((*w).cov, cov);
+  w.cov = max(w.cov, cov);
+  return w;
 }
 
 // Drops running along a (across c) at speed set by phase, one at most per
@@ -3122,7 +3124,8 @@ fn rain_cap(w: ptr<function, Water>, q0: vec2f, r: f32, e: f32, taper: f32, sc: 
 // behind it and the beads it strands (fixed to the glass, so they stay put
 // as the drop moves on). Columns slip at their own pace, in fits and starts
 // (stick) where the drag barely beats the pinning.
-fn rain_run(w: ptr<function, Water>, a: f32, c: f32, cw: f32, cl: f32, phase: f32, r0: f32, dens: f32, e: f32, trail: f32, stick: f32, k: f32, px: f32, seed: u32) {
+fn rain_run(w0: Water, a: f32, c: f32, cw: f32, cl: f32, phase: f32, r0: f32, dens: f32, e: f32, trail: f32, stick: f32, k: f32, px: f32, seed: u32) -> Water {
+  var w = w0;
   let col = floor(c / cw);
   let hs = rh(vec2f(col, 0.0), seed);
   let fq = 6.2831853 / (cl * (0.6 + 0.8 * rh(vec2f(col, 1.0), seed)));
@@ -3130,7 +3133,7 @@ fn rain_run(w: ptr<function, Water>, a: f32, c: f32, cw: f32, cl: f32, phase: f3
   let as_ = a - off;
   let row = floor(as_ / cl);
   let kc = vec2f(col, row);
-  if (rh(kc, seed + 1u) > dens) { return; }
+  if (rh(kc, seed + 1u) > dens) { return w; }
   let r = r0 * (0.6 + 0.8 * rh(kc, seed + 2u));
   // The drop near the head of its cell, so its trail stays inside it.
   let ad = (row + 0.72 + 0.2 * rh(kc, seed + 3u)) * cl + off;
@@ -3141,10 +3144,10 @@ fn rain_run(w: ptr<function, Water>, a: f32, c: f32, cw: f32, cl: f32, phase: f3
   let xc = (col + 0.5) * cw + amp * wob;
   let x = c - xc;
   let t = ad - a;
-  if (abs(x) > cw * 0.5 || t < -r * e * 1.5 || t > trail + r) { return; }
+  if (abs(x) > cw * 0.5 || t < -r * e * 1.5 || t > trail + r) { return w; }
   // (Smeared once e is mostly motion blur: fainter, as it passes in part of a frame.)
   let fade = min(1.0, sqrt(2.5 / e));
-  rain_cap(w, vec2f(x, -t), r, e, 0.35, 0.82, k, px, fade);
+  w = rain_cap(w, vec2f(x, -t), r, e, 0.35, 0.82, k, px, fade);
   if (t > r * 0.5 && trail > 0.0) {
     // The rivulet: a thin cylindrical bead of water (meeting the glass at
     // some 35 degrees), narrowing to nothing.
@@ -3156,8 +3159,8 @@ fn rain_run(w: ptr<function, Water>, a: f32, c: f32, cw: f32, cl: f32, phase: f3
       let s = sqrt(max(R * R - xm * xm, 1e-12));
       let h = max(s - R * 0.82, 0.0) * k;
       let cov = sat((wt - abs(x)) / max(px * 0.75, 1e-6) + 0.5) * (1.0 - f * f) * fade;
-      if (h > (*w).h || ((*w).h == 0.0 && cov > (*w).cov)) { (*w).h = h; (*w).g = vec2f(-sign(x) * xm / s * k, 0.0); }
-      (*w).cov = max((*w).cov, cov);
+      if (h > w.h || (w.h == 0.0 && cov > w.cov)) { w.h = h; w.g = vec2f(-sign(x) * xm / s * k, 0.0); }
+      w.cov = max(w.cov, cov);
     }
     // Stranded beads, every few millimetres along the glass.
     let ds = r * 1.3;
@@ -3169,37 +3172,42 @@ fn rain_run(w: ptr<function, Water>, a: f32, c: f32, cw: f32, cl: f32, phase: f3
       if (tb > r && tb < trail * (0.6 + 0.4 * rh(kb, seed + 6u))) {
         let rb = r * (0.18 + 0.22 * rh(kb, seed + 7u));
         let xb = (col + 0.5) * cw + amp * (sin(ab * 31.0 + h1) * 0.6 + sin(ab * 83.0 + h1 * 2.3) * 0.4) + (rh(kb, seed + 8u) - 0.5) * r * 0.6;
-        rain_cap(w, vec2f(c - xb, a - ab), rb, 1.0, 0.0, 0.85, k, px, 1.0);
+        w = rain_cap(w, vec2f(c - xb, a - ab), rb, 1.0, 0.0, 0.85, k, px, 1.0);
       }
     }
   }
+  return w;
 }
 
 // Beads that land and sit, one at most per cell, each living part of every
 // turnover before it merges away and another lands elsewhere in the cell.
-fn rain_beads(w: ptr<function, Water>, p: vec2f, cs: f32, rmin: f32, rmax: f32, dens: f32, phase: f32, px: f32, seed: u32) {
+fn rain_beads(w0: Water, p: vec2f, cs: f32, rmin: f32, rmax: f32, dens: f32, phase: f32, px: f32, seed: u32) -> Water {
+  var w = w0;
   let c = floor(p / cs);
   let ph = phase * (0.6 + 0.8 * rh(c, seed)) + rh(c, seed + 1u);
   let kc = c + vec2f(floor(ph) * 7.0, 0.0);
-  if (rh(kc, seed + 2u) > dens) { return; }
+  if (rh(kc, seed + 2u) > dens) { return w; }
   let fr = fract(ph);
   let r = mix(rmin, rmax, pow(rh(kc, seed + 3u), 2.2)) * smoothstep(0.0, 0.02, fr) * (1.0 - smoothstep(0.96, 1.0, fr));
-  if (r <= 0.0) { return; }
+  if (r <= 0.0) { return w; }
   let m = rmax / cs;
   let o = (c + 0.5 + (vec2f(rh(kc, seed + 4u), rh(kc, seed + 5u)) - 0.5) * (1.0 - 2.0 * m)) * cs;
   // Bigger beads sag a little and sit flatter.
   let sc = mix(0.88, 0.72, sat((r - 0.0012) / 0.002));
-  rain_cap(w, p - o, r, 1.0, 0.0, sc, 1.0, px, 1.0);
+  w = rain_cap(w, p - o, r, 1.0, 0.0, sc, 1.0, px, 1.0);
+  return w;
 }
 
 // Folds one layer's water (slopes along its own across/along axes, given as
 // directions in the window's axes) into the total, the higher surface winning.
-fn rain_merge(w: ptr<function, Water>, s: Water, dc: vec2f, da: vec2f) {
-  if (s.h > (*w).h || ((*w).h == 0.0 && s.cov > (*w).cov)) {
-    (*w).h = s.h;
-    (*w).g = s.g.x * dc + s.g.y * da;
+fn rain_merge(w0: Water, s: Water, dc: vec2f, da: vec2f) -> Water {
+  var w = w0;
+  if (s.h > w.h || (w.h == 0.0 && s.cov > w.cov)) {
+    w.h = s.h;
+    w.g = s.g.x * dc + s.g.y * da;
   }
-  (*w).cov = max((*w).cov, s.cov);
+  w.cov = max(w.cov, s.cov);
+  return w;
 }
 
 // All the water on one window, in its own axes p (m): the airflow runs along
@@ -3221,15 +3229,15 @@ fn rain_water(p: vec2f, fdir: vec2f, gt: f32, edge: f32, px: f32) -> Water {
   let keep = max(1.0 - smoothstep(18.0, 110.0, kt), edge * 0.8 * (1.0 - 0.7 * fast));
   let bd = sat(wet * 1.25) * keep * patchy;
   if (bd > 0.0) {
-    rain_beads(&w, p, 0.0072, 0.0007, 0.0021, bd * 0.85, O.glow.z, px, 11u);
-    rain_beads(&w, p + vec2f(0.0041, 0.0023), 0.0145, 0.0015, 0.0044, bd * 0.6, O.glow.z * 0.7, px, 23u);
+    w = rain_beads(w, p, 0.0072, 0.0007, 0.0021, bd * 0.85, O.glow.z, px, 11u);
+    w = rain_beads(w, p + vec2f(0.0041, 0.0023), 0.0145, 0.0015, 0.0044, bd * 0.6, O.glow.z * 0.7, px, 23u);
   }
   // Big drops running down while the airflow is weak (and the glass leans enough).
   let gd = sat(wet * 1.4 - 0.25) * (1.0 - mob) * smoothstep(0.25, 0.6, gt) * patchy;
   if (gd > 0.0) {
     var s = Water(0.0, vec2f(0.0), 0.0, 0.0);
-    rain_run(&s, -p.y, p.x, 0.032, 0.17, O.glow.w, 0.004, gd * 0.55, 1.25, 0.10, 1.0, 1.0, px, 37u);
-    rain_merge(&w, s, vec2f(1.0, 0.0), vec2f(0.0, -1.0));
+    s = rain_run(s, -p.y, p.x, 0.032, 0.17, O.glow.w, 0.004, gd * 0.55, 1.25, 0.10, 1.0, 1.0, px, 37u);
+    w = rain_merge(w, s, vec2f(1.0, 0.0), vec2f(0.0, -1.0));
   }
   // Driven by the airflow: up and back over a windshield, aft along the side.
   // (Where the glass curves, so does the flow, and the streams with it.)
@@ -3243,16 +3251,16 @@ fn rain_water(p: vec2f, fdir: vec2f, gt: f32, edge: f32, px: f32) -> Water {
   if (fd > 0.0) {
     let r = 0.0024;
     var s = Water(0.0, vec2f(0.0), 0.0, 0.0);
-    rain_run(&s, fa, fc, 0.021, 0.13, O.tint.w, r, fd * 0.6, 1.15 + blur / r, 0.05 + 0.04 * mob, 1.0 - mob * 0.7, 1.0, px, 53u);
-    rain_merge(&w, s, dc, da);
+    s = rain_run(s, fa, fc, 0.021, 0.13, O.tint.w, r, fd * 0.6, 1.15 + blur / r, 0.05 + 0.04 * mob, 1.0 - mob * 0.7, 1.0, px, 53u);
+    w = rain_merge(w, s, dc, da);
   }
   // Fast flight: fresh drops torn into streaks that race over the glass.
   let sd = sat(rain * 0.9 + wet * 0.5) * fast;
   if (sd > 0.0) {
     let r = 0.0011;
     var s = Water(0.0, vec2f(0.0), 0.0, 0.0);
-    rain_run(&s, fa, fc, 0.0075, 0.24, O.tint.w * 1.3, r, sd * 0.3, min(1.6 + blur / r, 60.0), 0.16, 0.0, 0.25, px, 71u);
-    rain_merge(&w, s, dc, da);
+    s = rain_run(s, fa, fc, 0.0075, 0.24, O.tint.w * 1.3, r, sd * 0.3, min(1.6 + blur / r, 60.0), 0.16, 0.0, 0.25, px, 71u);
+    w = rain_merge(w, s, dc, da);
   }
   // The thin film the airflow leaves, rippled into streaks along the flow.
   let film = sat(wet * 1.5) * smoothstep(25.0, 140.0, kt);

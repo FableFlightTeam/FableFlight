@@ -650,15 +650,13 @@ fn depth_match(a: f32, b: f32) -> f32 {
   return exp(-rel * rel * 200.0);
 }
 
-// The contrails' shadow on a cloud, worked out once a pixel at the first lit
-// sample (the face seen) and kept for the rest of the ray: per sample it costs
-// too much, and the face is what shows the shadow.
-fn ctr_cached(pl: vec3f, c: ptr<function, f32>) -> f32 {
-  if (*c < 0.0) { *c = contrail_shade(pl); }
-  return *c;
-}
 
 @fragment fn fs(in: FsIn) -> CloudOut {
+  // The contrails' shadow on a cloud, worked out once a pixel at the first lit
+  // sample (the face seen) and kept for the rest of the ray: per sample it costs
+  // too much, and the face is what shows the shadow. (Set here, not in a
+  // function through a pointer: AMD's Windows Vulkan driver crashes building
+  // pipelines that pass a local's pointer, gfx-rs/wgpu#6329, issue #130.)
   var ctr_sh = -1.0;
   var o = CloudOut(vec4f(0.0, 0.0, 0.0, 1.0), vec2f(0.0));
   let ray = view_ray(in.uv);
@@ -1074,7 +1072,8 @@ fn ctr_cached(pl: vec3f, c: ptr<function, f32>) -> f32 {
       let powder = mix(1.0, clamp(dprob * vprob * 1.25, 0.0, 1.0), 0.55 * (1.0 - smoothstep(0.0, 0.6, cs)));
       let mu = dot(upn, sun);
       var sunc = sun_trans(hl, mu) * G.sun_dir.w;
-      sunc *= vsh * ctr_cached(pl, &ctr_sh);
+      if (ctr_sh < 0.0) { ctr_sh = contrail_shade(pl); }
+      sunc *= vsh * ctr_sh;
       let anv_occ = mix(0.32, 0.62, smoothstep(0.70, 0.98, hn));
       occ = mix(occ, max(occ, anv_occ), anv);
       var cg = vec3f(0.0);
@@ -1357,7 +1356,8 @@ fn ctr_cached(pl: vec3f, c: ptr<function, f32>) -> f32 {
       let vprob = pow(clamp(remap(hn, 0.05, 0.2, 0.25, 1.0), 0.25, 1.0), 0.8);
       let powder = mix(1.0, clamp(dprob * vprob * 1.25, 0.0, 1.0), 0.55 * (1.0 - smoothstep(0.0, 0.6, cs)));
       let mu = dot(upn, sun);
-      let sunc = sun_trans(hl, mu) * G.sun_dir.w * ctr_cached(pl, &ctr_sh);
+      if (ctr_sh < 0.0) { ctr_sh = contrail_shade(pl); }
+      let sunc = sun_trans(hl, mu) * G.sun_dir.w * ctr_sh;
       var cg = vec3f(0.0);
       if (glow_on()) { cg = city_amb(pl); }
       let amb = (sky_amb * mix(0.32, 0.96, hn) * mix(0.18, 1.0, occ) + gnd_amb * mix(1.0, 0.25, hn) * mix(0.5, 1.0, occ) + cg * (mix(1.0, 0.25, hn) + (1.0 - hn) * 0.5)) * mix(0.5, 1.0, powder);
@@ -1778,7 +1778,8 @@ fn ctr_cached(pl: vec3f, c: ptr<function, f32>) -> f32 {
     let vprob = pow(clamp(remap(hn, 0.05, 0.2, 0.25, 1.0), 0.25, 1.0), 0.8);
     let powder = mix(1.0, clamp(dprob * vprob * 1.25, 0.0, 1.0), 0.55 * (1.0 - smoothstep(0.0, 0.6, cs)));
     let mu = dot(upn, sun);
-    let sunc = sun_trans(hl, mu) * G.sun_dir.w * vsh * ctr_cached(pl, &ctr_sh);
+    if (ctr_sh < 0.0) { ctr_sh = contrail_shade(pl); }
+    let sunc = sun_trans(hl, mu) * G.sun_dir.w * vsh * ctr_sh;
     let anv_occ = mix(0.32, 0.62, smoothstep(0.70, 0.98, hn));
     occ = mix(occ, max(occ, anv_occ), anv);
     var cg = vec3f(0.0);
@@ -2040,7 +2041,8 @@ fn ctr_cached(pl: vec3f, c: ptr<function, f32>) -> f32 {
       let vprob = pow(clamp(remap(hn, 0.05, 0.2, 0.25, 1.0), 0.25, 1.0), 0.8);
       let powder = mix(1.0, clamp(dprob * vprob * 1.25, 0.0, 1.0), 0.55 * (1.0 - smoothstep(0.0, 0.6, cs)));
       let mu = dot(upn, sun);
-      let sunc = sun_trans(hl, mu) * G.sun_dir.w * vsh * ctr_cached(pl, &ctr_sh);
+      if (ctr_sh < 0.0) { ctr_sh = contrail_shade(pl); }
+      let sunc = sun_trans(hl, mu) * G.sun_dir.w * vsh * ctr_sh;
       var cg = vec3f(0.0);
       if (glow_on()) { cg = city_amb(pl); }
       let amb = (sky_amb * mix(0.32, 0.96, hn) * mix(0.18, 1.0, occ) + gnd_amb * mix(1.0, 0.25, hn) * mix(0.5, 1.0, occ) + cg * (mix(1.0, 0.25, hn) + (1.0 - hn) * 0.5)) * mix(0.5, 1.0, powder);

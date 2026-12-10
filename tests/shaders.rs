@@ -192,3 +192,24 @@ fn shaders_validate() {
     // plane.wgsl uses the 747 deck's generated string IDs: checked (including MSL/Metal) in b747::deck's tests.
     assert!(ok, "shader errors above");
 }
+
+/// No function takes a pointer to a caller's local (`ptr<function, …>`): with
+/// it, AMD's Windows Vulkan driver crashes building the pipeline (access
+/// violation in amdvlk64.dll, issue #130, gfx-rs/wgpu#6329). Return the value
+/// instead.
+#[test]
+fn no_function_pointers() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/shaders");
+    let mut bad = Vec::new();
+    for e in std::fs::read_dir(&dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.extension().is_some_and(|x| x == "wgsl") {
+            for (i, l) in std::fs::read_to_string(&p).unwrap().lines().enumerate() {
+                if l.contains("ptr<function") {
+                    bad.push(format!("{}:{}", p.file_name().unwrap().to_string_lossy(), i + 1));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "ptr<function> parameters (crash AMD's Windows driver): {bad:?}");
+}

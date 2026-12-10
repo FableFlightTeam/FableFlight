@@ -210,14 +210,16 @@ fn ground_mask(uv: vec2f, wc: vec2f, fw: f32) -> vec4f {
 }
 
 // Wheel tracks every 20-24 m across a cereal field.
-fn tramlines(g: ptr<function, Ground>, across: f32, seed: u32, fa: f32) {
+fn tramlines(g0: Ground, across: f32, seed: u32, fa: f32) -> Ground {
+  var g = g0;
   let per = 20.0 + 4.0 * f32(seed & 1u);
   let local = (fract(across / per + f32(seed) * 0.13) - 0.5) * per;
   let off = abs(abs(local) - 0.9);
   let w = (1.0 - smoothstep(0.18, 0.3 + fa, off)) * (1.0 - smoothstep(1.5, 4.0, fa));
-  (*g).wb = max((*g).wb, w);
-  (*g).hrow -= 0.05 * w;
-  (*g).soil_abs = max((*g).soil_abs, w);
+  g.wb = max(g.wb, w);
+  g.hrow -= 0.05 * w;
+  g.soil_abs = max(g.soil_abs, w);
+  return g;
 }
 
 fn ground(uv: vec2f, wc: vec2f, img: vec3f, slope: f32, dx: vec2f, dy: vec2f, V: vec3f) -> Ground {
@@ -301,7 +303,7 @@ fn ground(uv: vec2f, wc: vec2f, img: vec3f, slope: f32, dx: vec2f, dy: vec2f, V:
         g.la = L_CEREAL; g.lb = L_SOIL; g.grassy = 0.8;
         g.mid = M_GRASS; g.midk = 0.4;
         g.tint = vec3f(1.0 + 0.1 * (n1 - 0.5));
-        tramlines(&g, across, seed, fa);
+        g = tramlines(g, across, seed, fa);
       } else {
         // Ploughed or tilled: furrows.
         g.la = L_SOIL; g.lb = L_SOIL;
