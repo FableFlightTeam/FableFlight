@@ -2994,9 +2994,30 @@ impl Renderer {
             layout: &l_comp_sky,
             entries: &[tex_res(9, &ap_l), tex_res(10, &ap_t), tex_res(11, &sky_frustum)],
         });
+        // AMD's Windows Vulkan driver (amdvlk64.dll) crashes with STATUS_ACCESS_VIOLATION
+        // (0xC0000005) during startup pipeline compilation on RDNA 4 (RX 9060 XT / RX 9070,
+        // issue #130). Build pipelines sequentially and log each pipeline name there, or
+        // when FABLE_SERIAL_SHADERS=1 / FABLE_LOG_PIPELINES=1 is set.
+        let serial_pipelines = (cfg!(windows) && info.vendor == 0x1002 && info.backend == wgpu::Backend::Vulkan)
+            || std::env::var("FABLE_SERIAL_SHADERS").is_ok_and(|v| v == "1");
+        let log_pipelines = serial_pipelines || std::env::var("FABLE_LOG_PIPELINES").is_ok_and(|v| v == "1");
+        let rp = |label: &'static str, desc: &wgpu::RenderPipelineDescriptor| {
+            if log_pipelines {
+                log::info!("compiling pipeline: {label}");
+            }
+            let _g = crate::crashlog::StageGuard::new(label);
+            d.create_render_pipeline(desc)
+        };
+        let cp = |label: &'static str, desc: &wgpu::ComputePipelineDescriptor| {
+            if log_pipelines {
+                log::info!("compiling compute pipeline: {label}");
+            }
+            let _g = crate::crashlog::StageGuard::new(label);
+            d.create_compute_pipeline(desc)
+        };
         let m_hiz = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("hiz"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/hiz.wgsl").into()) });
         let pl_hiz = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&l_hiz)], immediate_size: 0 });
-        let p_hiz_build = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("hiz build"), layout: Some(&pl_hiz), module: &m_hiz, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
+        let p_hiz_build = cp("hiz build", &wgpu::ComputePipelineDescriptor { label: Some("hiz build"), layout: Some(&pl_hiz), module: &m_hiz, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
         let l_ao = layout("ao", &[tex_entry(0, d2, true), tex_entry(1, d2, false), tex_entry(2, d2, false)]);
         let utex_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding,
@@ -3038,8 +3059,8 @@ impl Renderer {
         let pl0 = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&l0)], immediate_size: 0 });
 
         // ---- pipelines (built in parallel across threads to cut startup wait)
-        let full = |label: &str, layout: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, fs: &str, format: wgpu::TextureFormat, blend: Option<wgpu::BlendState>| {
-            d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let full = |label: &'static str, layout: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, fs: &str, format: wgpu::TextureFormat, blend: Option<wgpu::BlendState>| {
+            rp(label, &wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(layout),
                 vertex: wgpu::VertexState { module: m, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
@@ -3072,7 +3093,13 @@ impl Renderer {
         // Modes 12 and 13: as 1 and 4, only the faces turned away from the sun
         // (the 3D tiles: their ground then casts nothing, sparing the fill of
         // a whole layer of ground per cascade, and walls cast from the back).
-        let geom = |label: &str, l1: Option<&wgpu::BindGroupLayout>, m: &wgpu::ShaderModule, buffers: &[Option<wgpu::VertexBufferLayout>], mode: u8| geom_pipeline(d, &l0, &l_casc, label, l1, m, buffers, mode);
+        let geom = |label: &'static str, l1: Option<&wgpu::BindGroupLayout>, m: &wgpu::ShaderModule, buffers: &[Option<wgpu::VertexBufferLayout>], mode: u8| {
+            if log_pipelines {
+                log::info!("compiling pipeline: {label}");
+            }
+            let _g = crate::crashlog::StageGuard::new(label);
+            geom_pipeline(d, &l0, &l_casc, label, l1, m, buffers, mode)
+        };
         use wgpu::VertexFormat as VF;
         let vb = |stride: u64, instance: bool, attributes: &'static [wgpu::VertexAttribute]| {
             Some(wgpu::VertexBufferLayout { array_stride: stride, step_mode: if instance { wgpu::VertexStepMode::Instance } else { wgpu::VertexStepMode::Vertex }, attributes })
@@ -3110,27 +3137,21 @@ impl Renderer {
         const A_BOLT: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
 
         crate::progress::step("shaders");
-        // AMD's Windows Vulkan driver (amdvlk64.dll) crashes with STATUS_ACCESS_VIOLATION
-        // (0xC0000005) during concurrent multi-threaded pipeline compilation on RDNA 4
-        // (RX 9060 XT / RX 9070, issue #130). Build pipelines sequentially there, or when
-        // FABLE_SERIAL_SHADERS=1 is set.
-        let serial_pipelines = (cfg!(windows) && info.vendor == 0x1002 && info.backend == wgpu::Backend::Vulkan)
-            || std::env::var("FABLE_SERIAL_SHADERS").is_ok_and(|v| v == "1");
         let b_cloud = || {
-                let p_cshadow_in = full("cloud shadow", &pl0, &m_cloud, "fs_cshadow_in", CS_FMT, None);
-                let p_cshadow_out = full("cloud shadow", &pl0, &m_cloud, "fs_cshadow_out", CS_FMT, None);
-                let p_cshadow_in_plain = full("cloud shadow plain", &pl0, &m_cloud, "fs_cshadow_in_plain", CS_FMT, None);
-                let p_cshadow_out_plain = full("cloud shadow plain", &pl0, &m_cloud, "fs_cshadow_out_plain", CS_FMT, None);
-                let p_cshadow_mix = [full("cloud shadow mix", &pl_csmix, &m_csmix, "fs_in", CS_FMT, None), full("cloud shadow mix", &pl_csmix, &m_csmix, "fs_out", CS_FMT, None)];
+                let p_cshadow_in = full("cloud shadow in", &pl0, &m_cloud, "fs_cshadow_in", CS_FMT, None);
+                let p_cshadow_out = full("cloud shadow out", &pl0, &m_cloud, "fs_cshadow_out", CS_FMT, None);
+                let p_cshadow_in_plain = full("cloud shadow plain in", &pl0, &m_cloud, "fs_cshadow_in_plain", CS_FMT, None);
+                let p_cshadow_out_plain = full("cloud shadow plain out", &pl0, &m_cloud, "fs_cshadow_out_plain", CS_FMT, None);
+                let p_cshadow_mix = [full("cloud shadow mix in", &pl_csmix, &m_csmix, "fs_in", CS_FMT, None), full("cloud shadow mix out", &pl_csmix, &m_csmix, "fs_out", CS_FMT, None)];
                 let pl_atmlut = pl(&l_atmlut);
-                let mk_atmlut = |label: &str, entry: &str| {
-                    d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(label), layout: Some(&pl_atmlut), module: &m_atmlut, entry_point: Some(entry), compilation_options: Default::default(), cache: None })
+                let mk_atmlut = |label: &'static str, entry: &str| {
+                    cp(label, &wgpu::ComputePipelineDescriptor { label: Some(label), layout: Some(&pl_atmlut), module: &m_atmlut, entry_point: Some(entry), compilation_options: Default::default(), cache: None })
                 };
                 let p_ap_build = mk_atmlut("ap build", "ap_build");
                 let p_sky_build = mk_atmlut("sky build", "sky_build");
                 let p_cloud_refl = mk_atmlut("cloud refl", "cloud_refl_build");
                 let p_cloud_refl_plain = mk_atmlut("cloud refl plain", "cloud_refl_plain_build");
-                let p_comp_cls = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                let p_comp_cls = rp("composite classify", &wgpu::RenderPipelineDescriptor {
                     label: Some("composite classify"),
                     layout: Some(&pl(&l_comp_cls)),
                     vertex: wgpu::VertexState { module: &m_comp, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
@@ -3145,8 +3166,8 @@ impl Renderer {
                     color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::SrcAlpha, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
                     alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
                 };
-                let mk_comp = |label: &str, l1: &wgpu::BindGroupLayout, fs: &str, cmp: wgpu::CompareFunction, blend: Option<wgpu::BlendState>| {
-                    d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                let mk_comp = |label: &'static str, l1: &wgpu::BindGroupLayout, fs: &str, cmp: wgpu::CompareFunction, blend: Option<wgpu::BlendState>| {
+                    rp(label, &wgpu::RenderPipelineDescriptor {
                         label: Some(label),
                         layout: Some(&pl(l1)),
                         vertex: wgpu::VertexState { module: &m_comp, entry_point: Some("vs_cls"), compilation_options: Default::default(), buffers: &[] },
@@ -3166,8 +3187,8 @@ impl Renderer {
                 let p_composite = full("composite", &pl(&l_comp_globe), &m_comp, "fs", HDR, None);
                 // (not built at one sample: unused there, and Intel's compiler took minutes over it)
                 let p_composite_edge = (msaa() > 1).then(|| full("composite edge", &pl(&l_comp_edge), &m_comp, "fs_edge", HDR, None));
-                let mk_cloud = |label: &str, l1: &wgpu::BindGroupLayout, vs: &str, entry: &str, depth: Option<wgpu::CompareFunction>| {
-                    d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                let mk_cloud = |label: &'static str, l1: &wgpu::BindGroupLayout, vs: &str, entry: &str, depth: Option<wgpu::CompareFunction>| {
+                    rp(label, &wgpu::RenderPipelineDescriptor {
                         label: Some(label),
                         layout: Some(&pl(l1)),
                         vertex: wgpu::VertexState { module: &m_cloud, entry_point: Some(vs), compilation_options: Default::default(), buffers: &[] },
@@ -3186,7 +3207,7 @@ impl Renderer {
                 };
                 let p_cloud = mk_cloud("cloud", &l_cloud, "vs_full", "fs", None);
                 let p_cloud_plain = mk_cloud("cloud plain", &l_cloud, "vs_full", "fs_plain", None);
-                let p_cloud_classify = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                let p_cloud_classify = rp("cloud classify", &wgpu::RenderPipelineDescriptor {
                     label: Some("cloud classify"),
                     layout: Some(&pl(&l_cloud)),
                     vertex: wgpu::VertexState { module: &m_cloud, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
@@ -3229,7 +3250,7 @@ impl Renderer {
                 let p_skin = geom("skin", Some(&l_skin), &m_photo, &[vb(28, false, &A_SKIN)], 11);
                 let p_photo_shadow = geom("photo shadow", Some(&l_photo), &m_photo, &[vb(24, false, &A_PHOTO)], 13);
                 let p_photo_shadow_fast = geom("photo shadow fast", Some(&l_photo), &m_photo, &[vb(24, false, &A_PHOTO)], 12);
-                let p_photo_mask = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                let p_photo_mask = rp("photo mask", &wgpu::RenderPipelineDescriptor {
                     label: Some("photo mask"),
                     layout: Some(&d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&l0), Some(&l_photo), Some(&l_casc)], immediate_size: 0 })),
                     vertex: wgpu::VertexState { module: &m_photo, entry_point: Some("vs_mask"), compilation_options: Default::default(), buffers: &[vb(24, false, &A_PHOTO)] },
@@ -3240,7 +3261,7 @@ impl Renderer {
                     multiview_mask: None,
                     cache: None,
                 });
-                let p_water_top = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                let p_water_top = rp("water top", &wgpu::RenderPipelineDescriptor {
                     label: Some("water top"),
                     layout: Some(&d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&l0), Some(&l_tile), Some(&l_casc)], immediate_size: 0 })),
                     vertex: wgpu::VertexState { module: &m_terrain, entry_point: Some("vs_top"), compilation_options: Default::default(), buffers: &[vb(40, false, &A_TERRAIN)] },
@@ -3251,7 +3272,7 @@ impl Renderer {
                     multiview_mask: None,
                     cache: None,
                 });
-                let p_shore_cover = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                let p_shore_cover = rp("shore cover", &wgpu::RenderPipelineDescriptor {
                     label: Some("shore cover"),
                     layout: Some(&d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&l0), Some(&l_tile), Some(&l_casc)], immediate_size: 0 })),
                     vertex: wgpu::VertexState { module: &m_terrain, entry_point: Some("vs_top"), compilation_options: Default::default(), buffers: &[vb(40, false, &A_TERRAIN)] },
@@ -3269,7 +3290,7 @@ impl Renderer {
         let b_misc = || {
                 let p_road = geom("road", Some(&l_tileu), &m_road, &[vb(32, false, &A_ROAD)], 2);
                 let p_field = geom("airfield", Some(&l_tileu), &m_field, &[vb(56, false, &A_AIR)], 2);
-                let p_lights = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                let p_lights = rp("lights", &wgpu::RenderPipelineDescriptor {
                     label: Some("lights"),
                     layout: Some(&d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&l0), Some(&l_tileu)], immediate_size: 0 })),
                     vertex: wgpu::VertexState { module: &m_lights, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[vb(40, true, &A_LIGHT)] },
@@ -3293,7 +3314,7 @@ impl Renderer {
                     cache: None,
                 });
                 let max = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Max };
-                let p_lamp_top = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                let p_lamp_top = rp("lamp top", &wgpu::RenderPipelineDescriptor {
                     label: Some("lamp top"),
                     layout: Some(&d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&l0), Some(&l_tileu), Some(&l_casc)], immediate_size: 0 })),
                     vertex: wgpu::VertexState { module: &m_road, entry_point: Some("vs_top"), compilation_options: Default::default(), buffers: &[vb(32, false, &A_ROAD)] },
@@ -3304,8 +3325,8 @@ impl Renderer {
                     multiview_mask: None,
                     cache: None,
                 });
-                let precip = |label: &str, vs: &str, fs: &str, color: wgpu::BlendComponent, alpha: wgpu::BlendComponent, buffers: &[Option<wgpu::VertexBufferLayout>]| {
-                    d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                let precip = |label: &'static str, vs: &str, fs: &str, color: wgpu::BlendComponent, alpha: wgpu::BlendComponent, buffers: &[Option<wgpu::VertexBufferLayout>]| {
+                    rp(label, &wgpu::RenderPipelineDescriptor {
                         label: Some(label),
                         layout: Some(&pl(&l_cloud_apply)),
                         vertex: wgpu::VertexState { module: &m_precip, entry_point: Some(vs), compilation_options: Default::default(), buffers },
@@ -3331,7 +3352,7 @@ impl Renderer {
                 let p_rain = precip("rain", "vs_rain", "fs_rain", over, cover, &[]);
                 let p_bolt = precip("lightning", "vs_bolt", "fs_bolt", wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add }, cover, &[vb(32, true, &A_BOLT)]);
                 let p_veil = precip("rain veil", "vs_veil", "fs_veil", over, wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add }, &[]);
-                let p_contrails = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                let p_contrails = rp("contrails", &wgpu::RenderPipelineDescriptor {
                     label: Some("contrails"),
                     layout: Some(&d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                         label: None,
@@ -3398,7 +3419,7 @@ impl Renderer {
             #[cfg(not(any(windows, target_os = "linux")))]
             let p_xr_blit: Option<wgpu::RenderPipeline> = None;
             let pm = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add };
-            let p_particles = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            let p_particles = rp("particles", &wgpu::RenderPipelineDescriptor {
                 label: Some("particles"),
                 layout: Some(&pl(&l_pdraw)),
                 vertex: wgpu::VertexState { module: &m_pdraw, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
@@ -3409,10 +3430,10 @@ impl Renderer {
                 multiview_mask: None,
                 cache: None,
             });
-            let p_psim = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("psim"), layout: Some(&pl(&l_psim)), module: &m_psim, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
+            let p_psim = cp("psim", &wgpu::ComputePipelineDescriptor { label: Some("psim"), layout: Some(&pl(&l_psim)), module: &m_psim, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
             let p_vol = [("splat", &pl_va), ("blur_x", &pl_va), ("blur_y", &pl_va), ("blur_z", &pl_va), ("light", &pl_vb)]
-                .map(|(e, l)| d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(e), layout: Some(l), module: &m_vol, entry_point: Some(e), compilation_options: Default::default(), cache: None }));
-            let p_dres = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                .map(|(e, l)| cp(e, &wgpu::ComputePipelineDescriptor { label: Some(e), layout: Some(l), module: &m_vol, entry_point: Some(e), compilation_options: Default::default(), cache: None }));
+            let p_dres = rp("depth resolve", &wgpu::RenderPipelineDescriptor {
                 label: Some("depth resolve"),
                 layout: Some(&d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&l_dres)], immediate_size: 0 })),
                 vertex: wgpu::VertexState { module: &m_dres, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
@@ -3456,7 +3477,7 @@ impl Renderer {
             let m_smoke = module("smoke", include_str!("shaders/smoke.wgsl"));
             let over = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add };
             let keep = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
-            d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            rp("smoke", &wgpu::RenderPipelineDescriptor {
                 label: Some("smoke"),
                 layout: Some(&d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&l0), Some(&l_cloud_apply), Some(&l_smoke)], immediate_size: 0 })),
                 vertex: wgpu::VertexState { module: &m_smoke, entry_point: Some("vs_smoke"), compilation_options: Default::default(), buffers: &[] },

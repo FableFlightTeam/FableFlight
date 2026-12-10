@@ -47,10 +47,14 @@ pub fn log_path() -> PathBuf {
 }
 
 /// Starts the game with these arguments; `history` is the last start's
-/// timings (for the bar), `ctx` the window to wake at each stage.
-pub fn spawn(exe: &Path, args: &[String], history: &[(String, u64)], ctx: Option<egui::Context>) -> std::io::Result<Running> {
+/// timings (for the bar), `ctx` the window to wake at each stage, `backend`
+/// an optional `WGPU_BACKEND` override (`"vulkan"`, `"dx12"`).
+pub fn spawn(exe: &Path, args: &[String], history: &[(String, u64)], ctx: Option<egui::Context>, backend: Option<&str>) -> std::io::Result<Running> {
     let mut cmd = Command::new(exe);
     cmd.args(args).env("FABLE_PROGRESS", "1").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if let Some(b) = backend {
+        cmd.env("WGPU_BACKEND", b);
+    }
     if std::env::var_os("RUST_LOG").is_none() {
         cmd.env("RUST_LOG", "warn,fablegame=info");
     }
@@ -289,7 +293,7 @@ mod tests {
         std::fs::write(&exe, "#!/bin/sh\necho '@fable-progress boot'\necho '@fable-progress shaders-part'\necho 'some log' >&2\necho '@fable-bench {\"fps\": 61.5, \"low1\": 48}'\nexit 3\n").unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let r = spawn(&exe, &[], &[], None).unwrap();
+        let r = spawn(&exe, &[], &[], None, None).unwrap();
         let (mut stages, mut bench, mut log, mut code) = (Vec::new(), None, Vec::new(), None);
         while let Ok(ev) = r.rx.recv_timeout(Duration::from_secs(5)) {
             match ev {
@@ -309,5 +313,27 @@ mod tests {
         assert_eq!(code, Some(Some(3)));
         let _ = std::fs::remove_dir_all(&dir);
         let _ = log;
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn passes_backend_override_env() {
+        let dir = std::env::temp_dir().join(format!("ff-launcher-backend-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("fake-game-env");
+        std::fs::write(&exe, "#!/bin/sh\necho \"WGPU_BACKEND=${WGPU_BACKEND:-unset}\" >&2\nexit 0\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let r = spawn(&exe, &[], &[], None, Some("dx12")).unwrap();
+        let mut log = Vec::new();
+        while let Ok(ev) = r.rx.recv_timeout(Duration::from_secs(5)) {
+            match ev {
+                Event::Log(l) => log.push(l),
+                Event::Exit(_) => break,
+                _ => {}
+            }
+        }
+        assert!(log.iter().any(|l| l == "WGPU_BACKEND=dx12"), "got log: {log:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

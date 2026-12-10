@@ -23,7 +23,7 @@ pub fn render(path: &Path, page: Page) -> Result<(), String> {
     if std::env::var("FABLE_LAUNCHER_STATE").as_deref() == Ok("starting") {
         // (windows' timeout won't run without a console, ping waits as well)
         let (sleeper, args): (&str, Vec<String>) = if cfg!(windows) { ("ping", vec!["-n".into(), "20".into(), "127.0.0.1".into()]) } else { ("sleep", vec!["20".into()]) };
-        if let Ok(run) = crate::run::spawn(Path::new(sleeper), &args, &[], None) {
+        if let Ok(run) = crate::run::spawn(Path::new(sleeper), &args, &[], None, None) {
             for (s, ms) in [("boot", 0), ("window", 300), ("gpu", 450), ("shaders", 700), ("shaders-part", 1500)] {
                 run.tl.lock().stage(s, Duration::from_millis(ms));
             }

@@ -4,6 +4,66 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// Which GPU API the launcher asks the game to use (`WGPU_BACKEND`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GraphicsBackend {
+    #[default]
+    Auto,
+    Vulkan,
+    Dx12,
+}
+
+impl GraphicsBackend {
+    /// Value for `WGPU_BACKEND`, or `None` to let the game choose.
+    pub fn env_value(self) -> Option<&'static str> {
+        match self {
+            Self::Auto => None,
+            Self::Vulkan => Some("vulkan"),
+            #[cfg(windows)]
+            Self::Dx12 => Some("dx12"),
+            #[cfg(not(windows))]
+            Self::Dx12 => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Vulkan => "Vulkan",
+            Self::Dx12 => "DirectX 12",
+        }
+    }
+
+    /// Backends a user can pick on this OS (empty when only one API is viable).
+    pub fn available() -> &'static [(Self, &'static str)] {
+        #[cfg(windows)]
+        {
+            &[(Self::Auto, "Auto"), (Self::Vulkan, "Vulkan"), (Self::Dx12, "DirectX 12")]
+        }
+        #[cfg(not(windows))]
+        {
+            &[]
+        }
+    }
+
+    /// The other API to suggest if the current one crashed while starting.
+    pub fn fallback(self) -> Option<Self> {
+        #[cfg(windows)]
+        {
+            Some(match self {
+                Self::Dx12 => Self::Vulkan,
+                Self::Auto | Self::Vulkan => Self::Dx12,
+            })
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = self;
+            None
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -13,6 +73,8 @@ pub struct Config {
     pub minimize_on_ready: bool,
     /// start the game in the experimental VR cockpit mode
     pub vr_mode: bool,
+    /// graphics API override passed to the game via `WGPU_BACKEND`
+    pub backend: GraphicsBackend,
     /// look for a new release when the launcher opens
     pub check_updates: bool,
     /// the release this launcher last installed into its folder
@@ -25,7 +87,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { stage_ms: Vec::new(), minimize_on_ready: true, vr_mode: false, check_updates: true, installed_tag: None, bench: Vec::new(), play_secs: 0 }
+        Config { stage_ms: Vec::new(), minimize_on_ready: true, vr_mode: false, backend: GraphicsBackend::Auto, check_updates: true, installed_tag: None, bench: Vec::new(), play_secs: 0 }
     }
 }
 

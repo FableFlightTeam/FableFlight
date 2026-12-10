@@ -24,7 +24,7 @@ mod shot;
 mod style;
 mod update;
 
-use config::{BenchResult, Config, Verdict};
+use config::{BenchResult, Config, GraphicsBackend, Verdict};
 use crossbeam_channel::Receiver;
 use egui::{Color32, Rect, RichText, pos2, vec2};
 use graphics_core::{Graphics, Level, Preset, Upscaler};
@@ -347,7 +347,7 @@ impl App {
         self.ended = None;
         self.log.clear();
         let args = if self.cfg.vr_mode { vec!["--vr".to_string()] } else { Vec::new() };
-        match run::spawn(&self.game, &args, &self.cfg.stage_ms, Some(ctx.clone())) {
+        match run::spawn(&self.game, &args, &self.cfg.stage_ms, Some(ctx.clone()), self.cfg.backend.env_value()) {
             Ok(r) => self.task = Task::Playing { run: r, ready: false },
             Err(e) => self.ended = Some((format!("Couldn't start {}: {e}", self.game.display()), true)),
         }
@@ -378,7 +378,7 @@ impl App {
             args.extend(["--graphics".into(), p.name().to_ascii_lowercase().replace(' ', "-")]);
         }
         self.log.clear();
-        match run::spawn(&self.game, &args, &self.cfg.stage_ms, self.ctx.clone()) {
+        match run::spawn(&self.game, &args, &self.cfg.stage_ms, self.ctx.clone(), self.cfg.backend.env_value()) {
             Ok(r) => self.task = Task::Testing { run: r, preset, result: None },
             Err(e) => {
                 self.ended = Some((format!("Couldn't start the graphics test: {e}"), true));
@@ -906,7 +906,8 @@ impl App {
             style::list_row(ui, "Graphics card", &card_name, &format!("{card_detail}{screen}"), 0.0);
             style::rule(ui);
             let saved = if self.gfx_on_disk { "" } else { " · not saved yet, the suggestion is used" };
-            let r = style::list_row(ui, "Graphics", cur.map_or("Custom", Preset::name), &format!("{:.0}% render resolution · {}{saved}", self.gfx.scale * 100.0, self.gfx.upscaler.name()), 120.0);
+            let api = if self.cfg.backend != GraphicsBackend::Auto && !GraphicsBackend::available().is_empty() { format!(" · {}", self.cfg.backend.label()) } else { String::new() };
+            let r = style::list_row(ui, "Graphics", cur.map_or("Custom", Preset::name), &format!("{:.0}% render resolution · {}{api}{saved}", self.gfx.scale * 100.0, self.gfx.upscaler.name()), 120.0);
             let mut b = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::right_to_left(egui::Align::Center)));
             if style::button(&mut b, "Change", None, Kind::Plain, vec2(0.0, 32.0)).clicked() {
                 self.page = Page::Graphics;
@@ -982,12 +983,22 @@ impl App {
         }
     }
 
-    fn log_card(&self, ui: &mut egui::Ui) {
+    fn log_card(&mut self, ui: &mut egui::Ui) {
         style::card(ui, |ui| {
             style::heading(ui, "The game's last words");
             let lines: Vec<&String> = self.log.iter().rev().take(14).collect();
             for l in lines.into_iter().rev() {
                 ui.label(RichText::new(l).monospace().size(12.0).color(if l.contains("ERROR") || l.contains("panicked") { BAD } else { DIM }));
+            }
+            if let Some(alt) = self.cfg.backend.fallback() {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    style::note(ui, format!("If the game crashed while starting, try switching Graphics API to {}.", alt.label()));
+                    if style::button(ui, &format!("Use {}", alt.label()), None, Kind::Plain, vec2(0.0, 28.0)).clicked() {
+                        self.cfg.backend = alt;
+                        self.cfg.save();
+                    }
+                });
             }
         });
     }
@@ -1036,6 +1047,14 @@ impl App {
             style::row(ui, "Frame limit", "", |ui| {
                 style::segments(ui, &mut g.fps_cap, &[(0u16, "None"), (30, "30"), (60, "60"), (90, "90"), (120, "120"), (144, "144"), (165, "165"), (240, "240")]);
             });
+            let backends = GraphicsBackend::available();
+            if !backends.is_empty() {
+                style::row(ui, "Graphics API", "Switch if the default GPU driver crashes on start (applied at start)", |ui| {
+                    if style::segments(ui, &mut self.cfg.backend, backends) {
+                        self.cfg.save();
+                    }
+                });
+            }
         });
         ui.add_space(16.0);
         style::card(ui, |ui| {
