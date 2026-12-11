@@ -774,6 +774,7 @@ fn engine_line(spec: &Spec) -> String {
         aircraft::Engine::Fan(f) if f.boost > 1.15 => t!("hangar.kn_afterburning", f.n, f.thrust * f.boost / 1000.0),
         aircraft::Engine::Fan(f) => t!("hangar.kn_jet", f.n, f.thrust / 1000.0),
         aircraft::Engine::Rocket(r) => t!("hangar.rocket_engines", r.stages[0].n),
+        aircraft::Engine::Motor(m) => t!("hangar.kn_rocket_motor", m.thrust(1.0, 101_325.0) / 1000.0, m.thrust_vac / 1000.0),
     }
 }
 

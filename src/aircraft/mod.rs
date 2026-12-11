@@ -24,6 +24,7 @@ pub mod fa18;
 pub mod g650;
 pub mod sr71;
 pub mod starship;
+pub mod x15;
 #[cfg(test)]
 mod standards;
 
@@ -110,7 +111,7 @@ pub fn animated_hotspots(controls: &[(Hotspot, Option<usize>)], pose: &[glam::Ma
 }
 
 /// The types built into the game, in the order the menu lists them.
-pub static BUILTIN: [&Spec; 14] = [&c172::SPEC, &dr400::SPEC, &bonanza::SPEC, &b747::SPEC, &c130::SPEC, &fa18::SPEC, &f4::SPEC, &f22::SPEC, &starship::SPEC, &concorde::SPEC, &sr71::SPEC, &g650::SPEC, &a350::SPEC, &a320::SPEC];
+pub static BUILTIN: [&Spec; 15] = [&c172::SPEC, &dr400::SPEC, &bonanza::SPEC, &b747::SPEC, &c130::SPEC, &fa18::SPEC, &f4::SPEC, &f22::SPEC, &starship::SPEC, &concorde::SPEC, &sr71::SPEC, &x15::SPEC, &g650::SPEC, &a350::SPEC, &a320::SPEC];
 
 /// Types added while the game runs: JSBSim aircraft the player downloaded
 /// (see hangar.rs), each flying with a stand-in from `BUILTIN` as its body.
@@ -380,11 +381,101 @@ pub struct Rocket {
     pub flaps: [[f64; 3]; 2],
 }
 
+/// A throttleable liquid-fuel rocket motor in an aeroplane (the X-15's
+/// XLR99): thrust that grows as the air thins, from the vacuum thrust less
+/// the ambient pressure on the nozzle's exit, and propellant burnt at the
+/// vacuum specific impulse. It flies with the aeroplane's own model (unlike
+/// `Rocket`, which is a launch vehicle's). Its turbopump is brought up to
+/// idle with the starter and the ignition on (prime and igniter idle), and
+/// the chamber lights as the throttle leaves OFF; it cannot be throttled
+/// below `throttle_min` while it burns.
+#[derive(Clone)]
+pub struct Motor {
+    /// thrust at full throttle in a vacuum (N), the nozzle's exit area (m²),
+    /// the vacuum specific impulse (s)
+    pub thrust_vac: f64,
+    pub exit_area: f64,
+    pub isp_vac: f64,
+    /// the lowest thrust it burns at (a fraction of full): the throttle's
+    /// travel runs from there to full; right back is OFF
+    pub throttle_min: f64,
+    /// how long the turbopump takes from still to idle (s)
+    pub spin_up: f64,
+    /// the nozzle exit's centre: height and station (body y, z)
+    pub nozzle: [f64; 2],
+    /// base drag (Mach, CD on the wing area) that the exhaust fills while
+    /// the motor burns: the share of the power-off base drag behind the
+    /// fuselage's blunt end
+    pub base_cd: &'static [(f64, f64)],
+    /// its reaction controls, for flight where the air is too thin for the surfaces
+    pub rcs: Option<Rcs>,
+}
+
+/// Reaction controls: small monopropellant rockets in the nose and wing tips
+/// that turn an aeroplane where the air is too thin for its control surfaces
+/// (the X-15's "ballistic control system"). The pilot's stick meters them
+/// past a dead band, in proportion (an acceleration command); with the stick
+/// in its dead band, the reaction augmentation fires them on and off against
+/// any rate past its threshold. Both work only below `q_on`.
+#[derive(Clone, Copy, Debug)]
+pub struct Rcs {
+    /// the moment (N m) about each body axis, pitch, yaw, roll (x, y, z), with
+    /// every rocket on that axis at full thrust
+    pub moment: [f64; 3],
+    /// the propellant (kg/s) they burn doing it, per axis
+    pub flow: [f64; 3],
+    /// the propellant there is for them (kg)
+    pub supply: f64,
+    /// the stick's dead band (a fraction of its travel)
+    pub dead: f64,
+    /// the dynamic pressure (Pa) below which they come in fully, and above
+    /// which they are not used (they fade between)
+    pub q_on: [f64; 2],
+    /// the augmentation's rate thresholds (rad/s, per axis as `moment`), the
+    /// share of the authority it has, and the normal load (g) at which it
+    /// lets go as the air thickens on the way down
+    pub ras_rate: [f64; 3],
+    pub ras_auth: f64,
+    pub ras_g: f64,
+}
+
+impl Motor {
+    /// Thrust (N) at a throttle (0..1 of the travel past `throttle_min`)
+    /// with the motor burning, at ambient pressure `p` (Pa).
+    pub fn thrust(&self, throttle: f64, p: f64) -> f64 {
+        (self.frac(throttle) * self.thrust_vac - p * self.exit_area).max(0.0)
+    }
+    /// The share of full thrust a throttle setting burns at.
+    pub fn frac(&self, throttle: f64) -> f64 {
+        self.throttle_min + (1.0 - self.throttle_min) * throttle.clamp(0.0, 1.0)
+    }
+    /// Propellant (kg/s) burnt at a throttle setting.
+    pub fn flow(&self, throttle: f64) -> f64 {
+        self.frac(throttle) * self.thrust_vac / (self.isp_vac * 9.806_65)
+    }
+}
+
+/// A table of (x, y) pairs, linearly interpolated, held flat past its ends.
+pub fn lerp_table(t: &[(f64, f64)], x: f64) -> f64 {
+    let (Some(first), Some(last)) = (t.first(), t.last()) else { return 0.0 };
+    if x <= first.0 {
+        return first.1;
+    }
+    for w in t.windows(2) {
+        if x <= w[1].0 {
+            return w[0].1 + (w[1].1 - w[0].1) * (x - w[0].0) / (w[1].0 - w[0].0);
+        }
+    }
+    last.1
+}
+
 #[derive(Clone)]
 pub enum Engine {
     Piston(Piston),
     Fan(Fan),
     Rocket(Rocket),
+    /// a rocket motor in an aeroplane
+    Motor(Motor),
 }
 
 /// The handling: angular accelerations straight from dynamic pressure (see
@@ -739,6 +830,10 @@ pub struct Spec {
     pub spoiler_cl: f64,
     /// a braking parachute on the speedbrake key, for a type with no speedbrake
     pub chute: Option<Chute>,
+    /// The dynamic pressure (Pa) past which a canopy that is unlocked or open
+    /// is torn off by the airstream (`Role::Canopy` pieces), and is gone for
+    /// the rest of the flight. None: it opens at any speed.
+    pub canopy_q: Option<f64>,
     /// flap lever notches (degrees) and the fastest each may be out at (m/s indicated)
     pub flaps: &'static [f64],
     pub vfe: &'static [f64],
@@ -856,8 +951,18 @@ impl Spec {
     pub fn fixed_gear(&self) -> bool {
         self.gear_rate == 0.0 && self.rocket().is_none()
     }
+    /// No propeller: turbines, or an aeroplane's rocket motor (started with
+    /// its fuel controls and a starter, as a jet's are; `Engine::Fan` for
+    /// the fans themselves).
     pub fn is_jet(&self) -> bool {
-        matches!(self.engine, Engine::Fan(_))
+        matches!(self.engine, Engine::Fan(_) | Engine::Motor(_))
+    }
+    /// A rocket-powered aeroplane (`Engine::Motor`).
+    pub fn motor(&self) -> Option<&Motor> {
+        match &self.engine {
+            Engine::Motor(m) => Some(m),
+            _ => None,
+        }
     }
     /// It has a real afterburner or reheat (the boost key works in every
     /// mode); otherwise boost is the game's own, for arcade mode only.

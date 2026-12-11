@@ -635,6 +635,11 @@ pub enum Input {
     Canopy,
     /// the speed brake handle, 0 stowed .. 1 (`Plane::speedbrake`; the spoilers follow it in flight)
     Speedbrake,
+    /// a ventral fin let go (the X-15's): 0 still on .. 1 jettisoned
+    Ventral,
+    /// reaction controls firing about an axis (0 pitch, nose up; 1 yaw, nose
+    /// right; 2 roll, right), -1..1: the X-15's ballistic control stick
+    Rcs(u8),
     /// an EFIS range selector's detent (`Plane::nd_range`: 0 ZOOM, 1 10 NM .. 7 640 NM)
     NdRange,
 }
@@ -758,6 +763,8 @@ pub enum Role {
     TailCone,
     /// a landing gear leg (see `Spec::gear`)
     Gear(u8),
+    /// a canopy that the airstream can tear off (see `Spec::canopy_q`)
+    Canopy,
 }
 
 /// When a piece is drawn.

@@ -890,6 +890,7 @@ pub static SPEC: Spec = Spec {
     spoiler_cd: 0.06,
     spoiler_cl: 0.45,
     chute: None,
+    canopy_q: None,
     // The flap lever: 0, 1 (CONF 1, slats only; CONF 1+F: see `LAW`), 2, 3,
     // FULL, set by the lift each gives, not the real 10/15/20/35 degrees;
     // VFE 230/200/185/177 (1+F's 215 in `LAW`).

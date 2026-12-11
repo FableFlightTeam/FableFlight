@@ -259,6 +259,7 @@ pub static SPEC: Spec = Spec {
     spoiler_cd: 0.0,
     spoiler_cl: 0.0,
     chute: None,
+    canopy_q: None,
     flaps: &[0.0, 15.0, 60.0],
     // VFE 170 km/h for both notches.
     vfe: &[V_NONE, 92.0 * KT, 92.0 * KT],

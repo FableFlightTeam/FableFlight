@@ -412,6 +412,7 @@ pub static SPEC: Spec = Spec {
     spoiler_cd: 0.0,
     spoiler_cl: 0.0,
     chute: None,
+    canopy_q: None,
     flaps: &[0.0, 12.0, 30.0],
     vfe: &[V_NONE, 152.0 * KT, 122.0 * KT],
     // The electric flaps take about ten seconds from up to full.

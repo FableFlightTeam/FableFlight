@@ -112,9 +112,79 @@ impl Plane {
             self.lit = (self.lit + 1) % rk.stages[self.stage].groups.len();
         }
     }
-    /// Stage: light the ship and drop the booster (from the next step; never standing on the ground).
+    /// Stage: light the ship and drop the booster (from the next step; never
+    /// standing on the ground). A rocket-powered aeroplane (the X-15) lets go
+    /// of its lower fin instead, as it must before it lands on its skids.
     pub fn stage_sep(&mut self) {
+        if self.spec.motor().is_some() {
+            self.jettison_ventral();
+            return;
+        }
         self.stage_cmd = self.spec.rocket().is_some() && self.stage == 0;
+    }
+    /// The X-15's ventral fin: its lower fin and rudder, the pieces with
+    /// `Role::Prop` (it has no propeller), blown off by their bolts. They
+    /// stand lower than the skids, so it is dropped on the way down to land.
+    /// (The rig's one fin stands for both: what the ventral took of the
+    /// directional stability is not taken from it.)
+    pub fn jettison_ventral(&mut self) {
+        if self.dmg.prop <= 0.0 {
+            return;
+        }
+        if self.on_ground {
+            self.note("NO JETTISON ON THE GROUND");
+            return;
+        }
+        let mut req = ShedReq::new(Sel::Role(Role::Prop), Tear::NONE, Vec3::new(0.0, -3.0, 0.5), 0.15);
+        (req.rigid, req.clean) = (true, true);
+        self.shed.push(req);
+        self.dmg.prop = 0.0;
+        self.dmg.vibe += 1.5;
+        self.note("VENTRAL JETTISONED");
+    }
+    /// The reaction controls' moment (N m, body axes) this step at dynamic
+    /// pressure `q` (Pa), burning their propellant. The stick past its dead
+    /// band meters the rockets on each axis in proportion, both systems
+    /// together; with it inside the dead band the reaction augmentation (on
+    /// one system: `ras_auth` of the authority) fires them full on against
+    /// any rate past its threshold, as long as the bus has power and the load
+    /// is under `ras_g`. (NASA TN D-2864: the X-15-1 and -2's system.)
+    pub(super) fn reaction_controls(&mut self, r: &crate::aircraft::Rcs, dt: f64, q: f64) -> DVec3 {
+        let use_ = 1.0 - smooth(r.q_on[0], r.q_on[1], q);
+        if use_ <= 0.0 || self.rcs_left <= 0.0 || self.on_ground {
+            self.rcs_cmd = DVec3::ZERO;
+            return DVec3::ZERO;
+        }
+        let ras = self.sys.powered() && self.g_load < r.ras_g;
+        // (stick back, nose up: +x; right pedal, nose right: -y; right stick, roll right: -z)
+        let want = [self.stick.x, -self.stick.y, -self.stick.z];
+        let rate = [self.omega.x, self.omega.y, self.omega.z];
+        let mut cmd = DVec3::ZERO;
+        let (mut moment, mut flow) = (DVec3::ZERO, 0.0);
+        for k in 0..3 {
+            let s = want[k];
+            let c = if s.abs() > r.dead {
+                s.signum() * (s.abs() - r.dead) / (1.0 - r.dead)
+            } else if ras && rate[k].abs() > r.ras_rate[k] {
+                -rate[k].signum() * r.ras_auth
+            } else {
+                0.0
+            };
+            cmd[k] = c * use_;
+            moment[k] = cmd[k] * r.moment[k];
+            flow += cmd[k].abs() * r.flow[k];
+        }
+        self.rcs_left -= flow * dt;
+        if self.rcs_left <= 0.0 {
+            self.rcs_left = 0.0;
+            self.note("RCS PEROXIDE EXHAUSTED");
+        }
+        self.rcs_cmd = cmd;
+        moment
+    }
+    /// The ventral fin is still on (an X-15's; false for any other type).
+    pub fn ventral_on(&self) -> bool {
+        self.spec.motor().is_some() && self.dmg.prop > 0.0
     }
     /// The thrust it is making (N).
     pub fn thrust_now(&self) -> f64 {

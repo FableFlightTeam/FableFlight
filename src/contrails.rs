@@ -481,6 +481,15 @@ pub fn spec_engines(spec: &Spec, stage: usize) -> Vec<EngineMount> {
                 group: G_FUSE,
             }]
         }
+        // (A rocket motor burning ammonia and liquid oxygen: two thirds of its
+        // exhaust by mass is steam, about 1.4 kg of water a kg burnt [est].)
+        Engine::Motor(m) => vec![EngineMount {
+            pos: Vec3::new(0.0, m.nozzle[0] as f32, m.nozzle[1] as f32),
+            scale: 1.4,
+            eta: 0.30,
+            ei_h2o: 1.4,
+            group: G_FUSE,
+        }],
         Engine::Piston(pe) => {
             let scale = ((pe.power / 135_000.0).powf(0.35) * 0.48).clamp(0.32, 0.75) as f32;
             vec![EngineMount {

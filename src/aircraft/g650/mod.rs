@@ -798,6 +798,7 @@ pub static SPEC: Spec = Spec {
     spoiler_cd: 0.05,
     spoiler_cl: 0.40,
     chute: None,
+    canopy_q: None,
     // The flap lever's notches: 0, 10, 20, 39 degrees; VFE 250, 220 and 190 KCAS.
     flaps: &[0.0, 10.0, 20.0, 39.0],
     vfe: &[1e9, 250.0 * KT, 220.0 * KT, 190.0 * KT],

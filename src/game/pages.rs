@@ -632,6 +632,9 @@ impl Game {
         let (state, col) = if p.running { (t!("game.running_2"), white) } else if starting { (t!("game.starting_2"), AMBER) } else { (t!("game.off_3"), SOFT) };
         let detail = if let Some((_, lit, n)) = p.engines() {
             t!("game.of_lit_0", lit, n, p.throttle * 100.0)
+        } else if p.spec.motor().is_some() {
+            // (A rocket motor: its turbopump, and the chamber's pressure as a share of full.)
+            format!("PUMP {:.0}%  ·  PC {:.0}%  ·  {} {:.0}%", p.n1 * 100.0, p.power * 100.0, t!("game.thrust_2"), p.throttle * 100.0)
         } else if p.spec.is_jet() && p.reheat > 0.0 {
             format!("N1 {:.0}%  ·  {} {:.0}%", p.n1 * 100.0, t!("game.reheat"), p.reheat * 100.0)
         } else if p.spec.turboprop_shp().is_some() {

@@ -465,6 +465,7 @@ pub static SPEC: Spec = Spec {
     spoiler_cd: 0.0,
     spoiler_cl: 0.0,
     chute: Some(Chute { cda: 60.0, v_max: 210.0 * KT, v_min: 55.0 * KT }),
+    canopy_q: None,
     // No flaps.
     flaps: &[0.0],
     vfe: &[1e9],

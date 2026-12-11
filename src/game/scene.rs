@@ -50,6 +50,10 @@ impl Game {
             // T56-A-15's commonly quoted normal limit (TO 1C-130H-1 not seen) [est].)
             let egt = match &self.spec.engine {
                 aircraft::Engine::Fan(f) if self.spec.turboprop_shp().is_some() => oat + (560.0 - oat + 450.0 * ((p.n1 - f.idle) / (1.0 - f.idle)).clamp(0.0, 1.1)) * running,
+                // (The X-15's XLR99 has no turbine to measure: its slot carries
+                // the chamber pressure, psi, 600 at full thrust and in step
+                // with it, as its panel's CHAMBER PRESSURE dial shows.)
+                aircraft::Engine::Motor(_) => 600.0 * p.power * p.burner,
                 _ => egt,
             };
             // Fuel flow per engine (kg/h) and the fuel on board (kg), from the engines' burn.

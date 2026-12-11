@@ -40,6 +40,8 @@ pub enum Is {
     ReversersStowed,
     CarbHeat(bool),
     PitotHeat(bool),
+    /// the X-15's ventral fin let go.
+    VentralGone,
 }
 
 /// what an item is checked against.
@@ -80,6 +82,7 @@ impl Is {
             Is::ReversersStowed => p.reverser < 0.05,
             Is::CarbHeat(on) => p.carb_heat == on,
             Is::PitotHeat(on) => p.pitot_heat == on,
+            Is::VentralGone => !p.ventral_on(),
         })
     }
 }
@@ -334,6 +337,39 @@ static SST: &[List] = &[
 ];
 
 /// fighters (the hornet's pocket checklist, kept to what they share).
+/// The X-15: dropped from the B-52 with its turbopump already at idle; a
+/// minute and a half of burn, then a glide home to the lakebed (the flight
+/// manual's sequence, much shortened: the launch panel's precooling, the
+/// auxiliary power units and the reaction controls are left out).
+static X15: &[List] = &[
+    List { name: "Before launch", items: &[
+        i("Canopy", "CLOSED, LOCKED", Is::CanopyOpen(false)),
+        i("Engine master", "ON", Is::Master(true)),
+        i("Igniter idle", "ON", Is::Ignition(true)),
+        i("Turbopump", "IDLE", Is::Hand),
+        i("Stability augmentation", "ENGAGED", Is::Hand),
+        i("Throttle", "OFF", Is::ThrottleIdle),
+    ] },
+    List { name: "Launch", items: &[
+        i("Launch", "RELEASED", Is::Airborne),
+        i("Throttle", "FULL", Is::ThrottleFull),
+        i("Chamber pressure", "600 PSI", Is::Running(true)),
+        i("Climb", "ON PROFILE", Is::Hand),
+    ] },
+    List { name: "Burn-out", items: &[
+        i("Throttle", "OFF", Is::ThrottleIdle),
+        i("Angle of attack", "BELOW 20 DEG", Is::Hand),
+        i("High key", "300 KT, 30,000 FT", Is::Hand),
+    ] },
+    List { name: "Landing", items: &[
+        i("Ventral", "JETTISONED", Is::VentralGone),
+        i("Speed brakes", "AS NEEDED", Is::Hand),
+        i("Flaps", "DOWN", Is::FlapsFull),
+        i("Landing gear", "DOWN", Is::GearDown),
+        i("Touchdown", "200 KT, ON THE SKIDS", Is::Hand),
+    ] },
+];
+
 static FIGHTER: &[List] = &[
     List { name: "Before start", items: &[
         i("Ejection seat", "ARMED", Is::Hand),
@@ -446,6 +482,7 @@ pub fn lists(spec: &Spec) -> &'static [List] {
         8 => PISTON_FIXED,
         1 | 9 | 12 | 13 => JET,
         6 => SST,
+        _ if spec.motor().is_some() => X15,
         2 | 3 | 4 | 7 => FIGHTER,
         _ if body.contains("747") || body.contains("650") => JET,
         _ if spec.is_jet() => FIGHTER,

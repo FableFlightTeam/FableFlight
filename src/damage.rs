@@ -94,6 +94,8 @@ impl Fold {
 pub struct Damage {
     /// the aircraft it is
     pub spec: &'static Spec,
+    /// the canopy is still there (`Spec::canopy_q`: the airstream can tear it off)
+    pub canopy: bool,
     /// span station each wing now ends at (`Spec::span` = whole), left then right
     pub wing: [f32; 2],
     /// the break each wing stump ends in (NONE with a shorter `wing`: a straight cut there)
@@ -144,6 +146,7 @@ impl Damage {
     pub fn new(spec: &'static Spec) -> Self {
         Self {
             spec,
+            canopy: true,
             wing: [spec.span; 2],
             wing_tear: [Tear::NONE; 2],
             fold: [Fold::default(); 2],
@@ -198,6 +201,7 @@ impl Damage {
             Role::Rudder => self.rudder <= 0.0,
             Role::Prop => self.prop <= 0.0,
             Role::Gear(i) => !self.gear[i as usize],
+            Role::Canopy => !self.canopy,
             // Internal structure only shows once the skin over it is torn.
             Role::WingStructure(s) => self.wing[s as usize] >= self.spec.span,
             Role::TailStructure => self.stab[0] > 0.5 && self.stab[1] > 0.5 && self.fin >= 1.0,

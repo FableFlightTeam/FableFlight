@@ -134,7 +134,7 @@ pub fn spec(def: &Def, folder: &Path) -> Result<Spec, String> {
                 f.boost = ab.clamp(1.0, 2.5);
             }
         }
-        Engine::Rocket(_) => {}
+        Engine::Rocket(_) | Engine::Motor(_) => {}
     }
     if let Some([i, full, ab]) = def.fuel_flow_kg_h {
         s.fuel_flow = [i / 3600.0, full / 3600.0, ab.max(full) / 3600.0];

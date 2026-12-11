@@ -1882,6 +1882,7 @@ pub static SPEC: Spec = Spec {
     spoiler_cd: 0.06,
     spoiler_cl: 0.45,
     chute: None,
+    canopy_q: None,
     flaps: &[0.0, 1.0, 5.0, 10.0, 20.0, 25.0, 30.0],
     vfe: &[1e9, 280.0 * KT, 260.0 * KT, 240.0 * KT, 230.0 * KT, 205.0 * KT, 180.0 * KT],
     flap_rate: 1.0 / 40.0,

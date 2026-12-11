@@ -22,6 +22,12 @@ fn wheeled() -> impl Iterator<Item = &'static Spec> {
     BUILTIN.iter().copied().filter(|s| !s.gear.is_empty() && s.rocket().is_none())
 }
 
+/// Lands on steel skids (the X-15's main gear): nothing to spin up, no brakes,
+/// and no steering, its nose wheels castering freely.
+fn on_skids(s: &Spec) -> bool {
+    s.gear.iter().any(|l| l.roll_mu > 0.2)
+}
+
 /// On its wheels on the runway, released, engines at idle, rolling at `v` m/s.
 fn on_runway(spec: &'static Spec, v: f64) -> Plane {
     let mut p = Plane::spawn_ground(spec, 0.66, -2.13, 0.0, 0.5, 0.0);
@@ -206,7 +212,7 @@ fn grass_drags_and_bumps() {
 #[test]
 fn touchdown_spins_the_wheels_up_with_a_puff_of_rubber() {
     let w = world(Surface::Concrete);
-    for spec in wheeled() {
+    for spec in wheeled().filter(|s| !on_skids(s)) {
         let v = spec.approach.0;
         let mut p = on_runway(spec, v);
         // A metre up, sinking at 1.5 m/s, wheels stopped.
@@ -275,6 +281,9 @@ fn every_aircraft_runs_straight_and_turns_on_the_ground() {
         assert!(side < 2.0 && yaw < 2.0, "{} wanders on the runway", spec.name);
         assert!(pedal_max < 0.9, "{} needs full pedal to hold the line", spec.name);
 
+        if on_skids(spec) {
+            continue;
+        }
         // Taxiing at 8 kt with full rudder: it turns, on a sensible radius.
         let mut p = on_runway(spec, 8.0 / KT);
         let c = |p: &Plane| {
