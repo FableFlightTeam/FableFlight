@@ -263,6 +263,18 @@ pub static ALL: &[Mission] = &[
         st("80,000 feet.", Goal::AltAbove(80_000.0)),
         st("The fastest air-breathing manned aircraft ever flown.", Goal::Read(6.0)),
     ] },
+    // The X-15's speed flights: launched from under the B-52's wing near
+    // Silver Lake, some 120 nm north-east of Edwards, at 45,000 ft and Mach
+    // 0.8, to burn out at Mach 5 to 6 and glide home to Rogers Dry Lake.
+    Mission { id: "m_x15", cat: Cat::Mission, title: "X-15 to Mach 5", brief: "Dropped from the B-52 at 45,000 feet: light the rocket, go hypersonic and glide home to Edwards.", aircraft: "x15", airport: "KEDW", runway: None, start: Start::Air { nm: 120.0, bearing: 45.0, ft: 45_000.0, kt: 460.0 }, hour: 10.0, weather: Some("clear"), cold: false, steps: &[
+        sk("Light the engine: throttle up, full thrust.", &["throttle_up"], Goal::Running),
+        st("Pull up to a 15 degree climb, and keep the wings level.", Goal::AltAbove(70_000.0)),
+        st("Push over near 100,000 feet and let it accelerate past Mach 5.", Goal::MachAbove(5.0)),
+        st("Burnt out: glide back toward Edwards, under 20 degrees angle of attack.", Goal::Reach(34.91, -117.88, 25.0)),
+        sk("Jettison the ventral before landing.", &["stage"], Goal::AglBelow(15_000.0)),
+        sk("Flaps and gear down; land on Rogers Dry Lake at 200 kt.", &["flaps_down", "gear"], Goal::Landed),
+        st("Slide to a stop on the skids.", Goal::Stopped),
+    ] },
 ];
 
 pub fn by_id(id: &str) -> Option<&'static Mission> {

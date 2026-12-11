@@ -364,6 +364,8 @@ pub fn cruise_for(spec: &crate::aircraft::Spec, dep: (f64, f64), arr: (f64, f64)
     let key = spec.keys.first().copied().unwrap_or("");
     let max = match key {
         "sr71" => 75_000.0,
+        // (it is no traveller: a minute and a half of thrust, then a glide)
+        "x15" => 45_000.0,
         "concorde" => 58_000.0,
         "g650" => 45_000.0,
         // (A350-900: 43,100 ft, TCDS; docs/a350-airframe.md)

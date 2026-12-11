@@ -1604,11 +1604,13 @@ impl Game {
                 aircraft::Engine::Fan(fe) => (self.plane.burner as f32, (((self.plane.n1 - fe.idle) / (1.0 - fe.idle)).clamp(0.0, 1.0) * if dm.engine > 0.0 { 1.0 } else { 0.0 }) as f32, fe.nozzle_z),
                 // (A rocket: how hard the lit engines burn, and which stage's they are with how many of them, see plane.wgsl `rocket_plume`.)
                 aircraft::Engine::Rocket(rk) => (self.plane.burner as f32, self.plane.plume_code(), rk.stages[self.plane.stage].z[1]),
+                // (A rocket motor: the chamber lit, and how hard it burns, see plane.wgsl `x15_plume`.)
+                aircraft::Engine::Motor(m) => (self.plane.burner as f32, self.plane.power as f32, m.nozzle[1]),
                 _ => (0.0, 0.0, 0.0),
             };
             // (A rocket's plume also wants to know how thin the air is: 0 at the sea, a half by 20 km, 1 in space; and its tiles how hot.)
             let rocket = self.spec.rocket().is_some();
-            let thin = if rocket { 1.0 - (plane::density(geo::pos_to_lla(self.plane.pos).2) / plane::RHO0).min(1.0).powf(0.25) as f32 } else { 0.0 };
+            let thin = if rocket || self.spec.motor().is_some() { 1.0 - (plane::density(geo::pos_to_lla(self.plane.pos).2) / plane::RHO0).min(1.0).powf(0.25) as f32 } else { 0.0 };
             let heat = if rocket { self.plane.heat() } else { 0.0 };
             if burner > 0.01 && self.crash.is_none() {
                 // The flames light the tail from behind (turned down at night, as they are, for the eye that has opened up).
@@ -1662,7 +1664,8 @@ impl Game {
                     // has no windows: its "glass" is the exhaust plumes, which spread by
                     // that thinness; given the rain's ever-growing flow phase instead,
                     // they swelled into a white sheet across the whole view.)
-                    tint: [blur, burner, dry, if p.glass && !rocket { rain_ph[2] } else { thin }],
+                    // (A rocket motor turns no propeller: its plume, which spreads as the air thins, has that in tint.x.)
+                    tint: [if self.spec.motor().is_some() { thin } else { blur }, burner, dry, if p.glass && !rocket { rain_ph[2] } else { thin }],
                     glow: if p.glass && !rocket { [0.0, kind, rain_ph[0], rain_ph[1]] } else { [0.0, kind, heat, 0.0] },
                     params,
                     cast: 1 << render::PLANE_LAYER,

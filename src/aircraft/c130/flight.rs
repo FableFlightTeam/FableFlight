@@ -401,6 +401,7 @@ pub static SPEC: Spec = Spec {
     spoiler_cd: 0.0,
     spoiler_cl: 0.0,
     chute: None,
+    canopy_q: None,
     // 0, 50% (take-off) and 100% (landing); 100% is 36° [est].
     flaps: &[0.0, 18.0, 36.0],
     vfe: &[1e9, 180.0 * KT, 145.0 * KT],

@@ -173,6 +173,18 @@ pub struct Rig {
     /// a CG moved with the Mach number by pumping fuel fore and aft (Concorde,
     /// the SR-71): (Mach, CG as a fraction of `Spec::mac`) pairs, empty for none
     pub cg_mach: &'static [(f64, f64)],
+    /// the whole aircraft's zero-lift drag measured in flight against the
+    /// Mach number (Mach, CD on the wing area), for a type flown far past the
+    /// speed of sound: what it adds to (or, where the measured drag falls
+    /// below it, takes from) `Spec::cd0`, in place of `Spec::cd_wave`'s
+    /// plateau; empty for none
+    pub cd0_mach: &'static [(f64, f64)],
+    /// thin, sharp-edged surfaces that hold no leading-edge suction: the drag
+    /// due to lift is the lift's own slope back (CL²/CLα, the lift tilted
+    /// back by the angle of attack) rather than lifting-line theory's
+    /// CL²/πAe, whenever that is more (the X-15's 5% sections at every Mach
+    /// number, any wing past the speed of sound)
+    pub sharp_le: bool,
 }
 
 /// The flight control system: what the stick asks for and the stability
@@ -282,6 +294,8 @@ impl Rig {
         vortex_burst: 0.6,
         fcs: Fcs::NONE,
         cg_mach: &[],
+        cd0_mach: &[],
+        sharp_le: false,
     };
 
     /// A first rig for any aircraft, from what its `Spec` already says: the
@@ -978,6 +992,7 @@ impl Airframe {
             // section's maximum lift falling away (the buffet boundary).
             let cl_a = if inp.mach > 0.2 { slope(s.foil.cl_a, s.ar, s.tan_c2, s.tan_le, inp.mach, self.m_peak) } else { s.cl_a };
             let m_n = inp.mach / (1.0 + s.tan_c2 * s.tan_c2).sqrt();
+            let cl_a_surf = cl_a;
             let cl_a = cl_a * s.load;
             let cl_lin = cl_a * ae;
             let mut cl_max = (s.foil.cl_max + if s.flap_tau > 0.0 { rig.flap_dcl_max * flap / self.flap_max.max(0.01) } else { 0.0 }) * (1.0 - 0.3 * smooth(0.3, 0.9, m_n));
@@ -1026,6 +1041,9 @@ impl Airframe {
                 cd_v = cl_v * a.sin();
             }
             let mut kind = s.k_ind;
+            if rig.sharp_le {
+                kind = kind.max(1.0 / cl_a_surf.max(0.5));
+            }
             if let Part::Wing(side) = s.part {
                 // Ground effect: more lift close to it, the more so the smaller the
                 // aspect ratio (a slender delta's cushion is three times a glider's),

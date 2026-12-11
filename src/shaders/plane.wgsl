@@ -140,6 +140,7 @@ fn deform(p: vec3f, n: vec3f, mat: vec4f) -> Bent {
   let bent = deform(pos, nrm, mat);
   var at = bent.p;
   if (kind() == 5u && u32(mat.x + 0.5) == M_PLUME) { at = vec3f(pos.xy * rocket_spread(pos), pos.z); }
+  if (kind() == 14u && u32(mat.x + 0.5) == M_PLUME) { at = vec3f(X15_NOZZLE.xy + (pos.xy - X15_NOZZLE.xy) * x15_spread(pos.z), pos.z); }
   let P = (O.model * vec4f(at, 1.0)).xyz;
   let N = (O.model * vec4f(bent.n, 0.0)).xyz;
   return VOut(G.view_proj * vec4f(P, 1.0), P, N, col, uv, mat, mat.z, pos, nrm);
@@ -203,6 +204,8 @@ fn window(p: vec3f) -> f32 {
   if (kind() == 8u) { return -1.0; }
   // A fighter's canopy is blown glass: all of it is window.
   if (fighter()) { return -1.0; }
+  // (The X-15's two windows are a glass piece of their own.)
+  if (kind() == 14u) { return -1.0; }
   // (Concorde's windscreen, side windows and visor are glass pieces of their own.)
   if (kind() == 6u) { return -1.0; }
   // (So are the G650's windshield, side windows and cabin windows: its skin has the openings cut in it.)
@@ -1411,6 +1414,12 @@ fn gauge(id: u32, uv: vec2f, px: f32) -> vec4f {
       redline = 700.0;
       nd[0] = vec4f(dial(P2.y, vmin, vmax, a0, a1), 0.86, 0.035, 0.18); nn = 1;
       // (The F-4E's TEMP C x 100: 0 to 12 clockwise from five o'clock round to one, a red mark at 7; no arcs.)
+      // (The X-15's CHAMBER PRESSURE, psi: 600 at full thrust, 300 at its lowest setting.)
+      if (kind() == 14u) {
+        vmax = 700.0; tn = 14.0; ln = 8.0; lstep = 100.0; ldiv = 100.0;
+        arcs[0] = vec4f(290.0, 610.0, 0.88, 0.95); redline = 650.0;
+        nd[0] = vec4f(dial(P2.y, vmin, vmax, a0, a1), 0.86, 0.035, 0.18);
+      }
       if (kind() == 3u) {
         a0 = rad(150.0); a1 = rad(390.0); vmax = 1200.0; tn = 24.0; ln = 12.0; lfirst = 100.0; lstep = 100.0; ldiv = 100.0; lr = 0.64; lh = 0.15;
         arcs[0] = vec4f(0.0); redline = 685.0; title = S_TEMP; tpos = vec2f(0.0, 0.25); tsz = 0.12;
@@ -1453,6 +1462,8 @@ fn gauge(id: u32, uv: vec2f, px: f32) -> vec4f {
       arcs[0] = vec4f(0.0, 2.0, 0.88, 0.95); arc_col[0] = vec3f(0.6, 0.02, 0.01);
       // (The Blackbird carries 80,000 lb: its scale runs to 90.)
       if (kind() == 7u) { vmax = 90.0; tn = 18.0; ln = 10.0; lstep = 10.0; arcs[0] = vec4f(0.0, 10.0, 0.88, 0.95); }
+      // (The X-15's propellant, about 18,000 lb of oxygen and ammonia: to 20.)
+      if (kind() == 14u) { vmax = 20.0; tn = 20.0; ln = 6.0; lstep = 4.0; arcs[0] = vec4f(0.0, 1.5, 0.88, 0.95); }
       nd[0] = vec4f(dial(P2.w * 2.20462 / 1000.0, vmin, vmax, a0, a1), 0.86, 0.035, 0.18); nn = 1;
       // (The F-4E's: the fuselage cells' 0 to 10 x 1000 lb over the top half, the total
       // internal fuel in the counter below (LBS TOTAL INTERNAL); the fuel is pooled here, so
@@ -1479,6 +1490,8 @@ fn gauge(id: u32, uv: vec2f, px: f32) -> vec4f {
       ln = 6.0; lfirst = 0.4; lstep = 0.4; ldiv = 0.1; lr = 0.62; lh = 0.15;
       // (The Blackbird's runs to Mach 3.6.)
       if (kind() == 7u) { vmax = 3.6; tn = 32.0; tper = 4.0; ln = 9.0; lh = 0.13; }
+      // (The X-15's, from its inertial speed, to Mach 7.)
+      if (kind() == 14u) { vmin = 0.0; vmax = 7.0; tn = 28.0; tper = 4.0; ln = 8.0; lfirst = 0.0; lstep = 1.0; ldiv = 1.0; lh = 0.14; }
       nd[0] = vec4f(dial(P3.x, vmin, vmax, a0, a1), 0.86, 0.035, 0.18); nn = 1;
     }
     // The Blackbird's own (aircraft/sr71).
@@ -2157,6 +2170,109 @@ fn plume_r_at(L: vec3f) -> f32 {
 const SR71_TUB = vec4f(0.46, -0.02, -15.8, -12.3);
 const SR71_CABIN = array<f32, 5>(0.5, 0.0, 1.25, -15.4, -12.2);
 
+// The X-15 (aircraft/x15, kind 14): its one XLR99 on the centreline, the
+// nozzle's exit (x15.py NOZZLE_EXIT_FT) and its radius. tint.x how thin the
+// air is (0 sea level .. 1 a vacuum), tint.y how hard the chamber burns, tint.z
+// the throttle's share of full thrust (0.5 .. 1).
+const X15_NOZZLE = vec4f(0.0, -0.076, 5.959, 0.499);
+// Its cockpit, under the canopy: the round body's largest radius about its
+// centre, lowest, front and back; and where an eye inside it is (x15/pit.rs).
+const X15_TUB = vec4f(0.686, -0.56, -6.95, -3.90);
+const X15_CABIN = array<f32, 5>(0.5, -0.5, 0.8, -6.9, -4.0);
+// The X-15's black: a high-emissivity, heat-resistant paint over the Inconel X
+// skin, a semi-gloss when fresh that showed the sky and the lakebed in it (the
+// flight photographs in Jenkins, SP-2007-562), which each flight's heating
+// dulled unevenly: flatter toward the nose, along the leading edges and on the
+// belly, and in mottled patches that differed from panel to panel. Returns the
+// paint's roughness. (Estimated from photographs; no measured gloss is known.)
+fn x15_rough(L: vec3f, Nl: vec3f, wear: f32, px: f32) -> f32 {
+  let n = Nl * inverseSqrt(max(dot(Nl, Nl), 1e-12));
+  // A faint orange peel, gone where a pixel spans it (it would only sparkle).
+  var r = 0.18 + 0.03 * (nz(L * 9.0).r - 0.5) * (1.0 - smoothstep(0.004, 0.015, px));
+  // Mottling: broad patches the heat flattened (the noise's smooth Perlin channel:
+  // its cellular ones leave a lacy pattern in the highlights).
+  let m = nz(L * 0.42).r + 0.35 * (nz(L * 1.3).r - 0.5);
+  r += 0.13 * smoothstep(0.45, 0.85, m);
+  // The nose ahead of the canopy, the belly, the leading edges.
+  r += 0.12 * smoothstep(-6.6, -8.6, L.z);
+  r += 0.07 * sat(-n.y * 1.3 - 0.2);
+  r += 0.10 * smoothstep(0.55, 1.0, wear);
+  return r;
+}
+
+// The skin's panels are not quite flat (the Inconel sheet between the frames
+// and stringers, the expansion it was built to take): a height a fraction of a
+// millimetre high over half a metre or so, that only shows as the reflections
+// wander across a glossy surface. Faded out where a pixel spans too much of it.
+fn x15_waves(L: vec3f, px: f32) -> f32 {
+  // (The noise's smooth Perlin channel: its cellular ones read as hammered metal.)
+  let w = nz(L * vec3f(0.30, 0.30, 0.18)).r;
+  return (w - 0.5) * 0.004 * (1.0 - smoothstep(0.02, 0.08, px));
+}
+
+// How far a point of the plume's shells is pushed out from its axis: wider
+// the thinner the air and the further aft, where nothing holds the exhaust in.
+fn x15_spread(z: f32) -> f32 {
+  let thin = O.tint.x;
+  let d = max(z - X15_NOZZLE.z, 0.0);
+  return 1.0 + thin * thin * (0.15 + 0.5 * d / 6.0);
+}
+// Ammonia and liquid oxygen burn almost clear: a pale violet-blue core off the
+// nozzle with shock diamonds standing in it low down, a faint salmon sheath; up
+// high the diamonds go and the plume opens out, fainter. (Photographs of
+// launches and the XLR99 on its stand: the flame is hard to see in daylight.)
+fn x15_plume(in: VOut) -> vec4f {
+  let layer = u32(in.mat.w + 0.5);
+  let L = in.L;
+  let lit = burner();
+  if (lit < 0.01) { discard; }
+  let thin = O.tint.x;
+  let pw = mix(0.6, 1.0, sat((O.tint.z - 0.5) * 2.0));
+  let z = L.z - X15_NOZZLE.z;
+  let R = X15_NOZZLE.w;
+  let ndv = abs(dot(normalize(in.N), normalize(in.P)));
+  let t = G.time.x;
+  let n1 = nz(vec3f(L.x * 1.2, L.y * 1.2, z * 0.25 - t * 9.0));
+  let n2 = nz(vec3f(L.x * 3.5, L.y * 3.5, z * 0.7 - t * 19.0));
+  if (layer == 0u) {
+    // Heat haze, less of it the thinner the air.
+    let k = 0.75 * lit * (1.0 - 0.8 * thin) * (0.3 + 0.7 * smoothstep(0.0, 0.6, ndv)) * smoothstep(-0.1, 1.0, z) * (1.0 - smoothstep(9.0, 19.0, z));
+    if (k < 0.01) { discard; }
+    let off = (vec2f(n1.g, n1.b) - 0.5 + (vec2f(n2.r, n2.a) - 0.5) * 0.6) * k * 0.06 / max(length(in.P), 2.0);
+    let uv = in.clip.xy * G.screen.zw + off;
+    var seen = textureLoad(t_scene, vec2i(in.clip.xy), 0).rgb;
+    let q = vec2i(clamp(uv * G.screen.xy, vec2f(0.0), G.screen.xy - 1.0));
+    if (textureLoad(t_gdepth, q, 0) <= in.clip.z) { seen = textureSampleLevel(t_scene, s_clamp, uv, 0.0).rgb; }
+    let a = sat(k * 1.6);
+    return vec4f(seen * a, a);
+  }
+  let l = light_at_nv(in.P);
+  let night = 1.0 - smoothstep(-0.08, 0.1, dot(l.upn, G.sun_dir.xyz));
+  // (The diamonds stand about a nozzle's width and a half apart, fading aft and with height.)
+  let dia = pow(0.5 + 0.5 * cos((z / (R * 2.9) - 0.4) * 6.2832), 3.0) * exp(-max(z, 0.0) / 3.2) * smoothstep(0.2, 0.8, z) * (1.0 - 0.85 * thin);
+  let cone = exp(-max(z, 0.0) / 0.6);
+  let flick = 0.75 + 0.5 * n1.r;
+  var col = vec3f(0.0);
+  var glow = 0.0;
+  if (layer == 2u) {
+    let s = z / 4.4;
+    col = mix(vec3f(0.62, 0.62, 1.0), vec3f(0.95, 0.70, 0.75), smoothstep(0.1, 0.8, s));
+    col = mix(col, vec3f(1.0, 0.92, 0.85), sat(dia * 1.3));
+    glow = (0.12 + 0.8 * cone + 1.6 * dia) * pow(ndv, 1.3) * (1.0 - smoothstep(0.4, 1.0, s)) * flick;
+  } else if (layer == 1u) {
+    let s = z / mix(8.5, 12.0, thin);
+    col = mix(vec3f(0.85, 0.55, 0.60), vec3f(1.0, 0.55, 0.30), smoothstep(0.3, 0.95, s));
+    glow = (0.10 + 0.2 * cone + 0.25 * dia) * pow(ndv, mix(1.8, 0.8, thin)) * (1.0 - smoothstep(0.3, 1.0, s)) * (0.5 + n2.g);
+  } else {
+    let r = length(L.xy - X15_NOZZLE.xy) / max(R * (1.0 - 0.6 * z / 7.0), 0.08);
+    col = mix(vec3f(0.80, 0.78, 1.0), vec3f(0.95, 0.60, 0.65), sat(smoothstep(0.0, 6.0, z) * 0.6 + 0.4 * r));
+    glow = 0.18 * pow(ndv, 3.0) * pow(sat(1.0 - r * r), 1.5) * (1.0 - smoothstep(2.5, 6.5, z)) * (0.6 + 1.2 * dia + 0.6 * cone) * flick;
+  }
+  glow *= lit * pw * smoothstep(-0.12, 0.1, z) * mix(1.0, 0.45, thin);
+  if (glow < 0.0005) { discard; }
+  return vec4f(col * glow * G.sun_dir.w * mix(0.08, 0.008, night), 0.0);
+}
+
 // The rocket (aircraft/starship, kind 5): each stage's engines make one plume on
 // the centreline. Its radius at the exit, the station of the exit plane and
 // the length of the flame, for the booster and for the ship (starship.py).
@@ -2298,6 +2414,7 @@ fn jet_haze(in: VOut) -> vec4f {
 fn plume(in: VOut) -> vec4f {
   if (u32(in.mat.w + 0.5) == 4u) { return jet_haze(in); }
   if (kind() == 5u) { return rocket_plume(in); }
+  if (kind() == 14u) { return x15_plume(in); }
   let layer = u32(in.mat.w + 0.5);
   let ab = burner();
   let dry = dry_power();
@@ -2414,7 +2531,13 @@ fn surface(in: VOut) -> Shaded {
     } else {
       paint = hornet_paint(in.L, in.Nl, dLx, dLy);
     }
-    rel.x += luma(paint.rgb) * 0.004 * PT.view.y * paint.a * (1.0 - smoothstep(0.003, 0.012, px));
+    var h = luma(paint.rgb);
+    // (The X-15's black: its grain and its panels' tones are colour, not relief, and on its gloss
+    // they would crinkle every reflection; only the seams and the fastener heads, well off it, count,
+    // and the markings are flat paint, no prouder than a fastener's head.)
+    if (kind() == 14u) { h = 1.5 * clamp(h - clamp(h, 0.017, 0.029), -0.02, 0.045); }
+    rel.x += h * 0.004 * PT.view.y * paint.a * (1.0 - smoothstep(0.003, 0.012, px));
+    if (kind() == 14u && G.quality.x <= 1.5) { rel.x += x15_waves(in.L, px) * paint.a; }
   }
   let hx = dpdx(rel.x);
   let hy = dpdy(rel.x);
@@ -2469,6 +2592,8 @@ fn surface(in: VOut) -> Shaded {
     case 0u, 1u, 15u: {
       if (id == 1u) { albedo = livery(L, px * 1.2, pt); }
       rough = select(0.13 + 0.08 * ns.g, 0.5 + 0.15 * ns.g, id == 15u);
+      // (The X-15's butt straps at its skin joints, painted with the skin: the cockpit's satin carries P_PIT.)
+      if (kind() == 14u && id == 15u && pt == 0u) { rough = x15_rough(L, in.Nl, in.wear, px) + 0.04; }
       // (The C-130's paint: flat military finishes, or a civil gloss; sheen_c130.)
       if (id == 1u && kind() == 11u) { rough = sheen_c130(L, pt, px * 1.2) + 0.08 * ns.g; }
       if (id == 1u && bare_c172()) {
@@ -2486,6 +2611,8 @@ fn surface(in: VOut) -> Shaded {
         if (kind() == 12u) { albedo = mix(albedo, vec3f(0.016, 0.017, 0.019), mask350(L, max(px, 0.002))); }
         // (Only the Hornet's: on a camouflage the tans and greens are not stains.)
         rough = 0.48 + 0.14 * ns.g - select(0.0, 0.12, kind() == 2u) * smoothstep(0.02, 0.10, paint.r - paint.b);
+        // (The X-15's semi-gloss black, unevenly heat-dulled: x15_rough.)
+        if (kind() == 14u) { rough = x15_rough(L, in.Nl, in.wear, px); }
         // (A dark paint's panels: the lighter, baked ones flatter, the darker, fresher ones with more of a sheen.)
         rough += PT.view.z * (sat(luma(paint.rgb) * 25.0) - 0.5);
         // (Concorde's is an airliner's gloss white, kept clean.)
@@ -2815,6 +2942,28 @@ fn surface(in: VOut) -> Shaded {
         }
         break;
       }
+      if (kind() == 14u) {
+        // The XLR99's bell: brazed tubes, heat-stained bronze going blue and
+        // sooted toward the lip; inside (in.mat.w 1) black, and lit by the
+        // flame while the chamber burns.
+        let part = u32(in.mat.w + 0.5);
+        let a = atan2(L.y - X15_NOZZLE.y, L.x);
+        let tubes = 0.85 + 0.15 * cos(a * 180.0);
+        let s = sat((L.z - X15_NOZZLE.z + 0.45) / 0.45);
+        rough = 0.45 + 0.2 * fine.g;
+        albedo = mix(vec3f(0.30, 0.24, 0.18), vec3f(0.16, 0.15, 0.19), smoothstep(0.2, 0.9, s)) * tubes * (0.7 + 0.4 * ns.g);
+        albedo = mix(albedo, vec3f(0.03), smoothstep(0.9, 1.0, s) * 0.6);
+        if (part > 0u) {
+          albedo = vec3f(0.04, 0.036, 0.034) * (0.6 + 0.8 * fine.g) * tubes;
+          rough = 0.85;
+          metal = 0.2;
+          let deep = sat((X15_NOZZLE.z - L.z) / 0.9);
+          let heat = burner() * (0.8 + 0.4 * nz(vec3f(L.xy * 2.0, G.time.x * 7.0)).r) * mix(0.4, 1.6, deep);
+          emit = mix(vec3f(0.60, 0.55, 1.0), vec3f(0.95, 0.85, 1.0), sat(heat * 0.5)) * heat * G.sun_dir.w * mix(0.08, 0.014, night);
+          ao = max(ao, 0.3);
+        }
+        break;
+      }
       if (kind() == 11u) {
         // C-130: a T56's tailpipe, heat-tinted stainless steel streaked with soot.
         rough = 0.45;
@@ -3010,6 +3159,9 @@ fn surface(in: VOut) -> Shaded {
   if (kind() == 10u) { inside = step(abs(L.x), 0.58) * step(-1.11, L.z) * step(L.z, 2.69) * step(-0.5, L.y) * step(L.y, 0.78) * select(0.0, 1.0, id != M_LIVERY && pt != P_FUSE && pt != P_COWL && pt != P_WING); }
   if (kind() == 12u) { inside = step(abs(L.x), A350_TUB.x) * step(A350_TUB.z, L.z) * step(L.z, A350_TUB.w) * step(A350_TUB.y, L.y) * select(0.0, 1.0, pt != P_HORNET); }
   if (kind() == 13u) { inside = step(abs(L.x), A320_TUB.x) * step(A320_TUB.z, L.z) * step(L.z, A320_TUB.w) * step(A320_TUB.y, L.y) * select(0.0, 1.0, pt != P_HORNET); }
+  // The X-15's: everything in the round body under the canopy but its outer skin (the tub's walls lie against it,
+  // so only the material tells them apart: the skin is plain satin, the cockpit's satin carries a pattern).
+  if (kind() == 14u) { inside = step(length(vec2f(L.x, L.y - X15_NOZZLE.y)), X15_TUB.x + 0.05) * step(X15_TUB.z, L.z) * step(L.z, X15_TUB.w) * step(X15_TUB.y, L.y) * select(1.0, 0.0, id == M_SATIN && pt == 0u); }
   if (kind() == 7u) { inside = step(abs(L.x), SR71_TUB.x) * step(SR71_TUB.z, L.z) * step(L.z, SR71_TUB.w) * step(SR71_TUB.y, L.y) * select(0.0, 1.0, pt != P_HORNET); }
   // (a downloaded aircraft has no cabin of ours where its own model is)
   if (id == M_TEX) { inside = 0.0; }
@@ -3384,6 +3536,7 @@ fn tex_glass(in: VOut) -> vec4f {
   if (kind() == 10u) { in_cabin = from_inside && abs(eye_l.x) < 0.58 && eye_l.y > -0.46 && eye_l.y < 0.78 && eye_l.z > -1.1 && eye_l.z < 2.7; }
   if (kind() == 12u) { in_cabin = from_inside && abs(eye_l.x) < A350_CABIN[0] && eye_l.y > A350_CABIN[1] && eye_l.y < A350_CABIN[2] && eye_l.z > A350_CABIN[3] && eye_l.z < A350_CABIN[4]; }
   if (kind() == 13u) { in_cabin = from_inside && abs(eye_l.x) < A320_CABIN[0] && eye_l.y > A320_CABIN[1] && eye_l.y < A320_CABIN[2] && eye_l.z > A320_CABIN[3] && eye_l.z < A320_CABIN[4]; }
+  if (kind() == 14u) { in_cabin = from_inside && abs(eye_l.x) < X15_CABIN[0] && eye_l.y > X15_CABIN[1] && eye_l.y < X15_CABIN[2] && eye_l.z > X15_CABIN[3] && eye_l.z < X15_CABIN[4]; }
   if (kind() == 7u) { in_cabin = from_inside && abs(eye_l.x) < SR71_CABIN[0] && eye_l.y > SR71_CABIN[1] && eye_l.y < SR71_CABIN[2] && eye_l.z > SR71_CABIN[3] && eye_l.z < SR71_CABIN[4]; }
   let wind = abs(in.Nl.x) < 0.5;
   let tb = select(vec3f(0.0, 0.0, 1.0), vec3f(1.0, 0.0, 0.0), wind);

@@ -491,6 +491,7 @@ pub static SPEC: Spec = Spec {
     spoiler_cd: 0.0,
     spoiler_cl: 0.0,
     chute: None,
+    canopy_q: None,
     // The nose: up with the visor up, visor down, 5 degrees, 12.5 degrees; the
     // visor and the nose at 5 degrees are good for 325 kt, fully down for 270 kt.
     flaps: &NOSE,

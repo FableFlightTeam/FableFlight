@@ -205,6 +205,7 @@ pub static SPEC: Spec = Spec {
     spoiler_cd: 0.0,
     spoiler_cl: 0.0,
     chute: None,
+    canopy_q: None,
     flaps: &[0.0, 10.0, 20.0, 30.0],
     // 110 kt for the first notch, 85 kt beyond.
     vfe: &[V_NONE, 110.0 * KT, 85.0 * KT, 85.0 * KT],

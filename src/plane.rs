@@ -263,6 +263,10 @@ pub struct Plane {
     pub n1: f64,
     /// how far the afterburners are lit, 0..1: min reheat lights them at 0.3, max at 1.
     pub burner: f64,
+    /// a rocket aeroplane's reaction controls (`Rcs`): the propellant left
+    /// for them (kg) and what they fire about each axis now (-1..1, as `Input::Rcs`)
+    pub rcs_left: f64,
+    pub rcs_cmd: DVec3,
     /// the throttle past the military detent, 0..1 of the afterburner range (types with real reheat).
     pub reheat: f64,
     /// how long the throttle has been pushed against the detent (s).
@@ -437,6 +441,8 @@ fn part_group(p: Part) -> usize {
 
 /// Sea-level air density (kg/m³).
 pub const RHO0: f64 = 1.225;
+/// Standard sea-level pressure (Pa).
+pub const P_SL: f64 = 101_325.0;
 
 impl Plane {
     pub fn spawn(spec: &'static Spec, lat: f64, lon: f64, alt: f64, heading: f64, speed: f64) -> Self {
@@ -489,6 +495,8 @@ impl Plane {
             payload: spec.payload[0],
             n1: 0.0,
             burner: 0.0,
+            rcs_left: spec.motor().and_then(|m| m.rcs).map_or(0.0, |r| r.supply),
+            rcs_cmd: DVec3::ZERO,
             reheat: 0.0,
             detent: 0.0,
             drop: 0.0,
@@ -607,6 +615,12 @@ impl Plane {
             }
             p.engine_state(speed, rho);
         }
+        if spec.motor().is_some() {
+            // A rocket-powered aeroplane starts as it is dropped from under the
+            // B-52's wing: the turbopump at idle, the igniter idle on, the
+            // chamber not yet lit (the throttle out of OFF lights it), gliding.
+            (p.throttle, p.charge, p.power, p.n1, p.burner, p.running) = (0.0, 0.0, 0.0, 1.0, 0.0, false);
+        }
         p.rot = DQuat::from_mat3(&DMat3::from_cols(f.cross(u), u, -f)) * DQuat::from_rotation_x(p.trim);
         p
     }
@@ -636,6 +650,13 @@ impl Plane {
                 p.prop_rate = fe.idle * fe.n1_rpm * std::f64::consts::TAU / 60.0;
             }
             Engine::Rocket(_) => {}
+            // (on the ground: cold, the turbopump still)
+            Engine::Motor(_) => {
+                (p.n1, p.running, p.burner) = (0.0, false, 0.0);
+                // (On the ground it stands on its skids: the ventral, which
+                // reaches below them, was let go on the way down.)
+                p.dmg.prop = 0.0;
+            }
         }
         p.trim = 0.08;
         p.law.f = 0.0;
@@ -847,6 +868,14 @@ impl Plane {
     }
 
     pub fn toggle_gear(&mut self) {
+        // (The X-15's gear is let down by a handle that unlatches it, and falls
+        // by its weight and the air: there is no raising it again in flight.)
+        if self.spec.motor().is_some() && self.gear_down {
+            if !self.on_ground {
+                self.note("GEAR DOWN: IT CANNOT BE RAISED");
+            }
+            return;
+        }
         // The squat switch blocks retraction on the ground. (A rocket has none to raise.)
         if !(self.gear_down && self.on_ground) && self.spec.rocket().is_none() && !self.spec.fixed_gear() {
             self.gear_down = !self.gear_down;
@@ -854,6 +883,10 @@ impl Plane {
     }
     /// Slides the canopy open or shut (the model decides whether it has one).
     pub fn toggle_canopy(&mut self) {
+        // (one torn off by the airstream is gone: nothing to shut)
+        if !self.dmg.canopy {
+            return;
+        }
         self.canopy_open = !self.canopy_open;
     }
     pub fn set_flaps(&mut self, delta: i32) {
@@ -1107,6 +1140,9 @@ impl Plane {
             Input::Mach => self.mach() as f32,
             Input::Canopy => self.canopy as f32,
             Input::Speedbrake => self.speedbrake as f32,
+            Input::Ventral => (self.spec.motor().is_some() && self.dmg.prop <= 0.0) as u8 as f32,
+            // (in the pilot's sense: the moment's yaw and roll are the other way about)
+            Input::Rcs(k) => (self.rcs_cmd[k.min(2) as usize] * if k == 0 { 1.0 } else { -1.0 }) as f32,
             Input::NdRange => self.nd_range as f32,
         }
     }
@@ -1718,7 +1754,8 @@ impl Plane {
                 Self::prop_load(&Self::pitched(pe, coarse), w, v, rho, 1.0).0
             }
             Engine::Fan(fe) => Self::fan_thrust(fe, Self::n1_target(fe, throttle), v, h) * self.inlet(v / sound_speed(h)) * self.dry_fade(fe, v / sound_speed(h)),
-            Engine::Rocket(_) => 0.0,
+            Engine::Motor(m) if throttle > Self::MOTOR_OFF => m.thrust(throttle, pressure_ratio(h) * P_SL),
+            Engine::Rocket(_) | Engine::Motor(_) => 0.0,
         }
     }
     /// The engine already running as the throttle has it.
@@ -1729,14 +1766,23 @@ impl Plane {
                 self.n1 = Self::n1_target(fe, self.throttle);
                 self.prop_rate = self.n1 * fe.n1_rpm * std::f64::consts::TAU / 60.0;
             }
-            Engine::Rocket(_) => {}
+            Engine::Rocket(_) | Engine::Motor(_) => {}
         }
     }
+    /// A rocket motor's throttle at or below this is OFF.
+    pub const MOTOR_OFF: f64 = 0.01;
 
     // ---------------------------------------------------------------- trim
 
-    /// Drag coefficient of the shock waves near the speed of sound (Lock's fourth-power rise).
+    /// Drag coefficient of the shock waves near the speed of sound (Lock's
+    /// fourth-power rise); for a type with its drag measured against Mach
+    /// (`Rig::cd0_mach`), all that the measurement adds to `Spec::cd0`, less
+    /// the base drag a burning rocket motor's exhaust fills.
     fn wave_cd(&self, mach: f64) -> f64 {
+        if let Some(t) = self.spec.rig.map(|r| r.cd0_mach).filter(|t| !t.is_empty()) {
+            let base = self.spec.motor().map_or(0.0, |m| crate::aircraft::lerp_table(m.base_cd, mach) * self.burner);
+            return crate::aircraft::lerp_table(t, mach) - self.spec.cd0 - base;
+        }
         if self.spec.cd_wave > 0.0 {
             self.spec.cd_wave * smooth(self.spec.mcrit, self.spec.mcrit + 0.25, mach)
         } else if self.spec.mcrit > 0.0 && mach > self.spec.mcrit {
@@ -2613,6 +2659,18 @@ impl Plane {
         let mut wdot = DVec3::ZERO;
         let q = 0.5 * rho * v * v;
         let k = self.scale();
+        // A canopy unlocked or open in the airstream: past `Spec::canopy_q`
+        // the air gets under it and tears it off over its hinge. The cockpit
+        // is left open for the rest of the flight.
+        if let Some(qmax) = spec.canopy_q {
+            if self.dmg.canopy && self.canopy > 0.01 && q > qmax {
+                self.dmg.canopy = false;
+                (self.canopy_open, self.canopy) = (true, 1.0);
+                self.shed.push(ShedReq::new(Sel::Role(Role::Canopy), Tear::NONE, Vec3::new(0.0, 3.0, 5.0), 7.0 / self.scale()));
+                self.kick(DVec3::new(0.25, 0.1, 0.0));
+                self.note("CANOPY TORN OFF (AIRFLOW)");
+            }
+        }
 
         // Spoilers: the speedbrake lever in flight; on the ground, with the
         // power off and still rolling fast, they all come up to dump the lift.
@@ -2929,6 +2987,39 @@ impl Plane {
                 force_b += DVec3::NEG_Z * thrust;
                 self.dmg.smoke = if self.dmg.engine < 1.0 { (1.0 - self.dmg.engine) * (0.3 + 0.7 * self.n1 as f32) } else { 0.0 };
             }
+            Engine::Motor(m) => {
+                // The turbopump: primed and run up to idle with the igniter
+                // idle switch on (ignition) and the prime and pump idle held
+                // (the starter), on the bus's power; it stays at idle until
+                // the ignition goes off or the propellant runs out.
+                let can = self.ignition && self.sys.powered() && self.fuel > 0.0 && eng > 0.0 && !self.sys.fail.engine;
+                if self.auto_start > 0.0 {
+                    self.auto_start -= dt;
+                    self.starter_on = true;
+                }
+                if can && (self.starter_on || self.n1 >= 1.0) {
+                    self.n1 = (self.n1 + dt / m.spin_up).min(1.0);
+                } else {
+                    self.n1 = (self.n1 - dt / 3.0).max(0.0);
+                }
+                if self.n1 >= 1.0 {
+                    (self.starter_on, self.auto_start) = (false, 0.0);
+                }
+                // The chamber lights as the throttle leaves OFF, the pump at
+                // idle, and burns from `throttle_min` up; its pressure builds
+                // in about half a second and dies as quickly.
+                self.running = can && self.n1 >= 1.0 && self.throttle > Self::MOTOR_OFF;
+                let want = if self.running { 1.0 } else { 0.0 };
+                self.burner += (want - self.burner) * (dt * if want > self.burner { 4.0 } else { 8.0 }).min(1.0);
+                let frac = m.frac(self.charge) * self.burner * eng;
+                let thrust = (frac * m.thrust_vac - pressure_ratio(h) * P_SL * m.exit_area * self.burner).max(0.0);
+                self.power = frac;
+                self.fuel_flow = m.flow(self.charge) * self.burner;
+                self.prop_rate = 0.0;
+                self.last_thrust = thrust;
+                force_b += DVec3::NEG_Z * thrust;
+                self.dmg.smoke = if self.dmg.engine < 1.0 { (1.0 - self.dmg.engine) * (0.3 + 0.7 * self.burner as f32) } else { 0.0 };
+            }
             Engine::Rocket(_) => {}
         }
         self.prop += dt * self.prop_rate;
@@ -2942,7 +3033,8 @@ impl Plane {
         let charging = match &spec.engine {
             Engine::Piston(_) => self.running && self.prop_rate > 95.0,
             Engine::Fan(fe) => self.running && self.n1 > 0.8 * fe.idle,
-            Engine::Rocket(_) => true,
+            // (its auxiliary power units, on hydrogen peroxide, make the electricity)
+            Engine::Rocket(_) | Engine::Motor(_) => true,
         };
         let cranking = !self.running && (c.starter || self.auto_start > 0.0 || self.starter_on);
         // (The A350's generators carry its buses with the batteries off: systems::Electrics::gen_bus.)
@@ -3440,6 +3532,9 @@ impl Plane {
             _ => DVec3::ZERO,
         };
         let gyro = -self.omega.cross(spec.inertia * self.omega + spin);
+        if let Some(r) = spec.motor().and_then(|m| m.rcs) {
+            torque_b += self.reaction_controls(&r, dt, q);
+        }
         self.omega += (wdot + (torque_b + gyro) / spec.inertia) * dt;
         self.omega = self.omega.clamp_length_max(6.0);
         self.pos += self.vel * dt;

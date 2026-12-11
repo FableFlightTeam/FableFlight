@@ -147,6 +147,8 @@ pub fn class_of(spec: &aircraft::Spec) -> Class {
         6 => Class::None,
         2..=4 => Class::Fighter,
         7 => Class::None,
+        // (nor the X-15, a research rocket dropped from a bomber)
+        14 => Class::None,
         _ if body.contains("747") => Class::Airliner,
         _ if spec.is_jet() && spec.mass > 100_000.0 => Class::Airliner,
         _ if spec.is_jet() => Class::BizJet,

@@ -186,6 +186,9 @@ impl Game {
             "ignition" if self.spec.id == 11 => format!("{}{}", if p.ignition { "RUN" } else { "GROUND STOP" }, if p.starter_on || p.cranking { " · START" } else { "" }),
             "canopy" if self.spec.id == 11 => if p.canopy_open { "OPEN" } else { "CLOSED" }.into(),
             "flaps_up" if self.spec.id == 11 => format!("{:.0} %", 100.0 * self.spec.flaps.get(p.flap_set as usize).copied().unwrap_or(0.0) / self.spec.flaps.last().copied().unwrap_or(1.0).max(1.0)),
+            "ignition" if self.spec.motor().is_some() => on_off(p.ignition).into(),
+            "starter" if self.spec.motor().is_some() => if p.burner > 0.05 { "RUNNING".into() } else if p.n1 >= 1.0 { "IDLE".into() } else if p.n1 > 0.0 { format!("PRIME {:.0} %", p.n1 * 100.0) } else { "OFF".into() },
+            "stage" if self.spec.motor().is_some() => if p.ventral_on() { "ON".into() } else { "JETTISONED".into() },
             "ignition" if self.spec.is_jet() => format!("{}{}", if p.ignition { "RUN" } else { "CUTOFF" }, if p.starter_on || p.cranking { " · START" } else { "" }),
             "ignition" => format!("{}{}", on_off(p.ignition), if p.starter_on || p.cranking { " · START" } else { "" }),
             "fuel_control_l" | "fuel_control_r" | "battery_l" | "battery_r" => {
@@ -303,6 +306,11 @@ impl Game {
             "speedbrake" if self.spec.chute.is_some() => t!("game.drag_chute"),
             "ignition" if self.spec.id == 11 => t!("game.condition_levers"),
             "canopy" if self.spec.id == 11 => t!("game.cargo_ramp_door"),
+            // (The X-15's engine panel and its ventral's jettison handle.)
+            "master" if self.spec.motor().is_some() => t!("game.engine_master"),
+            "ignition" if self.spec.motor().is_some() => t!("game.igniter_idle"),
+            "starter" if self.spec.motor().is_some() => t!("game.turbopump_idle"),
+            "stage" if self.spec.motor().is_some() => t!("game.ventral_jettison"),
             _ => bind::ACTIONS.iter().find(|a| a.id == id).map(|a| a.label()).unwrap_or_else(|| aircraft::c172::cabin::action_label(id)),
         };
         if aim.is_some() || self.vcursor {

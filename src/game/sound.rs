@@ -114,7 +114,8 @@ impl Game {
         let ground_speed = (p.vel - up * vs).length();
         // The sound was tuned on the light single: a jet's airflow is scaled to match.
         let jet = !matches!(p.spec.sound, aircraft::Sound::Piston | aircraft::Sound::Rocket);
-        let sk = if jet { 0.45 } else { 1.0 };
+        // (A rocket-powered aeroplane's airflow is a jet's: it is as fast.)
+        let sk = if jet || p.spec.motor().is_some() { 0.45 } else { 1.0 };
         let params = audio::Params {
             live: if live { 1.0 } else { 0.0 },
             master: if self.sound_on { self.volume * self.effects_volume } else { 0.0 },
@@ -124,7 +125,7 @@ impl Game {
             throttle: p.throttle as f32,
             health: p.dmg.engine,
             prop: p.dmg.prop,
-            airspeed: (if jet { p.ias() } else { air } * sk) as f32,
+            airspeed: (if jet || p.spec.motor().is_some() { p.ias() } else { air } * sk) as f32,
             vne: (p.spec.vne * sk) as f32,
             jet: if jet { 1.0 } else { 0.0 },
             n1: p.n1 as f32,
@@ -132,7 +133,13 @@ impl Game {
             burner: p.burner as f32,
             four: if matches!(&p.spec.engine, aircraft::Engine::Fan(f) if f.n >= 4) { 1.0 } else { 0.0 },
             turboprop: if matches!(p.spec.sound, aircraft::Sound::Turboprop) { 1.0 } else { 0.0 },
-            rocket: if matches!(p.spec.sound, aircraft::Sound::Rocket) { p.n1 as f32 } else { 0.0 },
+            // (One rocket motor in an aeroplane, the X-15's: about a third as
+            // loud as the cluster the synth was made for, as hard as its chamber burns.)
+            rocket: match (&p.spec.sound, p.spec.motor()) {
+                (aircraft::Sound::Rocket, Some(_)) => (0.3 * p.burner * p.power) as f32,
+                (aircraft::Sound::Rocket, None) => p.n1 as f32,
+                _ => 0.0,
+            },
             air: (plane::density(geo::pos_to_lla(p.pos).2) / plane::RHO0) as f32,
             g_load: p.g_load as f32,
             rough: p.air.sigma_w as f32,
