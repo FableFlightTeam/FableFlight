@@ -297,6 +297,19 @@ mod tests {
         Index::parse(include_str!("../assets/testdata/dtpp_fixture.xml")).unwrap()
     }
 
+    #[test]
+    fn index_reads_windows_line_endings() {
+        // a windows checkout of the fixture can have \r\n: the index is the same.
+        let crlf = include_str!("../assets/testdata/dtpp_fixture.xml").replace('\r', "").replace('\n', "\r\n");
+        let (a, b) = (index(), Index::parse(&crlf).unwrap());
+        assert_eq!((a.cycle.clone(), a.from.clone(), a.to.clone()), (b.cycle.clone(), b.from.clone(), b.to.clone()));
+        for (apt, charts) in &a.charts {
+            let names = |c: &[Chart]| c.iter().map(|c| (c.name.clone(), c.pdf.clone(), c.amendment.clone())).collect::<Vec<_>>();
+            assert_eq!(names(charts), names(&b.charts[apt]), "{apt}");
+        }
+        assert_eq!(a.charts.len(), b.charts.len());
+    }
+
     fn pdf(idx: &Index, apt: &str, ident: &str, rtype: char) -> Option<(String, Confidence)> {
         idx.find(apt, ident, rtype).map(|f| (f.chart.pdf.clone(), f.confidence))
     }

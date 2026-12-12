@@ -597,14 +597,19 @@ mod tests {
 
     #[test]
     fn converter_round_trip() {
-        // the converter still makes the expected file from the records, where python is installed.
+        // the converter still makes the expected file from the records, where python is installed
+        // (python3, or python on windows, where python3 can be a stub that only points at the store).
         let dir = env!("CARGO_MANIFEST_DIR");
-        match std::process::Command::new("python3").current_dir(dir).args(["-I", "assets/mkcifp.py", "assets/testdata/cifp_fixture.txt", "-"]).output() {
-            Ok(o) => {
+        let python = ["python3", "python"].into_iter().find(|p| std::process::Command::new(p).arg("--version").output().is_ok_and(|o| o.status.success()));
+        match python {
+            Some(py) => {
+                let o = std::process::Command::new(py).current_dir(dir).args(["-I", "assets/mkcifp.py", "assets/testdata/cifp_fixture.txt", "-"]).output().unwrap();
                 assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-                assert_eq!(String::from_utf8_lossy(&o.stdout), FIXTURE);
+                // the converter writes \n; a windows checkout of the fixture can have \r\n.
+                assert!(!o.stdout.contains(&b'\r'), "the converter wrote a carriage return");
+                assert_eq!(String::from_utf8_lossy(&o.stdout), FIXTURE.replace('\r', ""));
             }
-            Err(e) => eprintln!("converter_round_trip: no python3 ({e}), checking the expected output only"),
+            None => eprintln!("converter_round_trip: no python3 or python, checking the expected output only"),
         }
         // and the bundled file holds every line of it, so it came from the same converter and cycle.
         let mut text = String::new();
@@ -615,6 +620,9 @@ mod tests {
         }
         // what navdata.rs reads from it.
         let db = Db::parse(FIXTURE);
+        // (read the same with windows line endings)
+        let crlf = Db::parse(&FIXTURE.replace('\r', "").replace('\n', "\r\n"));
+        assert_eq!((crlf.cycle.clone(), crlf.procs.values().map(Vec::len).sum::<usize>(), crlf.fixes.len()), (db.cycle.clone(), db.procs.values().map(Vec::len).sum::<usize>(), db.fixes.len()));
         assert_eq!(db.cycle, Some(Cycle { ident: "2612".into(), from: "2026-11-26".into(), to: "2026-12-24".into() }));
         let a = db.approach("KMRY", "R28LY").unwrap();
         assert_eq!((a.rtype, a.var, a.service.clone()), ('R', 15.0, vec!["LP".to_string(), "LNAV".to_string()]));
