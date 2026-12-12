@@ -1016,6 +1016,11 @@ impl Game {
         if !self.atc.speak {
             self.atc.voice.clear();
         }
+        // the approach trainer: no controllers (its briefing says so), no clearances asked for or missed.
+        if self.trainer.is_some() {
+            self.atc.voice.pump(self.audio.as_ref());
+            return;
+        }
         if self.atc.auto && self.atc.on {
             let s = self.atc_situation();
             self.atc.drive(&s, dt, &cs, c.now);

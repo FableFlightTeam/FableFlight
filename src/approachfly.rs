@@ -105,14 +105,8 @@ pub enum Figure {
     Clean,
     /// The intermediate segment's speed and flaps.
     Approach,
-    /// The final approach speed and landing flaps.
-    Final,
     /// VREF.
     Vref,
-    /// The go-around's flaps and speed.
-    GoAround,
-    /// The missed approach climb speed.
-    Climb,
     /// The holding speed (always within the FAA's limits, `Schedule::hold_at`).
     Hold,
 }
@@ -146,6 +140,8 @@ pub struct Schedule {
     pub max_descent_fpm: f64,
     /// The slowest each notch may be brought in at (index: the notch it leaves), kt.
     pub retract_kt: Vec<f64>,
+    /// Each lever notch's flap angle (the `Spec`'s), degrees, for what is said.
+    pub flap_deg: Vec<f64>,
 }
 
 /// The FAA's maximum holding airspeeds (AIM 5-3-8 j 2): 200 kt up to 6,000 ft
@@ -236,6 +232,7 @@ impl Schedule {
             climb_fpm: autopilot::level_rate(s) * 196.85,
             max_descent_fpm: if s.is_jet() { 1500.0 } else { 1000.0 },
             retract_kt,
+            flap_deg: s.flaps.to_vec(),
         }
     }
 
@@ -711,6 +708,8 @@ pub struct Flyer {
     seg_now: Option<Segment>,
     along_nm: f64,
     stopped: bool,
+    /// where it was at the last step (the flat frame, m)
+    at: Option<DVec2>,
 }
 
 /// Where and how a flight starts: some way before the first fix, on course to it.
@@ -725,6 +724,17 @@ pub struct Start {
     pub to_fix_nm: f64,
 }
 
+/// The minimums a plan is flown to: the pilot's DA or MDA (feet MSL, from the
+/// plate) if entered, else [`TRAINER_DEFAULT_FT`] above the threshold, labelled so.
+pub fn minimums_for(plan: &ApproachPlan, entered_ft: Option<f64>) -> Minimums {
+    let thr_ft = plan.final_app.runway.as_ref().map(|r| r.elev_ft);
+    let kind = if plan.vertical != VerticalGuidance::None { MinimumsKind::Decision } else { MinimumsKind::Descent };
+    match entered_ft {
+        Some(ft) => Minimums { ft, kind, source: MinimumsSource::Entered },
+        None => Minimums { ft: thr_ft.unwrap_or(0.0) + TRAINER_DEFAULT_FT, kind, source: MinimumsSource::TrainerDefault },
+    }
+}
+
 impl Flyer {
     /// A flyer for a plan, an aircraft schedule and an ending. `minimums_ft`:
     /// the pilot's DA or MDA (feet MSL, as the plate prints it), if any.
@@ -732,12 +742,7 @@ impl Flyer {
         let thr_ft = plan.final_app.runway.as_ref().map(|r| r.elev_ft);
         let origin = plan.final_app.runway.as_ref().map(|r| r.threshold).or_else(|| plan.legs.first().map(|l| l.end)).unwrap_or((start.lat, start.lon));
         let flat = Flat::new(origin);
-        let glidepath = plan.vertical != VerticalGuidance::None;
-        let kind = if glidepath { MinimumsKind::Decision } else { MinimumsKind::Descent };
-        let minimums = match minimums_ft {
-            Some(ft) => Minimums { ft, kind, source: MinimumsSource::Entered },
-            None => Minimums { ft: thr_ft.unwrap_or(0.0) + TRAINER_DEFAULT_FT, kind, source: MinimumsSource::TrainerDefault },
-        };
+        let minimums = minimums_for(&plan, minimums_ft);
         let start_xy = flat.xy((start.lat, start.lon));
         let tracks = tracks(&plan, &flat, start_xy);
         let strip = plan.final_app.runway.as_ref().map(|rw| {
@@ -787,6 +792,7 @@ impl Flyer {
             seg_now: None,
             along_nm: 0.0,
             stopped: false,
+            at: None,
         }
     }
 
@@ -834,6 +840,21 @@ impl Flyer {
         self.phase
     }
 
+    /// Whether the minimums have been reached (they can no longer be changed).
+    pub fn minimums_called(&self) -> bool {
+        self.minimums_called
+    }
+
+    /// The pilot's minimums from the plate (feet MSL), or none for the trainer's
+    /// default; false, unchanged, once the minimums have been reached.
+    pub fn set_minimums(&mut self, entered_ft: Option<f64>) -> bool {
+        if self.minimums_called {
+            return false;
+        }
+        self.minimums = minimums_for(&self.plan, entered_ft);
+        true
+    }
+
     /// Everything that happened, in order.
     pub fn events(&self) -> &[Logged] {
         &self.events
@@ -844,12 +865,12 @@ impl Flyer {
         self.t
     }
 
-// (for the coach, the profile strip and the video chapters: steps 3-6)
-#[allow(dead_code)]
+    /// Where it is on the procedure, for the coach and the displays.
     pub fn progress(&self) -> Progress {
         let leg = &self.plan.legs[self.leg.min(self.plan.legs.len() - 1)];
         let to_fix = match (&self.tracks[self.leg].steer, &self.follow) {
             (Steer::Path(_), Some(f)) => Some((f.line.len() - f.s).max(0.0) / NM),
+            (Steer::Direct(fx), _) => self.at.map(|a| (*fx - a).length() / NM),
             _ => None,
         };
         Progress {
@@ -911,6 +932,7 @@ impl Flyer {
         }
         let s = State::of(p);
         let pos = self.pos(p);
+        self.at = Some(pos);
         let alt_ft = s.alt / FT;
         let thr_ft = self.plan.final_app.runway.as_ref().map_or(0.0, |r| r.elev_ft);
         let ground = ground_h.unwrap_or(thr_ft * FT);
@@ -1745,6 +1767,10 @@ pub struct Setup {
     pub hour: Option<f64>,
     /// The weather was given (--weather): else clear skies.
     pub weather_given: bool,
+    /// The briefing opens, paused, once the flight is loaded (not for scripted shots and recordings).
+    pub brief: bool,
+    /// The briefing page it opens on (`--pause-menu briefing:N`, for scripted shots).
+    pub brief_page: usize,
 }
 
 impl Setup {
@@ -1763,19 +1789,29 @@ impl Setup {
             skip_secs: 0.0,
             hour: None,
             weather_given: false,
+            brief: true,
+            brief_page: 0,
         })
     }
 }
 
-/// A trainer flight in the game: the flyer, and whether it still has the aircraft.
+/// A trainer flight in the game: the flyer, its coach, and whether it still has the aircraft.
 pub struct Session {
     pub flyer: Flyer,
     /// Flying; false once it has stopped or handed over (the flight's log is kept).
     pub active: bool,
     /// the game runway's threshold (radians)
     thr: Option<(f64, f64)>,
-    /// events already shown
-    shown: usize,
+    pub coach: crate::approachcoach::Coach,
+    /// The briefing page shown, and whether the briefing still opens by itself once loaded.
+    pub brief_page: usize,
+    pub brief_pending: bool,
+    /// The minimums being typed in the briefing, feet MSL.
+    pub min_edit: f64,
+    /// When it stopped flying (game seconds): the coach's clock runs on from there.
+    pub stopped_at: Option<f64>,
+    /// The coach's words on their way from the voice.
+    pub(crate) speech: Option<crate::approachcoach::Speaking>,
 }
 
 impl Flyer {
@@ -1783,59 +1819,6 @@ impl Flyer {
     pub fn strip_position(&self, p: &Plane) -> Option<(f64, f64)> {
         self.strip.map(|_| self.on_strip(self.pos(p)))
     }
-}
-
-/// What the pilot is told of an event, if anything.
-fn event_text(fl: &Flyer, e: &Event) -> Option<String> {
-    use crate::i18n::t;
-    Some(match e {
-        Event::Started => {
-            let m = fl.minimums;
-            let kind = match m.kind {
-                MinimumsKind::Decision => t!("trainer.da").to_string(),
-                MinimumsKind::Descent => t!("trainer.mda").to_string(),
-            };
-            let source = match m.source {
-                MinimumsSource::Entered => String::new(),
-                MinimumsSource::TrainerDefault => t!("trainer.default_minimums").to_string(),
-            };
-            t!("trainer.started", fl.plan.title.as_str(), fl.plan.airport.as_str(), kind, m.ft.round(), source)
-        }
-        Event::FixCrossed { fix, alt_ft, ias_kt, .. } => t!("trainer.fix", fix.as_str(), alt_ft.round(), ias_kt.round()),
-        Event::SegmentStarted(sg) => match sg {
-            Segment::Initial => t!("trainer.segment_initial").to_string(),
-            Segment::Intermediate => t!("trainer.segment_intermediate").to_string(),
-            Segment::Final => t!("trainer.segment_final").to_string(),
-            Segment::Missed => t!("trainer.segment_missed").to_string(),
-            Segment::Hold => return None,
-        },
-        Event::ApproachArmed => t!("trainer.apr_armed").to_string(),
-        Event::LocalizerCaptured => t!("trainer.localizer").to_string(),
-        Event::GlideslopeCaptured => t!("trainer.glideslope").to_string(),
-        Event::GlidepathIntercepted => t!("trainer.glidepath").to_string(),
-        Event::Flaps { deg, .. } => t!("trainer.flaps", deg.round()),
-        Event::Gear { down: true } => t!("trainer.gear_down").to_string(),
-        Event::Gear { down: false } => t!("trainer.gear_up").to_string(),
-        Event::Speedbrake { out: true } => t!("trainer.speedbrake_out").to_string(),
-        Event::Speedbrake { out: false } => t!("trainer.speedbrake_in").to_string(),
-        Event::MinimumsReached { .. } => t!("trainer.minimums").to_string(),
-        Event::Visual => t!("trainer.visual").to_string(),
-        Event::GoAround { .. } => t!("trainer.go_around").to_string(),
-        Event::MissedAltitude { alt_ft } => t!("trainer.missed_altitude", alt_ft.round()),
-        Event::HoldEntered { fix, entry } => {
-            let how = match entry {
-                Entry::Direct => t!("trainer.entry_direct").to_string(),
-                Entry::Teardrop => t!("trainer.entry_teardrop").to_string(),
-                Entry::Parallel => t!("trainer.entry_parallel").to_string(),
-            };
-            t!("trainer.hold_entered", fix.as_str(), how)
-        }
-        Event::HoldCircuit { fix, n } => t!("trainer.hold_circuit", fix.as_str(), n),
-        Event::Flare { .. } => t!("trainer.flare").to_string(),
-        Event::Touchdown { sink_fpm, from_threshold_m, off_centreline_m, .. } => t!("trainer.touchdown", sink_fpm.round(), from_threshold_m.round(), off_centreline_m.abs().round()),
-        Event::Stopped { .. } => t!("trainer.stopped").to_string(),
-        Event::HandedOver(_) => t!("trainer.handed_over").to_string(),
-    })
 }
 
 impl crate::Game {
@@ -1887,11 +1870,12 @@ impl crate::Game {
             self.radios.tune_nav(st, self.plane.pos);
         }
         flyer.engage(&mut self.ap, &self.plane);
-        self.trainer = Some(Session { flyer, active: true, thr, shown: 0 });
+        let coach = crate::approachcoach::Coach::new(&flyer.plan, &flyer.schedule, flyer.minimums);
+        let min_edit = flyer.minimums.ft;
+        self.trainer = Some(Session { flyer, active: true, thr, coach, brief_page: setup.brief_page, brief_pending: setup.brief, min_edit, stopped_at: None, speech: None });
         if setup.skip_secs > 0.0 {
             self.approach_skip(setup.skip_secs);
         }
-        self.approach_news();
         self.loading = Some(crate::Loading::new(self.real));
     }
 
@@ -1966,7 +1950,6 @@ impl crate::Game {
             ses.active = false;
         }
         self.trainer = Some(ses);
-        self.approach_news();
         // time back to real time for the landing, and with the pilot's hands.
         if matches!(phase, Phase::Landing | Phase::Rollout | Phase::Done) || r.is_err() {
             self.warp = 1;
@@ -1981,28 +1964,11 @@ impl crate::Game {
         let Some(ses) = self.trainer.as_mut().filter(|s| s.active) else { return };
         ses.active = false;
         ses.flyer.log(Event::HandedOver(Stop::Pilot));
-        self.approach_news();
-    }
-
-    /// The trainer's news on the status line.
-    fn approach_news(&mut self) {
-        let Some(ses) = self.trainer.as_mut() else { return };
-        let mut said = None;
-        for l in &ses.flyer.events()[ses.shown..] {
-            if let Some(s) = event_text(&ses.flyer, &l.event) {
-                said = Some(s);
-            }
-        }
-        ses.shown = ses.flyer.events().len();
-        if let Some(s) = said {
-            self.status = s;
-            self.status_until = self.real + 6.0;
-        }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::approachplan::Options;
     use crate::nav::{nav_reading, Station};
@@ -2032,22 +1998,22 @@ mod tests {
         looping: bool,
     }
 
-    struct Run {
-        fl: Flyer,
+    pub(crate) struct Run {
+        pub(crate) fl: Flyer,
         samples: Vec<Sample>,
-        name: String,
+        pub(crate) name: String,
     }
 
     /// How a test flight is set up.
-    struct Case<'a> {
-        apt: &'a str,
-        app: &'a str,
-        trans: Option<&'a str>,
-        key: &'a str,
-        ending: Ending,
-        minimums: Option<f64>,
+    pub(crate) struct Case<'a> {
+        pub(crate) apt: &'a str,
+        pub(crate) app: &'a str,
+        pub(crate) trans: Option<&'a str>,
+        pub(crate) key: &'a str,
+        pub(crate) ending: Ending,
+        pub(crate) minimums: Option<f64>,
         /// wind from (degrees true), knots
-        wind: Option<(f64, f64)>,
+        pub(crate) wind: Option<(f64, f64)>,
     }
 
     /// The plan built for an aircraft: holds and turns timed at its approach speed with the autopilot's bank.
@@ -2057,6 +2023,11 @@ mod tests {
     }
 
     fn fly(c: Case, secs: f64) -> Run {
+        fly_with(c, secs, |_, _| {})
+    }
+
+    /// A flight, with a look at it every tenth of a second (for the coach).
+    pub(crate) fn fly_with(c: Case, secs: f64, mut each: impl FnMut(&Flyer, &Plane)) -> Run {
         let spec = crate::aircraft::by_key(c.key).unwrap();
         let probe = Plane::spawn(spec, 0.6, -2.1, 1000.0, 0.0, spec.approach.0 * 1.6);
         let sched = Schedule::for_aircraft(&probe);
@@ -2091,6 +2062,9 @@ mod tests {
             }
             p.notes.clear();
             p.shed.clear();
+            if k % 12 == 0 {
+                each(&fl, &p);
+            }
             if (k % 240 == 0 || (k % 30 == 0 && fl.phase == Phase::Landing)) && std::env::var("FLY_TRACE").is_ok() {
                 let s = State::of(&p);
                 println!("{:6.0} {:?} leg {} alt {:.0} vs {:.0} ias {:.0} tgt {:.0}/{:.0} ap {:?}/{:?} alt {:.0} vs {:.0} cap {} flaps {} gear {} trk {:.0} gps {:.0} along {:.2} path {:?} pitch {:.1} alpha {:.1} thr {:.2}", fl.t, fl.phase, fl.leg, s.alt / FT, s.vs * 196.85, s.ias / KT, fl.target_ft, fl.target_kt, ap.lat, ap.vert, ap.alt / FT, ap.vs * 196.85, ap.alt_cap, p.flap_set, p.gear_down, s.trk, ap.gps_trk.unwrap_or(0.0), fl.along_nm, fl.path_ft.map(|x| x.round()), s.pitch.to_degrees(), p.alpha.to_degrees(), p.throttle);

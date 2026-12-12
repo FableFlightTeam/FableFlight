@@ -498,6 +498,18 @@ impl Game {
                 self.pad_home_focus(&resume);
             }
             ui.add_space(8.0);
+            // the approach trainer's briefing, while there is a trainer flight.
+            if self.trainer.is_some() {
+                let b = menu::big_button(ui, t!("coach.ui_briefing"), Hint::None, false, page == Page::Briefing);
+                if b.clicked() {
+                    self.pause_page = if page == Page::Briefing { Page::Game } else { Page::Briefing };
+                }
+                if page == Page::Briefing {
+                    self.pad_home_focus(&b);
+                }
+            } else if page == Page::Briefing {
+                self.pause_page = Page::Game;
+            }
             for (p, text) in [(Page::Settings, t!("game.settings")), (Page::Logbook, t!("log.logbook")), (Page::Flights, tr_en("Flights and replay")), (Page::Controls, t!("game.controls_reference")), (Page::Failures, t!("game.failures_2"))] {
                 let b = menu::big_button(ui, text, Hint::None, false, page == p);
                 if b.clicked() {
@@ -538,6 +550,20 @@ impl Game {
         });
 
         // The key list or the failures, beside the buttons.
+        if self.pause_page == Page::Briefing && self.trainer.is_some() {
+            let x = margin + col_w + 48.0;
+            let w = (screen.width() - x - margin).clamp(300.0, 820.0);
+            let h = screen.height() - 2.0 * margin.max(64.0);
+            egui::Area::new(egui::Id::unique("pause_page")).order(egui::Order::Foreground).fixed_pos(egui::pos2(x, margin.max(64.0))).show(ctx, |ui| {
+                menu::panel().inner_margin(24.0).show(ui, |ui| {
+                    ui.set_width(w - 48.0);
+                    ui.set_max_height(h - 48.0);
+                    if self.briefing_panel(ui) {
+                        *act = Some(PauseAct::Resume);
+                    }
+                });
+            });
+        }
         if matches!(self.pause_page, Page::Controls | Page::Failures | Page::Flights | Page::Logbook) {
             let x = margin + col_w + 48.0;
             let w = (screen.width() - x - margin).clamp(300.0, 820.0);

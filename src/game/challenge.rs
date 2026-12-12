@@ -6,6 +6,7 @@ impl Game {
     /// Starts a landing challenge: its aircraft, weather and hour, then the
     /// approach to its runway.
     pub(crate) fn start_challenge(&mut self, i: usize) {
+        self.trainer = None;
         let c = &challenge::ALL[i];
         let Some((idx, _)) = c.runway() else { return };
         self.leave_challenge();

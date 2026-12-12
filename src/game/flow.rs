@@ -128,6 +128,8 @@ impl Game {
     }
 
     pub(crate) fn start_airport(&mut self, idx: u32, runway: Option<String>, approach: bool, keep_local: bool) {
+        // (any other flight ends a trainer session, flying or not)
+        self.trainer = None;
         let a = &airports::Db::get().apts[idx as usize];
         self.status = t!("game.preparing", a.code(), a.name);
         self.status_until = self.real + 60.0;
@@ -299,6 +301,7 @@ impl Game {
     /// Back to the globe, looking at where we were.
     pub(crate) fn to_globe(&mut self) {
         self.end_flight(false);
+        self.trainer = None;
         self.end_mission();
         self.career_flight = None;
         self.set_pause_menu(false);
@@ -418,6 +421,7 @@ impl Game {
         if self.menu.starting {
             return;
         }
+        self.trainer = None;
         self.set_aircraft(aircraft::nth(self.menu.aircraft));
         // remember the start for next time.
         let db = airports::Db::get();
