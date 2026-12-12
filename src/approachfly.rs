@@ -1739,7 +1739,7 @@ impl crate::Game {
         self.utc = (hour - start.lon / 15.0).rem_euclid(24.0);
         self.set_pause_menu(false);
         self.info_open = false;
-        self.atc.reset();
+        self.atc.reset_airborne();
         self.plan.clear();
         self.mode = crate::Mode::Fly;
         self.respawn_at(start.lat.to_radians(), start.lon.to_radians(), start.alt_ft * FT, start.course.to_radians(), tas(start.ias_kt * KT, start.alt_ft * FT));
@@ -1763,20 +1763,24 @@ impl crate::Game {
     }
 
     /// Flies the first `secs` of the trainer flight at once, before the
-    /// picture starts, stopping short of the landing.
+    /// picture starts, stopping short of the landing. Over flat ground at the
+    /// runway's height: the scenery there is not in yet, and its coarse
+    /// far tiles can stand hundreds of feet above the real ground.
     fn approach_skip(&mut self, secs: f64) {
         let dt = 1.0 / 120.0;
         let Some(mut ses) = self.trainer.take() else { return };
+        let elev = st_elev(&ses.flyer.plan);
+        let mut flat = crate::world::World::new(crate::sources::Loader::new(self.src.clone(), 0), 14);
+        flat.flat = Some(elev);
         let t0 = ses.flyer.time();
         while ses.flyer.time() - t0 < secs && !matches!(ses.flyer.phase(), Phase::Landing | Phase::Rollout | Phase::Done) {
             let mut c = Controls::default();
-            let ground = self.approach_ground(&ses);
             let nav = self.radios.nav.as_ref().map(|st| autopilot::Nav { st, reading: crate::nav::nav_reading(st, self.radios.obs, self.plane.pos), obs: self.radios.obs });
-            if ses.flyer.step(&mut self.plane, &mut self.ap, nav.as_ref(), ground, &mut c, dt).is_err() {
+            if ses.flyer.step(&mut self.plane, &mut self.ap, nav.as_ref(), Some(elev), &mut c, dt).is_err() {
                 ses.active = false;
                 break;
             }
-            if self.plane.step(dt, &c, &self.world).is_some() {
+            if self.plane.step(dt, &c, &flat).is_some() {
                 // (into the ground: left for the flight to show)
                 break;
             }
