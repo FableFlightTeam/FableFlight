@@ -242,6 +242,10 @@ for r in recs:
         last = pr['last']
         if navsec0 == 'D ' and (nav0, f(r, 55, 56)) in vordec:
             vv = vordec[(nav0, f(r, 55, 56))]
+        elif pt == 'TF' and name[0] not in 'RHP' and r[36:38] == 'D ' and (ident, f(r, 35, 36)) in vordec:
+            # a conventional approach's track to a vor is charted as that vor's radial: kccr's
+            # colli to ccr, charted 352 (declination 17e), not 356 (the airport's 13e).
+            vv = vordec[(ident, f(r, 35, 36))]
         elif pt in ('HM', 'HF', 'HA') and not nav0 and last and last[0] == ident and crs.isdigit():
             if abs((int(crs) / 10 - last[1] + 90) % 180 - 90) < 2:
                 vv = last[2]

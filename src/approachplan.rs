@@ -1940,6 +1940,9 @@ mod tests {
         assert!(dist(pt.end, pt.fix_pos.unwrap()) / NM > dist(fawne.end, pt.fix_pos.unwrap()) / NM && dist(pt.end, pt.fix_pos.unwrap()) / NM < 10.0);
         let back = &p.legs[pi + 2];
         assert_eq!((back.fix.as_deref(), mag(back)), (Some("HUKVI"), 191.0));
+        // colli to ccr, a track to the vor: the plate's 352, by ccr's declination (17e), not 356 by the airport's (13e).
+        let to_ccr = p.legs.iter().find(|l| l.pt == "TF" && l.fix.as_deref() == Some("CCR")).unwrap();
+        assert_eq!(mag(to_ccr), 352.0);
         assert_eq!(leg(&p, "HUKVI", Segment::Intermediate).alt.unwrap().rule.target(), 1500.0);
         let faf = &p.legs[p.final_app.faf.unwrap()];
         assert_eq!((faf.fix.as_deref(), faf.alt.unwrap().rule.target()), (Some("CCR"), 1100.0));
