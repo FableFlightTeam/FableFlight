@@ -33,8 +33,11 @@
 # recommended navaid, theta its true radial where the leg ends on one (cr, vr), dist the route or
 # hold distance in nm, or minutes after a t (t1.0), vangle the vertical angle in degrees (-3.00),
 # radius an rf leg's arc radius or an af leg's dme distance in nm, ref the rf leg's centre fix or the
-# navaid an af, cd, vd, fd, cr or vr leg is flown from, speeddesc the speed limit's + - or @.
-# courses are true, made from the airport's magnetic variation; approach courses keep a tenth.
+# navaid an af, cd, vd, fd, cr or vr leg is flown from, speeddesc the speed limit's + - or @, and,
+# only where it is not the airport's, the variation the leg's course was made true with (a vor's
+# station declination, for a leg on one of its radials).
+# courses are true, made from the airport's magnetic variation (or that vor's declination);
+# approach courses keep a tenth.
 import datetime, gzip, re, sys
 
 src, out = sys.argv[1], sys.argv[2]
@@ -89,6 +92,7 @@ for l in lines_in[:10]:
 enrt = {}      # (ident, icao) for EA.
 term = {}      # (airport, ident) for PC, PN and PG.
 vhf = {}       # (ident, icao) for D.
+vordec = {}    # (ident, icao) for a vor's station declination.
 ndb = {}       # (ident, icao) for DB.
 locs = {}      # (airport, ident) for PI: the localizer antenna.
 apvar = {}
@@ -104,6 +108,9 @@ for r in recs:
         p = latlon(r[32:51]) or latlon(r[55:74])
         if p:
             (ndb if sub == 'B' else vhf)[(f(r, 14, 17), f(r, 20, 21))] = p
+        # a vor's radials are its own: magnetic by its station declination (5.66), not the local variation.
+        if sub == ' ' and r[27] == 'V' and r[74] in 'EW':
+            vordec[(f(r, 14, 17), f(r, 20, 21))] = var(r[74:79])
     elif sec == 'P' and r[21] == '0':
         apt, sub = f(r, 7, 10), r[12]
         if sub in 'CNG':
@@ -209,7 +216,7 @@ for r in recs:
         continue
     key = (apt, kind, name, trans, rtype)
     if key not in procs:
-        procs[key] = {'legs': [], 'missed': [], 'm': False, 'q': r[118:120]}
+        procs[key] = {'legs': [], 'missed': [], 'm': False, 'q': r[118:120], 'last': None}
         order.append(key)
     pr = procs[key]
     # the missed approach starts at the first leg flagged m in description column 42.
@@ -224,16 +231,32 @@ for r in recs:
         continue
     v = apvar.get(apt, 0.0)
     crs = f(r, 71, 74)
+    # an approach leg on a vor's radial (its recommended navaid is a vor) is made true with
+    # that vor's declination, as charted: kccr's cf legs on the ccr r-011 and r-044 (declination
+    # 17e, the airport's variation 13e), ksfo's missed approach on the sfo r-281. a hold with no
+    # navaid of its own on the same line as the leg into its fix keeps that leg's.
+    vv = v
+    if kind == 'F':
+        nav0, navsec0 = f(r, 51, 54), r[78:80]
+        last = pr['last']
+        if navsec0 == 'D ' and (nav0, f(r, 55, 56)) in vordec:
+            vv = vordec[(nav0, f(r, 55, 56))]
+        elif pt in ('HM', 'HF', 'HA') and not nav0 and last and last[0] == ident and crs.isdigit():
+            if abs((int(crs) / 10 - last[1] + 90) % 180 - 90) < 2:
+                vv = last[2]
     try:
-        crs = ('%.1f' if kind == 'F' else '%.0f') % ((int(crs) / 10 + v) % 360) if crs and 'T' not in crs else ''
+        mcrs = int(crs) / 10 if crs and 'T' not in crs else None
+        crs = ('%.1f' if kind == 'F' else '%.0f') % ((mcrs + vv) % 360) if mcrs is not None else ''
         crs = crs[:-2] if crs.endswith('.0') else crs
     except ValueError:
-        crs = ''
+        mcrs, crs = None, ''
+    if kind == 'F':
+        pr['last'] = (ident, mcrs, vv) if mcrs is not None else None
     leg = [ident if p else '', '%.5f' % p[0] if p else '', '%.5f' % p[1] if p else '', pt, crs, r[82].strip(), alt(f(r, 85, 89)), alt(f(r, 90, 94)), f(r, 100, 102).lstrip('0')]
     if kind == 'F':
         nav, navsec = f(r, 51, 54), r[78:80]
         theta = num(f(r, 63, 66), 0.1) if pt in ('CR', 'VR') else None
-        theta = (theta + v) % 360 if theta is not None else None
+        theta = (theta + vv) % 360 if theta is not None else None
         d = f(r, 75, 78)
         dist = ('T' + g(num(d[1:], 0.1))) if d.startswith('T') else g(num(d, 0.1))
         va = g(num(f(r, 103, 106), 0.01), '%.2f')
@@ -247,6 +270,8 @@ for r in recs:
                 radius = num(f(r, 67, 70), 0.1)
         leg += [r[39:43].rstrip(), r[43].strip(), nav, g(theta), dist, va, g(radius, '%.3f'),
                 '%.5f' % ref[0] if ref else '', '%.5f' % ref[1] if ref else '', r[117].strip()]
+        if vv != v:
+            leg.append(g(vv))
     (pr['missed'] if pr['m'] else pr['legs']).append(','.join(leg))
 
 # path points (4.1.28): the fas data block's glide path angle, tch, threshold, reference path
