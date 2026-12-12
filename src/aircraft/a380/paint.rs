@@ -1,5 +1,5 @@
 //! The A380's paint schemes: what the aircraft picker offers
-//! (`aircraft::liveries`). plane.wgsl paints them (`livery_a380` and the
+//! (`aircraft::liveries`). skin380.wgsl paints them (`livery_a380` and the
 //! `a380_*` functions after it), the style in `colours[0][3]`; the finish
 //! over them (`skin_a380`: panel shades, door handle markings, the static
 //! ports' outlines, polished leading edges, walkway and no-step lines), the
@@ -82,19 +82,19 @@ mod tests {
     use super::super::dims::*;
     use super::*;
 
-    /// The numbers after `const NAME = ` in plane.wgsl (a scalar, a vecNf or an array of f32).
+    /// The numbers after `const NAME = ` in skin380.wgsl (a scalar, a vecNf or an array of f32).
     fn shader_const(src: &str, name: &str) -> Vec<f32> {
         let key = format!("const {name} = ");
-        let at = src.find(&key).unwrap_or_else(|| panic!("plane.wgsl has no {name}")) + key.len();
+        let at = src.find(&key).unwrap_or_else(|| panic!("skin380.wgsl has no {name}")) + key.len();
         let body = src[at..at + src[at..].find(';').unwrap()].trim();
         let body = if body.starts_with("vec") || body.starts_with("array") { &body[body.find('(').unwrap() + 1..body.rfind(')').unwrap()] } else { body };
         body.split(',').map(|v| v.trim().trim_start_matches("vec4f(").trim_end_matches(')')).map(|v| v.parse::<f32>().unwrap_or_else(|_| panic!("{name}: {v:?}"))).collect()
     }
 
-    /// plane.wgsl's copies of the dimensions its paint and relief follow.
+    /// skin380.wgsl's copies of the dimensions its paint and relief follow.
     #[test]
     fn shader_mirrors_dims() {
-        let src = include_str!("../../shaders/plane.wgsl");
+        let src = include_str!("../../shaders/skin380.wgsl");
         let c = |v: [f32; 4]| v;
         let cargo: Vec<f32> = [FWD_CARGO_DOOR, AFT_CARGO_DOOR, BULK_CARGO_DOOR].iter().flat_map(|v| c(*v)).collect();
         let want: &[(&str, Vec<f32>)] = &[
@@ -125,10 +125,10 @@ mod tests {
         for (name, v) in want {
             let got = shader_const(src, name);
             if got.len() != v.len() || got.iter().zip(v.iter()).any(|(a, b)| (a - b).abs() > 1e-4) {
-                bad.push(format!("{name}: plane.wgsl {got:?}, dims {v:?}"));
+                bad.push(format!("{name}: skin380.wgsl {got:?}, dims {v:?}"));
             }
         }
-        assert!(bad.is_empty(), "plane.wgsl's A380 paint and relief are out of step with a380::dims:\n{}", bad.join("\n"));
+        assert!(bad.is_empty(), "skin380.wgsl's A380 paint and relief are out of step with a380::dims:\n{}", bad.join("\n"));
     }
 
     #[test]
@@ -140,10 +140,10 @@ mod tests {
         }
     }
 
-    /// The registrations and the fin's "A380" plane.wgsl spells (8-bit glyphs, A380_REGS, A380_STR_A380).
+    /// The registrations and the fin's "A380" skin380.wgsl spells (8-bit glyphs, A380_REGS, A380_STR_A380).
     #[test]
     fn shader_strings_spell() {
-        let src = include_str!("../../shaders/plane.wgsl");
+        let src = include_str!("../../shaders/skin380.wgsl");
         let pack = |s: &str| -> String {
             let g: Vec<u32> = s.chars().map(crate::aircraft::b747::deck::glyph).collect();
             let word = |k: usize| g.iter().skip(k).take(4).enumerate().fold(0u32, |a, (i, v)| a | (v << (8 * i)));
@@ -151,7 +151,7 @@ mod tests {
         };
         for s in ["F-WWOW", "OV-ORA", "KS-KEA", "ZZ-WHT", "A380"] {
             assert!(s.chars().all(|c| crate::aircraft::b747::deck::glyph(c) != 15));
-            assert!(src.contains(&pack(s)), "plane.wgsl does not spell {s} as {}", pack(s));
+            assert!(src.contains(&pack(s)), "skin380.wgsl does not spell {s} as {}", pack(s));
         }
     }
 }

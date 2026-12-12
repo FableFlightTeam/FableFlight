@@ -34,6 +34,7 @@ pub mod mat {
     pub const DISPLAY: f32 = 14.0; // radio readout; extra = which display
     pub const SATIN: f32 = 15.0; // satin paint / primer
     pub const PROPDISC: f32 = 16.0; // the blur of a spinning propeller
+    pub const PLUME: f32 = 17.0; // afterburner / rocket exhaust plume
 }
 /// Surface patterns (vertex `mat.y`); keep in step with plane.wgsl.
 pub mod pat {
@@ -217,6 +218,12 @@ impl Mesh {
     }
 
     /// Box with rounded edges, `h` half extents, `r` edge radius.
+    /// `rbox`, with the corners of a rounding under 1.6 mm left square (a
+    /// plain box: 24 vertices instead of 384). Too small to see from a
+    /// pilot's seat; for cockpits with thousands of small keys and caps.
+    pub fn rbox_lod(&mut self, m: &Mat, c: Vec3, h: Vec3, r: f32, rot: Quat) {
+        self.rbox(m, c, h, if r < 0.0016 { 0.0 } else { r }, rot);
+    }
     pub fn rbox(&mut self, m: &Mat, c: Vec3, h: Vec3, r: f32, rot: Quat) {
         let start = self.v.len();
         let r = r.min(h.min_element() * 0.999).max(0.0);
@@ -617,6 +624,9 @@ pub enum Input {
     FuelValve,
     PropControl,
     CowlFlaps,
+    /// the carburettor heat and pitot heat switches (0 off, 1 on): the C172's and DR400's knobs and rockers
+    CarbHeat,
+    PitotHeat,
     /// thrust reversers, 0 stowed .. 1 deployed
     Reverser,
     /// the Mach number (inlet spikes follow it)
@@ -625,6 +635,8 @@ pub enum Input {
     Canopy,
     /// the speed brake handle, 0 stowed .. 1 (`Plane::speedbrake`; the spoilers follow it in flight)
     Speedbrake,
+    /// an EFIS range selector's detent (`Plane::nd_range`: 0 ZOOM, 1 10 NM .. 7 640 NM)
+    NdRange,
 }
 
 /// How an input is shaped before it moves a piece.

@@ -709,22 +709,39 @@ fn grow(species: usize, variant: usize, lod: usize) -> (TB, TreeDim) {
     (t, dim)
 }
 
+/// Whether a species keeps its leaves through the winter (the shaders' leaf
+/// seasons, common.wgsl `season_leaf`): the conifers, palms, gums and the
+/// tropical trees do; the others turn in the autumn and stand bare till the
+/// spring. Must match EVERGREEN in trees.wgsl.
+pub fn evergreen(species: usize) -> bool {
+    matches!(species, SPRUCE | PINE | PALM | CYPRESS | TROPICAL | GUM)
+}
+
 pub fn build_meshes() -> TreeMeshes {
     let mut meshes = Vec::new();
     let mut dims = Vec::new();
     for s in 0..SPECIES {
         for v in 0..VARIANTS {
             let mut cards = (Vec::new(), Vec::new());
+            let ever = evergreen(s);
             for l in 0..LODS - 1 {
                 let (m, d) = grow(s, v, l);
                 if l == 0 {
                     dims.push(d);
                     cards = (m.cv, m.ci);
+                    // (an evergreen's sprays carry it in their style, + 4: trees.wgsl vs_card)
+                    if ever {
+                        for x in &mut cards.0 {
+                            x.uv[3] += 4.0;
+                        }
+                    }
                 }
-                // The shader draws each tree with only the model for its distance.
+                // The shader draws each tree with only the model for its
+                // distance; uv.y: whether it keeps its leaves.
                 let mut v = m.v;
                 for x in &mut v {
                     x.uv[0] = l as f32;
+                    x.uv[1] = if ever { 1.0 } else { 0.0 };
                 }
                 meshes.push((v, m.i));
             }
@@ -1147,4 +1164,22 @@ pub fn place(cx: &Ctx, vt: &VecTile, hoods: &Hoods, built: &[u8], roads: &[u8]) 
 
 fn eff_cold(lat: f64, elev: f32) -> bool {
     lat.abs() as f32 + elev.max(0.0) / 140.0 > 60.0
+}
+
+#[cfg(test)]
+mod season_tests {
+    use super::*;
+
+    #[test]
+    fn the_shaders_know_the_evergreens() {
+        let wgsl = include_str!("shaders/trees.wgsl");
+        let line = wgsl.lines().find(|l| l.starts_with("const EVERGREEN =")).expect("EVERGREEN missing");
+        let hex = line.split("0x").nth(1).unwrap().trim_end_matches(|c: char| !c.is_ascii_hexdigit());
+        let mask = u32::from_str_radix(hex, 16).unwrap();
+        for s in 0..SPECIES {
+            assert_eq!(mask >> s & 1 == 1, evergreen(s), "species {s}");
+        }
+        assert!(wgsl.contains("model / 4u") && VARIANTS == 4);
+        assert!(evergreen(SPRUCE) && evergreen(PINE) && !evergreen(OAK) && !evergreen(BIRCH));
+    }
 }

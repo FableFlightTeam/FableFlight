@@ -19,12 +19,18 @@
 //! close by, a long low rumble rolling in from far off, arriving at the speed
 //! of sound), and rain (a hiss all round; in the cockpit, drops drumming on
 //! the windshield and roof, turning into a roar at speed).
+//!
+//! In the main menu, music (see `music`): recorded chord progressions in a
+//! random order, with light aircraft flying over now and then.
 use parking_lot::Mutex;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::num::NonZero;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
+
+mod music;
+pub(crate) mod radio;
 
 /// The cockpit warnings that are sounding.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
@@ -54,8 +60,10 @@ pub struct Warn {
 pub struct Params {
     /// 1 while flying; 0 paused, in the menu or crashed (the aircraft falls silent)
     pub live: f32,
-    /// overall volume (0 = muted)
+    /// the game's sounds' volume (0 = muted)
     pub master: f32,
+    /// the menu music's volume: 0 out of the menu (it fades out and stops)
+    pub music: f32,
     /// engine revolutions per minute
     pub rpm: f32,
     /// power being made, 0..1 of rated, and where the throttle is
@@ -150,6 +158,8 @@ pub enum Event {
 struct Shared {
     params: Mutex<Params>,
     events: Mutex<Vec<Event>>,
+    /// ATC messages waiting to go out on the radio (see `radio`)
+    radio: Mutex<std::collections::VecDeque<radio::Transmission>>,
 }
 
 pub struct Audio {
@@ -175,6 +185,7 @@ impl Audio {
             .or_else(|_| rodio::DeviceSinkBuilder::open_default_sink())
             .map_err(|e| log::warn!("no sound: {e}"))
             .ok()?;
+        music::preload();
         sink.mixer().add(Synth::new(shared.clone()));
         Some(sink)
     }
@@ -191,6 +202,7 @@ impl Audio {
     /// No sound device: samples are generated on demand with `take`.
     pub fn offline() -> Self {
         let shared = Arc::new(Shared::default());
+        music::preload();
         let synth = Synth::new(shared.clone());
         Self { shared, sink: Mutex::new(None), broken: Arc::new(AtomicBool::new(false)), last_try: Mutex::new(Instant::now()), offline: Some(Mutex::new(synth)) }
     }
@@ -229,6 +241,14 @@ impl Audio {
     }
     pub fn boom(&self, power: f32) {
         self.event(Event::Boom(power));
+    }
+    /// A message on the radio (atc): heard in the headset, whatever the
+    /// camera, after any still playing; it holds while the game is paused.
+    pub fn radio(&self, t: radio::Transmission) {
+        let mut q = self.shared.radio.lock();
+        if q.len() < 8 {
+            q.push_back(t);
+        }
     }
 }
 
@@ -1566,6 +1586,9 @@ struct Synth {
     lim_k: f32,
     dc: [Bq; 2],
     right: Option<f32>,
+    /// the radio message playing
+    radio: Option<radio::Transmission>,
+    music: music::Music,
     /// sums of squares of each part of the mix, for tuning the levels in the tests
     #[cfg(test)]
     meter: [f64; 10],
@@ -1597,6 +1620,8 @@ impl Synth {
             lim_k: decay(0.15),
             dc: [Bq::new(Bq::hp, 18.0, 0.7); 2],
             right: None,
+            radio: None,
+            music: music::Music::new(0x9e37_79b9 ^ std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos())),
             #[cfg(test)]
             meter: [0.0; 10],
         }
@@ -1897,13 +1922,29 @@ impl Iterator for Synth {
         let alarm = self.alarms.sample(&p.warn) * (0.55 + 0.45 * x) * 0.32;
         l += alarm;
         r += alarm;
+        // The radio: in the headset, both ears, the same inside and out; held while paused.
+        if self.radio.is_none() && self.n % TICK == 1 {
+            self.radio = self.s.radio.lock().pop_front();
+        }
+        if let Some(t) = self.radio.as_mut().filter(|_| p.live > 0.5) {
+            // (loud enough to stand clear of a piston engine at cruise power,
+            // as a headset's would: measured in a recorded approach)
+            let v = t.sample() * 0.8;
+            l += v;
+            r += v;
+            if t.done() {
+                self.radio = None;
+            }
+        }
 
         #[cfg(test)]
         for (m, v) in self.meter.iter_mut().zip([ex, prop, mech, w[0], w[2], sl, ml, il - w[2] - sl, alarm, l]) {
             *m += (v * v) as f64;
         }
+        // The menu music, at its own volume.
+        let (ml, mr) = self.music.sample(self.t.music);
         // Master: a gentle limiter, then a soft clip.
-        let (l, r) = (self.dc[0].run(l) * p.master * 0.8, self.dc[1].run(r) * p.master * 0.8);
+        let (l, r) = ((self.dc[0].run(l) * p.master + ml) * 0.8, (self.dc[1].run(r) * p.master + mr) * 0.8);
         let pk = l.abs().max(r.abs());
         self.lim = if pk > self.lim { pk } else { self.lim * self.lim_k };
         let g = if self.lim > 0.8 { 0.8 / self.lim } else { 1.0 };
@@ -1964,6 +2005,30 @@ mod tests {
     }
     fn db(a: f32, b: f32) -> f32 {
         20.0 * (a / b).log10()
+    }
+
+    #[test]
+    fn radio_plays_and_holds_while_paused() {
+        // a second of a 1 kHz tone as a voice at 24 kHz, on the radio
+        let tone: Vec<f32> = (0..24_000).map(|i| (TAU * 1000.0 * i as f32 / 24_000.0).sin() * 0.5).collect();
+        let shared = Arc::new(Shared::default());
+        let mut p = Params { master: 1.0, ..Default::default() };
+        *shared.params.lock() = p;
+        shared.radio.lock().push_back(radio::Transmission::new(tone, 24_000, radio::Station::TOWER, 1.0, 1));
+        let mut s = Synth::new(shared.clone());
+        s.p = p;
+        let level = |s: &mut Synth, secs: f32| (0..(secs * RATE as f32) as usize).map(|_| { let l = s.next().unwrap(); s.next(); l * l }).sum::<f32>() / (secs * RATE as f32);
+        // paused (not live): nothing comes out and the message waits
+        assert!(level(&mut s, 0.5) < 1e-6);
+        p.live = 1.0;
+        *shared.params.lock() = p;
+        s.t = p;
+        s.p = p;
+        let on = level(&mut s, 0.8);
+        assert!(on > 1e-3, "the radio is silent: {on}");
+        // and it ends
+        level(&mut s, 1.0);
+        assert!(s.radio.is_none() && shared.radio.lock().is_empty());
     }
 
     #[test]

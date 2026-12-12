@@ -245,8 +245,19 @@ fn facade(uv: vec2f, base: vec3f, ftype: u32, seed: f32, wealth: f32, H: f32, fw
     let office = ftype == 2u || ftype == 3u;
     let lobby = office && H > 20.0 && uv.y < select(4.2, 5.0, ftype == 3u);
     let hw = hash2(id * 1.37 + seed * 91.0);
-    var litp = 0.32 * mix(0.1, 1.7, occ * occ);
-    var on = step(1.0 - litp, hw);
+    // The hour of the day here (common.wgsl `life_home`), each building's
+    // households or tenants keeping their own hours, up to 45 min apart.
+    let dh = (hash1(seed * 61.3 + 0.7) - 0.5) * 1.5;
+    // (Only the schedule this building keeps: the branch is the same across
+    // a whole wall.)
+    var work = vec2f(1.0, 0.0);
+    var home = vec2f(1.0, 0.0);
+    if (office || ftype == 4u) { work = life_office(dh); } else { home = life_home(dh); }
+    let pe = 0.32 * mix(0.1, 1.7, occ * occ) * home.x * work.x;
+    // The early risers' kitchens and the works' day shifts: windows of their own.
+    let pm = clamp(0.6 * work.y + 0.32 * mix(0.3, 1.4, occ) * home.y, 0.0, 1.0);
+    var litp = pe + pm - pe * pm;
+    var on = max(life_switch(pe, hw), life_switch(pm, hash2(id * 2.93 + seed * 37.0)));
     var bright = 0.4 + 0.9 * h2;
     // How much of the glass is lit as seen from far enough off that windows
     // blend: the building's share, or once storeys are resolved, that floor's.
@@ -255,10 +266,16 @@ fn facade(uv: vec2f, base: vec3f, ftype: u32, seed: f32, wealth: f32, H: f32, fw
       // After hours, behind tinted glass: the floors where a tenant works late
       // or the cleaners are, lit across most of the plate a lighting zone of a
       // few bays at a time, and now and then a lone office on a dark floor.
-      litp = 0.2 * mix(0.1, 2.2, occ * occ);
-      let fon = hash2(vec2f(id.y * 3.1, seed * 17.0)) > 1.0 - litp;
+      // In the working day nearly every floor (life_office), the empty ones
+      // to let; after it a floor at a time goes dark, its own threshold
+      // passed, the cleaners' and late workers' last.
+      litp = clamp(0.2 * mix(0.1, 2.2, occ * occ) * work.x + work.y * mix(0.75, 1.05, occ), 0.0, 0.98);
+      let fon = life_switch(litp, hash2(vec2f(id.y * 3.1, seed * 17.0)));
       let zw = cell_w * (5.0 + floor(hash1(id.y * 1.9 + seed * 7.0) * 8.0));
-      let zone = step(select(0.93, 0.28, fon), hash2(vec2f(floor(uv.x / zw + hash1(id.y + seed * 3.0)), id.y * 1.3 + seed * 29.0)));
+      // Lit floors at work lit right across; else a zone here and there, and a
+      // lone office now and then on a dark floor (fewer late at night).
+      let zt = mix(mix(0.94, 0.9, clamp(work.x - 0.3, 0.0, 1.0)), mix(0.28, 0.04, work.y), fon);
+      let zone = life_switch(1.0 - zt, hash2(vec2f(floor(uv.x / zw + hash1(id.y + seed * 3.0)), id.y * 1.3 + seed * 29.0)));
       on = zone * step(0.1, hw);
       // One floor's fittings are all alike, but floors differ: full lighting
       // where people work, a dim security level where the cleaners have gone.
@@ -267,12 +284,12 @@ fn facade(uv: vec2f, base: vec3f, ftype: u32, seed: f32, wealth: f32, H: f32, fw
       // A floor reads as a thin band of light once its zones blend; further out
       // it stays broken into delicate lit bands over dark glass rather than a
       // flat grey slab.
-      let fl = mix(select(0.015, 0.68, fon), zone, clamp(1.0 - fw.x / zw * 2.0, 0.0, 1.0)) * 0.9;
+      let fl = mix((1.0 - zt) * mix(0.22, 0.94, fon), zone, clamp(1.0 - fw.x / zw * 2.0, 0.0, 1.0)) * 0.9;
       let baa = clamp(1.0 - fw.y / (floor_h * 2.0) * 1.3, 0.0, 1.0);
       var far_band = 0.10 * litp;
       if (faa < 1.0 && baa > 0.0) {
         let by = floor(id.y * 0.5);
-        let band = step(1.0 - litp * 1.05, hash2(vec2f(by * 4.3, seed * 23.0))) * (0.4 + 0.6 * hash2(vec2f(floor(uv.x / 12.0), by + seed * 13.0)));
+        let band = life_switch(min(litp * 1.05, 1.0), hash2(vec2f(by * 4.3, seed * 23.0))) * (0.4 + 0.6 * hash2(vec2f(floor(uv.x / 12.0), by + seed * 13.0)));
         far_band = mix(far_band, band * select(0.42, 0.54, ftype == 3u), baa);
       }
       far_l = mix(far_band, fl * fb / 0.85, faa);
@@ -285,7 +302,14 @@ fn facade(uv: vec2f, base: vec3f, ftype: u32, seed: f32, wealth: f32, H: f32, fw
       let sv = hash2(vec2f(floor(g.x / 4.0 + hash1(id.y + seed * 9.0) * 3.0), id.y) + seed * 23.0);
       far_l = litp * mix(0.22, 0.35 + 1.1 * sv, faa);
     }
-    if (ground && ftype == 5u) { on = step(0.2, hc); bright = 1.6; far_l = mix(0.8, on, faa); }
+    if (ground && ftype == 5u) {
+      // Shop fronts: open, or their windows dressed (life_shop), each shop
+      // keeping its own hours.
+      let ps = life_shop((hash1(hc * 37.1 + seed) - 0.5) * 1.6);
+      on = life_switch(ps, hc);
+      bright = 1.6;
+      far_l = mix(ps, on, faa);
+    }
     // Incandescent, warm LED, cold fluorescent; now and then a flickering TV.
     let hk = hash2(id * 2.31 + seed * 7.0);
     var lc = mix(vec3f(1.0, 0.6, 0.28), vec3f(1.0, 0.82, 0.6), smoothstep(0.3, 0.75, hk));

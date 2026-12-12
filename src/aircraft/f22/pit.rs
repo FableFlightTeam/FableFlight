@@ -1,47 +1,67 @@
-//! The F-22A's cockpit: a glass office under the frameless bubble. One
-//! instrument panel under a low glare shield, with the large primary
-//! multifunction display in the middle, a secondary display either side of
-//! it and a third on the pedestal between the knees; the integrated control
-//! panel (a keypad) under the wide HUD, an up-front display each side of it;
-//! the standby flight group and the landing gear handle at the panel's
-//! edges. A side-stick on the right console behind its armrest, a
-//! pair of throttle grips on the left, an ACES II seat with its
-//! yellow ejection handles either side of the pan.
+//! The F-22A's cockpit: a glass office under the frameless bubble, with no
+//! round instruments at all. Laid out after the USAF museum's F-22A cockpit
+//! (photographs: Commons "Lockheed Martin F-22A Raptor cockpit.jpg") and the
+//! public descriptions of its six colour LCDs (USAF fact sheet, Code One
+//! "The New Front Office", airforce-technology.com):
 //!
-//! The seat, the pedals and the widgets on the panels are the Hornet's
-//! (`fa18::pit`), moved to where they sit here: the two cockpits are the same
-//! size from the eye down, this one 0.90 m further forward. Its screens show
-//! the Hornet's pages too (pit18.wgsl `display18`) and its combiner the same
-//! symbology (`hud18`, plane.wgsl `F22_HUD`). Everything here is body frame
-//! (+X right, +Y up, -Z forward).
+//! - the integrated control panel (ICP) standing out under the wide-field
+//!   HUD: a row of ten function keys across its top, a 3 x 4 keypad and a
+//!   scratchpad window on the left, five green option windows on the right
+//!   with a round option select button beside each, a rocker and an enter key
+//!   at its right edge; a pair of red warning lights either side of it;
+//! - an up-front display (3 x 4 in) either side of the ICP: communication,
+//!   navigation and identification data and the caution list on the left, the
+//!   standby flight group and fuel quantity on the right;
+//! - the primary multifunction display (PMFD, 8 x 8 in) in the middle, the
+//!   tactical situation display; a secondary display (SMFD, 6.25 x 6.25 in)
+//!   either side of it and the third below it between the knees;
+//! - the landing gear handle, the emergency/parking brake handle and the
+//!   master arm switch at the panel's left and right edges;
+//! - the side-stick on the right console, the throttles on the left
+//!   (`hotas.rs`), an ACES II seat (`seat.rs`).
+//!
+//! The panel's exact dimensions are not public: sizes come from the displays'
+//! published sizes, positions are estimates from photographs. The display
+//! pages are drawn by pit18.wgsl's Raptor-only `display22` (and the HUD by
+//! `hud22`), behind the aircraft's own kind (4). Everything here is body
+//! frame (+X right, +Y up, -Z forward).
 use crate::aircraft::Hotspot;
 use super::*;
+use super::hotas::{self, STICK, THR_X};
+use super::seat::{self, SRP};
 use crate::aircraft::b747::deck::{legend_mat, rect, screen_quad, sid, style, Face};
 use crate::aircraft::fa18::pit as hp;
-use glam::{Mat4, Quat, Vec2, Vec3};
-use hp::{screens, BEZEL, BLK, COMBINER_FRAME, FLOOR_M, GLARE, GREEN_LENS, GREY, GREY_DK, RED_LENS, SEAT_GREY};
-use std::f32::consts::{FRAC_PI_2, PI};
+use glam::{Quat, Vec2, Vec3};
+use hp::{BEZEL, BLK, COMBINER_FRAME, FLOOR_M, GLARE, GREEN_LENS, GREY, GREY_DK, RED_LENS};
+use std::f32::consts::{FRAC_PI_2, TAU};
 
-const BTN: Mat = mt(mat::RUBBER, 0.045, 0.045, 0.047);
-const PAD: Mat = mt(mat::FABRIC, 0.035, 0.036, 0.038);
+/// The light grey square keys round the displays and on the ICP (the museum aircraft's).
+const KEY: Mat = mt(mat::PLASTIC, 0.72, 0.72, 0.70);
+const KNOB_CAP: Mat = mt(mat::PLASTIC, 0.70, 0.70, 0.68);
+
+/// What `mat::DISPLAY` extra the Raptor's screens get (pit18.wgsl `display22`).
+pub mod screens {
+    pub const PMFD: f32 = 40.0;
+    pub const SMFD_L: f32 = 41.0;
+    pub const SMFD_R: f32 = 42.0;
+    pub const SMFD_C: f32 = 43.0;
+    pub const UFD_L: f32 = 44.0;
+    pub const UFD_R: f32 = 45.0;
+    /// the ICP's five option windows (one screen) and its scratchpad
+    pub const ICP_OPT: f32 = 46.0;
+    pub const ICP_SCR: f32 = 47.0;
+}
 
 // ---------------------------------------------------------------- where things are
 
-/// From the Hornet's cockpit to this one.
-const D: Vec3 = Vec3::new(0.0, 0.0, -0.90);
 const FLOOR: f32 = hp::FLOOR;
 /// Side consoles: height of their tops, inner edge, front and back.
 const CON_Y: f32 = hp::CON_Y;
 const CON_X: f32 = hp::CON_X;
 const CON_Z0: f32 = -6.28;
 const CON_Z1: f32 = -4.72;
-/// The seat reference point: where the back and pan cushions meet.
-const SRP: Vec3 = Vec3::new(hp::SRP.x, hp::SRP.y, hp::SRP.z + D.z);
 /// The bulkhead behind the seat.
 const REAR_Z: f32 = -4.64;
-/// The side-stick's pivot on the right console, the throttle's under the left one.
-const STICK: Vec3 = Vec3::new(0.345, CON_Y + 0.012, -5.74);
-const THR_PIVOT: Vec3 = Vec3::new(-0.335, CON_Y - 0.17, -5.60);
 
 /// The canopy (f22.py CANOPY): Blender station, half width at the sill, height of the top.
 const CANOPY: [[f32; 3]; 10] = [
@@ -90,10 +110,6 @@ fn glass_y(z: f32, x: f32) -> f32 {
     let c = (x.abs() / w).min(1.0);
     z0 + (zt - z0) * (1.0 - c * c).sqrt() - 0.006
 }
-/// Points on the seat: `a` forward of the reference point along the pan, x across.
-fn pan(x: f32, a: f32, h: f32) -> Vec3 {
-    SRP + Vec3::new(x, a * 0.10 + h, -a)
-}
 
 // ---------------------------------------------------------------- the cockpit
 
@@ -109,6 +125,7 @@ pub fn build(b: &mut Builder) {
     pedestal(&mut p);
     hood(&mut p);
     hud(&mut p);
+    icp_body(&mut p);
     b.fixed("instrument panel", G_ENGINE, p);
 
     let mut c = Mesh::default();
@@ -116,7 +133,11 @@ pub fn build(b: &mut Builder) {
     b.fixed("consoles", G_ENGINE, c);
 
     let mut s = Mesh::default();
-    seat(&mut s);
+    seat::seat(&mut s);
+    // (Its rails stand a little taller than this canopy has room for.)
+    for v in s.v.iter_mut() {
+        v.pos[1] = v.pos[1].min(glass_y(v.pos[2], v.pos[0]) - 0.012);
+    }
     b.fixed("ejection seat", G_ENGINE, s);
 
     let mut g = Mesh::default();
@@ -200,11 +221,11 @@ fn main_face() -> Face {
     let t = 15f32.to_radians();
     Face::new(Vec3::new(0.0, 0.60, -6.19), Vec3::X, Vec3::new(0.0, t.cos(), -t.sin()))
 }
-/// The pedestal between the knees: it hangs from the panel's foot, leaning back further.
+/// The lower panel between the knees: it hangs from the panel's foot, leaning back further.
 fn pedestal_face() -> Face {
     let t = 40f32.to_radians();
     let ay = Vec3::new(0.0, t.cos(), -t.sin());
-    Face::new(main_face().at(0.0, -0.17) - ay * 0.10, Vec3::X, ay)
+    Face::new(main_face().at(0.0, -0.19) - ay * 0.105, Vec3::X, ay)
 }
 /// A face at (u, v) on f, turned about its up axis to look toward the eye by `share`.
 fn toward_eye(f: &Face, u: f32, v: f32, share: f32) -> Face {
@@ -214,104 +235,111 @@ fn toward_eye(f: &Face, u: f32, v: f32, share: f32) -> Face {
     Face::new(o, ax, n.cross(ax))
 }
 
-/// A multifunction display: a square screen `s` across (half) in a flat bezel
-/// with five buttons along each side, its case `depth` deep behind them.
-fn mfd(m: &mut Mesh, f: &Face, id: f32, s: f32, depth: f32) {
-    let h = s + 0.016;
-    m.slab(&BEZEL, &hp::rrect(h, h, 0.006), &[hp::ccw(hp::rrect(s + 0.002, s + 0.002, 0.003))], f.at_h(0.0, 0.0, 0.012), f.ax, f.ay, depth);
-    screen_quad(m, &mt(mat::DISPLAY, 0.0, 0.0, 0.0).x(id), f.at_h(0.0, 0.0, 0.004), f.ax, f.ay, s, s);
-    let g = f.sub(0.0, 0.0, 0.012);
-    let e = h - 0.008;
-    for k in 0..5 {
-        let t = (k as f32 - 2.0) * s * 0.36;
-        for (u, v, rot) in [(t, e, 0.0f32), (t, -e, 0.0), (-e, t, FRAC_PI_2), (e, t, FRAC_PI_2)] {
-            m.rbox(&BTN, g.at_h(u, v, 0.0018), Vec3::new(0.0056, 0.0042, 0.0020), 0.0014, g.rot() * Quat::from_rotation_z(rot));
+/// A multifunction display: a square screen `s` across (half) in a black
+/// bezel with a chamfered edge, `n` square keys along each side, a knob with a
+/// white pointer cap in its top corners, its case `depth` deep behind.
+fn mfd(m: &mut Mesh, f: &Face, id: f32, s: f32, n: usize, depth: f32, seed: f32) {
+    let h = s + 0.024;
+    m.slab(&BEZEL, &hp::rrect(h, h, 0.008), &[hp::ccw(hp::rrect(s + 0.003, s + 0.003, 0.003))], f.at_h(0.0, 0.0, 0.010), f.ax, f.ay, depth);
+    // A thin raised lip round the glass, the screen a little behind it.
+    m.slab(&BLK, &hp::rrect(s + 0.004, s + 0.004, 0.003), &[hp::ccw(hp::rrect(s + 0.0005, s + 0.0005, 0.002))], f.at_h(0.0, 0.0, 0.0115), f.ax, f.ay, 0.002);
+    screen_quad(m, &mt(mat::DISPLAY, 0.0, 0.0, 0.0).x(id), f.at_h(0.0, 0.0, 0.0065), f.ax, f.ay, s, s);
+    let g = f.sub(0.0, 0.0, 0.010);
+    let e = h - 0.0115;
+    let pitch = (2.0 * s - 0.012) / n as f32;
+    for k in 0..n {
+        let t = (k as f32 - (n as f32 - 1.0) * 0.5) * pitch;
+        for (u, v) in [(t, e), (t, -e), (-e, t), (e, t)] {
+            m.rbox(&KEY, g.at_h(u, v, 0.0021), Vec3::new(0.0052, 0.0052, 0.0021), 0.0011, g.rot());
         }
     }
-    for (du, dv) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-        m.screw(&SCREW_BLACK, g.at(du * (h - 0.005), dv * (h - 0.005)), g.n(), 0.0016, id + du + 2.0 * dv);
+    // The corner knobs (brightness and contrast), with their pointer caps.
+    for du in [-1.0f32, 1.0] {
+        let c = g.at(du * (h - 0.0095), h - 0.0095);
+        m.lathe(&hp::KNOB, c, g.n(), &[[0.0060, 0.0], [0.0060, 0.0015], [0.0050, 0.0022], [0.0050, 0.0085], [0.0045, 0.0092], [0.0, 0.0094]], 16, false);
+        m.disc(&KNOB_CAP, c + g.n() * 0.00945, g.n(), g.ay, 0.0034, 14);
+        let rot = g.rot() * Quat::from_rotation_z((hash(seed + du) - 0.5) * 1.6);
+        m.rbox(&KNOB_CAP, c + g.n() * 0.0080 + rot * Vec3::new(0.0, 0.0035, 0.0), Vec3::new(0.0007, 0.0018, 0.0016), 0.0003, rot);
     }
+    for (du, dv) in [(-1.0f32, -1.0f32), (1.0, -1.0)] {
+        m.screw(&SCREW_BLACK, g.at(du * (h - 0.006), dv * (h - 0.006)), g.n(), 0.0017, seed + du + 2.0 * dv);
+    }
+}
+
+/// An up-front display: portrait, 3 x 4 in, in a bezel with a brightness knob.
+fn ufd(m: &mut Mesh, f: &Face, id: f32, seed: f32) {
+    let (sx, sy) = (0.0381, 0.0508);
+    let (hx, hy) = (sx + 0.010, sy + 0.012);
+    m.slab(&BEZEL, &hp::rrect(hx, hy, 0.006), &[hp::ccw(hp::rrect(sx + 0.002, sy + 0.002, 0.002))], f.at_h(0.0, 0.0, 0.010), f.ax, f.ay, 0.030);
+    screen_quad(m, &mt(mat::DISPLAY, 0.0, 0.0, 0.0).x(id), f.at_h(0.0, 0.0, 0.006), f.ax, f.ay, sx, sy);
+    let g = f.sub(0.0, 0.0, 0.010);
+    // three keys under it, the knob at its outer bottom corner
+    for k in 0..3 {
+        m.rbox(&KEY, g.at_h(-0.016 + k as f32 * 0.016, -hy + 0.0060, 0.0018), Vec3::new(0.0045, 0.0032, 0.0018), 0.0009, g.rot());
+    }
+    let du = if f.o.x < 0.0 { -1.0 } else { 1.0 };
+    let c = g.at(du * (hx - 0.0055), -hy + 0.0060);
+    m.lathe(&hp::KNOB, c, g.n(), &[[0.0048, 0.0], [0.0048, 0.0070], [0.0042, 0.0078], [0.0, 0.0080]], 14, false);
+    m.disc(&KNOB_CAP, c + g.n() * 0.00805, g.n(), g.ay, 0.0028, 12);
+    m.screw(&SCREW_BLACK, g.at(-du * (hx - 0.004), hy - 0.004), g.n(), 0.0015, seed);
 }
 
 /// Where the gear handle's slot is on the panel.
 const GEAR_U: f32 = -0.372;
 const GEAR_V: f32 = -0.040;
+/// The displays on the panel: the PMFD's centre (v), the SMFDs' (u, v), the UFDs' (u, v).
+const PMFD_V: f32 = -0.068;
+const SMFD: (f32, f32) = (0.236, -0.082);
+const UFD: (f32, f32) = (0.200, 0.090);
 
 fn main_panel(m: &mut Mesh, f: &Face) {
     // Wide below, where the displays are; its shoulders cut back under the glare shield.
     let outline = vec![
-        Vec2::new(0.405, -0.17), Vec2::new(0.405, 0.03), Vec2::new(0.30, 0.10), Vec2::new(0.19, 0.17),
-        Vec2::new(-0.19, 0.17), Vec2::new(-0.30, 0.10), Vec2::new(-0.405, 0.03), Vec2::new(-0.405, -0.17),
+        Vec2::new(0.405, -0.19), Vec2::new(0.405, 0.03), Vec2::new(0.33, 0.11), Vec2::new(0.25, 0.17),
+        Vec2::new(-0.25, 0.17), Vec2::new(-0.33, 0.11), Vec2::new(-0.405, 0.03), Vec2::new(-0.405, -0.19),
     ];
     m.slab(&BLK, &hp::wind(outline, false), &[], f.o, f.ax, f.ay, 0.03);
-    // The primary display, and a secondary one each side canted toward the pilot.
-    mfd(m, &f.sub(0.0, -0.052, 0.0), screens::AMPCD, 0.095, 0.012);
+    // The primary display in the middle, a secondary one each side canted toward the pilot.
+    mfd(m, &f.sub(0.0, PMFD_V, 0.0), screens::PMFD, 0.0985, 6, 0.012, 1.0);
     // (Standing proud of the panel, so that their inner edges clear it.)
     let proud = f.sub(0.0, 0.0, 0.020);
-    mfd(m, &toward_eye(&proud, -0.215, -0.070, 0.25), screens::DDI_L, 0.072, 0.05);
-    mfd(m, &toward_eye(&proud, 0.215, -0.070, 0.25), screens::DDI_R, 0.072, 0.05);
-    // Under the HUD: the integrated control panel, an up-front display each
-    // side of it (engines on the left, fuel and the clock on the right).
-    icp(m, &f.sub(0.0, 0.115, 0.0));
-    for (u, id) in [(-0.125, screens::IFEI_L), (0.125, screens::IFEI_R)] {
-        let g = f.sub(u, 0.112, 0.0);
-        m.rbox(&BEZEL, g.at_h(0.0, 0.0, 0.004), Vec3::new(0.044, 0.051, 0.004), 0.003, g.rot());
-        m.rbox(&BLK, g.at_h(0.0, 0.0, 0.0084), Vec3::new(0.039, 0.046, 0.0012), 0.0015, g.rot());
-        screen_quad(m, &mt(mat::DISPLAY, 0.0, 0.0, 0.0).x(id), g.at_h(0.0, 0.0, 0.0098), g.ax, g.ay, 0.036, 0.043);
+    mfd(m, &toward_eye(&proud, -SMFD.0, SMFD.1, 0.25), screens::SMFD_L, 0.0775, 5, 0.05, 2.0);
+    mfd(m, &toward_eye(&proud, SMFD.0, SMFD.1, 0.25), screens::SMFD_R, 0.0775, 5, 0.05, 3.0);
+    // The up-front displays either side of the ICP.
+    for (u, id) in [(-UFD.0, screens::UFD_L), (UFD.0, screens::UFD_R)] {
+        ufd(m, &toward_eye(&f.sub(0.0, 0.0, 0.006), u, UFD.1, 0.15), id, u);
     }
-    // The standby flight group at the shoulders and down the right edge.
-    instrument(m, f, -0.235, 0.058, 0.024, 1.0, 5.0);
-    instrument(m, f, 0.235, 0.058, 0.024, 0.0, 6.0);
-    instrument(m, f, 0.360, -0.055, 0.024, 2.0, 7.0);
-    hp::light(m, f, 0.360, 0.008, 0.022, 0.010, sid("MASTER CAUTION"), &mt(mat::LAMP, 1.0, 0.55, 0.05).x(lamp::ANNUNC));
-    hp::toggle(m, f, 0.345, -0.125, false);
-    hp::guarded(m, f, 0.378, -0.125, true);
-    hp::word(m, f, 0.360, -0.103, 0.0026, "MASTER ARM");
-    hp::word(m, f, 0.360, -0.150, 0.0026, "EMERG JETT");
-    // Down the left edge: the fire light, the landing gear's position lights
-    // beside the handle's slot.
-    hp::light(m, f, -0.360, 0.008, 0.022, 0.010, sid("FIRE"), &RED_LENS);
-    hp::word(m, f, -0.360, -0.006, 0.0026, "LDG GEAR");
+    // Down the right edge: the master arm switch and the emergency jettison button.
+    hp::word(m, f, 0.370, -0.055, 0.0030, "MASTER ARM");
+    hp::guarded(m, f, 0.370, -0.085, false);
+    hp::word(m, f, 0.370, -0.125, 0.0030, "EMERG JETT");
+    hp::light(m, f, 0.370, -0.150, 0.014, 0.010, sid("JETT"), &mt(mat::LAMP, 1.0, 0.55, 0.05).x(lamp::ANNUNC));
+    // Down the left edge: the landing gear's lights over the handle's slot,
+    // the gear placard, the brake handle's placard under it.
+    hp::word(m, f, -0.380, 0.020, 0.0030, "LDG GEAR");
     for (i, s) in ["NOSE", "LEFT", "RIGHT"].iter().enumerate() {
-        hp::light(m, f, -0.342, -0.022 - i as f32 * 0.018, 0.012, 0.0065, sid(s), &GREEN_LENS);
+        hp::light(m, f, -0.397 + i as f32 * 0.017, 0.003, 0.0072, 0.0058, sid(s), &GREEN_LENS);
     }
-    m.rbox(&mt(mat::BLACK, 0.004, 0.004, 0.004), f.at_h(GEAR_U, GEAR_V, 0.0), Vec3::new(0.005, 0.034, 0.002), 0.002, f.rot());
-}
-
-/// A standby instrument in its black case, the face under a raised rim.
-fn instrument(m: &mut Mesh, f: &Face, u: f32, v: f32, r: f32, id: f32, seed: f32) {
-    m.rbox(&BLK, f.at_h(u, v, 0.005), Vec3::new(r + 0.008, r + 0.008, 0.005), 0.004, f.rot());
-    let c = f.at_h(u, v, 0.0104);
-    m.disc(&mt(mat::GAUGE, 0.02, 0.02, 0.02).x(id), c, f.n(), f.ay, r, 36);
-    m.lathe(&BLK, c, f.n(), &[[r, 0.0], [r, 0.004], [r + 0.003, 0.0055], [r + 0.006, 0.005]], 36, false);
-    for (k, (du, dv)) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].iter().enumerate() {
-        m.screw(&SCREW_BLACK, f.at_h(u + du * (r + 0.0045), v + dv * (r + 0.0045), 0.010), f.n(), 0.0018, seed + k as f32);
-    }
-}
-
-/// The integrated control panel: a scratchpad window over two rows of keys and a row of function buttons.
-fn icp(m: &mut Mesh, f: &Face) {
-    m.rbox(&BEZEL, f.at_h(0.0, 0.0, 0.005), Vec3::new(0.068, 0.048, 0.005), 0.004, f.rot());
-    let g = f.sub(0.0, 0.0, 0.010);
-    m.rbox(&BLK, g.at_h(0.0, 0.034, 0.0004), Vec3::new(0.037, 0.0105, 0.0012), 0.0012, g.rot());
-    screen_quad(m, &mt(mat::DISPLAY, 0.0, 0.0, 0.0).x(screens::SCRATCH), g.at_h(0.0, 0.034, 0.0018), g.ax, g.ay, 0.034, 0.0085);
-    hp::knob(m, &g, -0.054, 0.034, 0.0045, 3.0, false);
-    hp::knob(m, &g, 0.054, 0.034, 0.0045, 4.0, false);
-    let keys = [["1", "2", "3", "4", "5", "6"], ["7", "8", "9", "0", "CLR", "ENT"], ["A/P", "IFF", "TCN", "ILS", "D/L", "BCN"]];
-    for (r, row) in keys.iter().enumerate() {
-        for (c, k) in row.iter().enumerate() {
-            hp::pbutton(m, &g, -0.050 + c as f32 * 0.020, 0.010 - r as f32 * 0.019, 0.0078, 0.0066, style::KEY, sid(k));
+    m.rbox(&mt(mat::BLACK, 0.004, 0.004, 0.004), f.at_h(GEAR_U, GEAR_V, 0.0), Vec3::new(0.0055, 0.034, 0.002), 0.002, f.rot());
+    hp::word(m, f, GEAR_U + 0.018, GEAR_V + 0.026, 0.0028, "UP");
+    hp::word(m, f, GEAR_U + 0.018, GEAR_V - 0.030, 0.0028, "DN");
+    hp::word(m, f, GEAR_U, GEAR_V - 0.122, 0.0028, "PARK BRAKE");
+    // Panel screws along its edges.
+    for k in 0..9 {
+        let v = -0.18 + k as f32 * 0.025;
+        for s in [-1.0f32, 1.0] {
+            m.screw(&SCREW_BLACK, f.at_h(s * 0.398, v, 0.0), f.n(), 0.0016, k as f32 + s);
         }
     }
 }
 
-/// The third secondary display, on the pedestal between the knees.
+/// The lower panel between the knees: the third SMFD.
 fn pedestal(m: &mut Mesh) {
     let f = pedestal_face();
-    m.slab(&BLK, &hp::rrect(0.095, 0.10, 0.008), &[], f.o, f.ax, f.ay, 0.06);
-    mfd(m, &f.sub(0.0, 0.010, 0.0), screens::RWR, 0.068, 0.012);
+    m.slab(&BLK, &hp::rrect(0.112, 0.112, 0.008), &[], f.o, f.ax, f.ay, 0.06);
+    mfd(m, &f.sub(0.0, 0.0, 0.0), screens::SMFD_C, 0.0775, 5, 0.012, 4.0);
     // Its foot down to the floor.
-    let foot = f.at_h(0.0, -0.10, -0.03);
+    let foot = f.at_h(0.0, -0.11, -0.03);
     m.rbox(&GREY_DK, Vec3::new(0.0, (foot.y + FLOOR) * 0.5, foot.z - 0.03), Vec3::new(0.085, (foot.y - FLOOR) * 0.5 + 0.01, 0.03), 0.008, Quat::IDENTITY);
 }
 
@@ -340,32 +368,33 @@ fn hood(m: &mut Mesh) {
         }).collect()
     }).collect();
     m.grid(&GLARE.pat(pat::PIT), &rows, false, true);
-    // Its underside back from the lip, and the rolled lip itself.
+    // Its underside back from the lip, and the rolled lip itself (edged in a
+    // dark blue fabric binding, as on the museum aircraft).
     let under: Vec<Vec<SP>> = (0..=3).map(|i| {
         let t = i as f32 / 3.0 * 0.09;
         rear.iter().map(|p| (Vec3::new(p.x * 0.985, p.y - 0.016, p.z - t), [p.x, t], 0.0)).collect()
     }).collect();
     m.grid(&GLARE, &under, false, false);
     let lip: Vec<Vec3> = rear.iter().map(|p| *p + Vec3::new(0.0, -0.007, 0.004)).collect();
-    m.tube(&GLARE, &lip, &|_| 0.0095, 12, true);
+    m.tube(&mt(mat::FABRIC, 0.020, 0.024, 0.060), &lip, &|_| 0.0095, 12, true);
 }
 
 /// The combiner's foot (f22.py has nothing here: plane.wgsl `F22_HUD` finds the glass by this box).
 const HUD_BASE: Vec3 = Vec3::new(0.0, 0.872, -6.162);
 
-/// The HUD on top of the glare shield: a low, wide body, the combiner's two posts and the bar at their foot.
+/// The HUD on top of the glare shield: a low, wide body, the combiner's frame and the bar at its foot.
 fn hud(m: &mut Mesh) {
-    m.rbox(&BLK, Vec3::new(0.0, 0.805, -6.275), Vec3::new(0.125, 0.052, 0.125), 0.012, Quat::from_rotation_x(0.05));
-    // Its rear face, sloping, with the lock and shoot lights.
+    // (its underside clear of the ICP below it)
+    m.rbox(&BLK, Vec3::new(0.0, 0.818, -6.275), Vec3::new(0.125, 0.040, 0.125), 0.012, Quat::from_rotation_x(0.05));
+    // Its rear face, sloping, with the camera window and the photocell.
     let rf = Face::new(Vec3::new(0.0, 0.828, -6.142), Vec3::X, Vec3::new(0.0, 1.0, 0.25));
     m.rbox(&BEZEL, rf.o, Vec3::new(0.118, 0.026, 0.006), 0.004, rf.rot());
     let g = rf.sub(0.0, 0.0, 0.006);
-    m.lathe(&GREEN_LENS, g.at(-0.012, 0.0), g.n(), &[[0.0045, 0.0], [0.0045, 0.002], [0.0, 0.003]], 12, true);
-    m.lathe(&mt(mat::LAMP, 1.0, 0.85, 0.1).x(lamp::GEAR_UP), g.at(0.012, 0.0), g.n(), &[[0.0045, 0.0], [0.0045, 0.002], [0.0, 0.003]], 12, true);
-    hp::word(m, &g, -0.040, 0.0, 0.0026, "LOCK");
-    hp::word(m, &g, 0.042, 0.0, 0.0026, "SHOOT");
-    hp::knob(m, &g, -0.085, 0.0, 0.004, 7.0, false);
-    hp::knob(m, &g, 0.085, 0.0, 0.004, 8.0, false);
+    m.lathe(&mt(mat::GLASS, 0.05, 0.06, 0.07), g.at(0.050, 0.004), g.n(), &[[0.0060, 0.0], [0.0060, 0.001], [0.0, 0.0012]], 14, false);
+    m.disc(&BLK, g.at_h(-0.060, 0.004, 0.0005), g.n(), g.ay, 0.0030, 10);
+    for s in [-1.0f32, 1.0] {
+        m.screw(&SCREW_BLACK, g.at(s * 0.108, -0.016), g.n(), 0.0016, s);
+    }
     let up = Vec3::new(0.0, 1.0, 0.30).normalize();
     let tilt = Quat::from_rotation_arc(Vec3::Y, up);
     for s in [-1.0f32, 1.0] {
@@ -375,19 +404,133 @@ fn hud(m: &mut Mesh) {
 }
 
 /// The combiner glass, wide and leaning aft at the top (drawn in the glass
-/// pass; pit18.wgsl draws the symbology on it).
+/// pass; pit18.wgsl `hud22` draws the symbology on it).
 fn combiner(m: &mut Mesh) {
-    let pts = [(-0.112, 0.0), (0.112, 0.0), (0.114, 0.13), (0.082, 0.180), (-0.082, 0.180), (-0.114, 0.13)];
+    let mut pts = vec![(-0.112, 0.0), (0.112, 0.0), (0.114, 0.12)];
+    // its rounded top
+    for k in 0..=8 {
+        let a = k as f32 / 8.0 * std::f32::consts::PI;
+        pts.push((0.114 * a.cos(), 0.12 + 0.062 * a.sin()));
+    }
+    pts.push((-0.114, 0.12));
     let up = Vec3::new(0.0, 1.0, 0.30).normalize();
     let ring: Vec<Vec3> = pts.iter().map(|&(x, y)| HUD_BASE + Vec3::X * x + up * y).collect();
     let c = ring.iter().fold(Vec3::ZERO, |a, p| a + *p) / ring.len() as f32;
     m.fan(&mt(mat::GLASS, 0.1, 0.1, 0.1), c, &ring, Vec3::X.cross(up));
 }
 
-// ---------------------------------------------------------------- side consoles
+// ---------------------------------------------------------------- the ICP
 
-/// The throttle's two slots in the Hornet's quadrant, here.
-const THR_X: [f32; 2] = [hp::THR_X[0], hp::THR_X[1]];
+/// The ICP's face: under the HUD, standing out from the panel toward the
+/// pilot and tipped up to face him.
+fn icp_face() -> Face {
+    let t = 24f32.to_radians();
+    Face::new(Vec3::new(0.0, 0.726, -6.148), Vec3::X, Vec3::new(0.0, t.cos(), -t.sin()))
+}
+const ICP_HW: f32 = 0.112;
+const ICP_HH: f32 = 0.048;
+/// Where its keys are on its face: the top row, the keypad's columns and
+/// rows, the option select buttons' column, the option windows' column.
+const ICP_TOP_V: f32 = 0.034;
+const ICP_PAD_U: f32 = -0.086;
+const ICP_OSB_U: f32 = 0.004;
+
+/// The ICP's box, its face and the fixed keys (the clickable ones are pieces: `icp_keys`).
+fn icp_body(m: &mut Mesh) {
+    let f = icp_face();
+    // The box back to the panel under the HUD, its face, the red lights either side.
+    let back = f.o + Vec3::new(0.0, 0.004, -0.070);
+    m.rbox(&BLK, (f.o + back) * 0.5 - f.n() * 0.004, Vec3::new(ICP_HW - 0.004, ICP_HH - 0.004, 0.040), 0.006, f.rot());
+    m.slab(&BEZEL, &hp::rrect(ICP_HW, ICP_HH, 0.006), &[], f.at_h(0.0, 0.0, 0.004), f.ax, f.ay, 0.008);
+    let g = f.sub(0.0, 0.0, 0.004);
+    for (du, dv) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        m.screw(&SCREW_BLACK, g.at(du * (ICP_HW - 0.005), dv * (ICP_HH - 0.005)), g.n(), 0.0015, du + 3.0 * dv);
+    }
+    let key = |m: &mut Mesh, u: f32, v: f32, hw: f32, hh: f32, s: &str| {
+        m.rbox(&KEY, g.at_h(u, v, 0.0030), Vec3::new(hw, hh, 0.0030), 0.0012, g.rot());
+        rect(m, &legend_mat(11, if s.is_empty() { 0 } else { sid(s) }, KEY.col), g.at_h(u, v, 0.00605), g.ax, g.ay, hw * 0.86, hh * 0.80);
+    };
+    // The top row: the tall mark key at the left end, then the function keys
+    // (their legends estimates after published simulations; the museum's keys are blank).
+    key(m, -0.100, 0.022, 0.0058, 0.0145, "MARK");
+    for (k, s) in ["COM1", "COM2", "NAV", "STPT", "IFF", "ALT", "HUD", "OTHR"].iter().enumerate() {
+        key(m, -0.080 + k as f32 * 0.0192, ICP_TOP_V, 0.0074, 0.0062, s);
+    }
+    // (the tenth key, A/P, is a piece)
+    // The scratchpad window over the keypad.
+    m.rbox(&BLK, g.at_h(-0.054, 0.0145, 0.0006), Vec3::new(0.038, 0.0060, 0.0010), 0.0010, g.rot());
+    screen_quad(m, &mt(mat::DISPLAY, 0.0, 0.0, 0.0).x(screens::ICP_SCR), g.at_h(-0.054, 0.0145, 0.0017), g.ax, g.ay, 0.036, 0.0050);
+    // The keypad.
+    let pad = [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"], ["CLR", "0", "ENT"]];
+    for (r, row) in pad.iter().enumerate() {
+        for (c, s) in row.iter().enumerate() {
+            key(m, ICP_PAD_U + 0.0185 * c as f32 + 0.006, 0.0005 - 0.0128 * r as f32, 0.0070, 0.0054, s);
+        }
+    }
+    // The five option windows (one screen behind a mask with five slots).
+    let ow = g.sub(0.054, -0.006, 0.0);
+    m.rbox(&BLK, ow.at_h(0.0, 0.0, 0.0006), Vec3::new(0.040, 0.034, 0.0010), 0.0010, ow.rot());
+    screen_quad(m, &mt(mat::DISPLAY, 0.0, 0.0, 0.0).x(screens::ICP_OPT), ow.at_h(0.0, 0.0, 0.0017), ow.ax, ow.ay, 0.038, 0.032);
+    for k in 0..4 {
+        m.rbox(&BEZEL, ow.at_h(0.0, 0.0256 - k as f32 * 0.0128 - 0.0064, 0.0022), Vec3::new(0.0385, 0.0011, 0.0008), 0.0004, ow.rot());
+    }
+    // The two upper keys at its right edge: decorative here (sequence up/down).
+    key(m, 0.103, 0.022, 0.0050, 0.0060, "UP");
+    key(m, 0.103, 0.007, 0.0050, 0.0060, "DN");
+    // The red warning lights either side of it, two lamps to a housing.
+    for (s, words) in [(-1.0f32, ["WARN", "CAUT"]), (1.0, ["FIRE", "APU"])] {
+        let c = f.at_h(s * (ICP_HW + 0.036), 0.046, 0.0);
+        let lf = Face::new(c, Vec3::X, f.ay);
+        m.rbox(&mt(mat::SATIN, 0.16, 0.16, 0.17), lf.at_h(0.0, 0.0, -0.004), Vec3::new(0.030, 0.014, 0.010), 0.004, lf.rot());
+        for (k, w) in words.iter().enumerate() {
+            // a red lens with its one-word legend (dark until lit)
+            let g = lf.sub(-0.014 + k as f32 * 0.028, 0.0, 0.006);
+            m.rbox(&BEZEL, g.at_h(0.0, 0.0, 0.003), Vec3::new(0.013, 0.0115, 0.003), 0.0012, g.rot());
+            m.rbox(&RED_LENS, g.at_h(0.0, 0.0, 0.0062), Vec3::new(0.011, 0.0095, 0.0006), 0.0004, g.rot());
+            rect(m, &legend_mat(11, sid(w), Vec3::new(0.03, 0.02, 0.02)), g.at_h(0.0, 0.0, 0.0070), g.ax, g.ay, 0.010, 0.0060);
+        }
+    }
+}
+
+/// The ICP's clickable keys: A/P at the end of the top row; the option select
+/// buttons beside the autopilot page's lines (altitude hold, heading, NAV);
+/// the rocker at its right edge for the altitude.
+fn icp_keys(b: &mut Builder) {
+    let g = icp_face().sub(0.0, 0.0, 0.004);
+    let add = |b: &mut Builder, name: &'static str, mesh: Mesh, at: Vec3, h: Hotspot| {
+        let k = b.add(name, G_ENGINE, mesh, Anim::Fixed, at, Vec3::X, None);
+        b.pieces[k].hotspot = Some(h);
+    };
+    // A/P: the last key of the top row.
+    let ap = g.at_h(0.076, ICP_TOP_V, 0.0);
+    let mut m = Mesh::default();
+    m.rbox(&KEY, ap + g.n() * 0.0030, Vec3::new(0.0074, 0.0062, 0.0030), 0.0012, g.rot());
+    rect(&mut m, &legend_mat(11, sid("A/P"), KEY.col), ap + g.n() * 0.00605, g.ax, g.ay, 0.0064, 0.0050);
+    add(b, "icp a/p key", m, ap, Hotspot::click(g.n() * 0.006, 0.0072, "ap"));
+    // The option select buttons: round, white, down the middle of the face.
+    for (k, id) in ["ap", "ap_alt", "ap_hdg", "ap_nav", ""].into_iter().enumerate() {
+        let c = g.at(ICP_OSB_U, 0.0196 - k as f32 * 0.0128);
+        let mut m = Mesh::default();
+        m.lathe(&KEY, c, g.n(), &[[0.0050, 0.0], [0.0050, 0.0030], [0.0042, 0.0042], [0.0, 0.0046]], 16, false);
+        if id.is_empty() {
+            // (the fifth line has nothing to select here)
+            b.add("icp option select", G_ENGINE, m, Anim::Fixed, c, Vec3::X, None);
+            continue;
+        }
+        let name: &'static str = ["icp option 1", "icp option 2", "icp option 3", "icp option 4"][k];
+        add(b, name, m, c, Hotspot::click(g.n() * 0.0045, 0.0056, id));
+    }
+    // The rocker at the right edge, under the up / down keys: a wide key that tips.
+    let rk = g.at(0.103, -0.026);
+    let mut m = Mesh::default();
+    m.rbox(&KEY, rk + g.n() * 0.0030, Vec3::new(0.0050, 0.0140, 0.0030), 0.0016, g.rot());
+    for s in [-1.0f32, 1.0] {
+        m.rbox(&BEZEL, rk + g.n() * 0.0061 + g.ay * (s * 0.0085), Vec3::new(0.0030, 0.0008, 0.0003), 0.0002, g.rot());
+    }
+    add(b, "icp rocker", m, rk, Hotspot::wheel(g.n() * 0.006, 0.0085, "ap_alt_up", "ap_alt_down"));
+}
+
+// ---------------------------------------------------------------- side consoles
 
 fn consoles(m: &mut Mesh, b: &mut Builder) {
     let xo = |z: f32| wall_x(z) + 0.004;
@@ -405,9 +548,11 @@ fn consoles(m: &mut Mesh, b: &mut Builder) {
         });
         m.tube(&GREY, &[Vec3::new(s * CON_X, CON_Y - 0.004, CON_Z0), Vec3::new(s * CON_X, CON_Y - 0.004, CON_Z1)], &|_| 0.006, 10, true);
     }
-    // Panels, front to back; an empty title is the throttle's or the stick's place.
-    let left: [(f32, f32, &str); 7] = [(-6.28, -6.12, "ELEC"), (-6.12, -5.94, "FUEL"), (-5.94, -5.82, "EXT LT"), (-5.82, -5.38, ""), (-5.38, -5.16, "APU"), (-5.16, -4.94, "FCS"), (-4.94, -4.72, "COMM")];
-    let right: [(f32, f32, &str); 6] = [(-6.28, -6.08, "ECS"), (-6.08, -5.88, "INTR LT"), (-5.88, -5.36, ""), (-5.36, -5.14, "SNSR"), (-5.14, -4.92, "KY-58"), (-4.92, -4.72, "DEFOG")];
+    // Panels, front to back; an empty title is the throttle's or the stick's
+    // place, "ENG" the engine start panel (`engine_panel`). The others are
+    // stand-ins: their titles are estimates and their switches decorative.
+    let left: [(f32, f32, &str); 6] = [(-6.28, -6.08, "FUEL"), (-6.08, -5.84, "ENG"), (-5.84, -5.40, ""), (-5.40, -5.18, "COMM"), (-5.18, -4.94, "FCS"), (-4.94, -4.72, "IFF")];
+    let right: [(f32, f32, &str); 6] = [(-6.28, -6.08, "ECS"), (-6.08, -5.88, "INTR LT"), (-5.88, -5.36, ""), (-5.36, -5.14, "SENSOR"), (-5.14, -4.92, "OXY"), (-4.92, -4.72, "DEFOG")];
     // Looking down from the seat: u is x, v forward.
     let f = Face::new(Vec3::new(0.0, CON_Y, 0.0), Vec3::X, -Vec3::Z);
     let mut seed = 150.0;
@@ -419,137 +564,125 @@ fn consoles(m: &mut Mesh, b: &mut Builder) {
             let (va, vb) = (-z1, -z0);
             if title.is_empty() && s < 0.0 {
                 // The throttle quadrant, a narrow panel each side of it.
-                hp::plate(m, &f, ua, va, THR_X[0] - 0.035, vb, seed);
-                hp::plate(m, &f, THR_X[1] + 0.035, va, ub, vb, seed + 1.0);
-                hp::quadrant(m, &f, THR_X[0] - 0.035, THR_X[1] + 0.035, va, vb);
+                hp::plate(m, &f, ua, va, THR_X[0] - 0.030, vb, seed);
+                hp::plate(m, &f, THR_X[1] + 0.030, va, ub, vb, seed + 1.0);
+                hotas::quadrant(m, z0, z1);
                 continue;
             }
             hp::plate(m, &f, ua, va, ub, vb, seed);
-            if !title.is_empty() {
+            if title == "ENG" {
+                engine_panel(m, b, &f, ua, va, ub, vb);
+            } else if !title.is_empty() {
                 hp::populate(m, &f, ua + 0.004, va + 0.004, ub - 0.004, vb - 0.004, seed, Some(title));
             }
         }
     }
-    // The side-stick's housing and the armrest behind it.
-    m.lathe(&GREY_DK, Vec3::new(STICK.x, CON_Y + 0.004, STICK.z), Vec3::Y, &[[0.058, 0.0], [0.058, 0.010], [0.046, 0.016], [0.0, 0.016]], 24, false);
-    m.rbox(&GREY_DK, Vec3::new(STICK.x + 0.01, CON_Y + 0.020, STICK.z + 0.24), Vec3::new(0.060, 0.018, 0.125), 0.008, Quat::IDENTITY);
-    m.rbox(&PAD, Vec3::new(STICK.x + 0.01, CON_Y + 0.046, STICK.z + 0.24), Vec3::new(0.055, 0.012, 0.118), 0.010, Quat::IDENTITY);
-    // The canopy switch on the right wall, under the sill.
+    hotas::stick_housing(m);
+    // The canopy switch on the right sill, forward (the museum aircraft's
+    // placard: CANOPY SWITCH, UP / HOLD / DOWN).
     let z = -5.62;
     let wf = Face::new(Vec3::new(wall_x(z) - 0.001, CON_Y + 0.085, z), Vec3::Z, Vec3::Y);
-    hp::word(m, &wf, 0.0, 0.0, 0.004, "CANOPY");
-    m.rbox(&BLK, wf.at_h(0.0, -0.024, 0.004), Vec3::new(0.02, 0.014, 0.004), 0.003, wf.rot());
+    hp::word(m, &wf, 0.0, 0.014, 0.0040, "CANOPY");
+    for (k, w) in ["UP", "HOLD", "DN"].iter().enumerate() {
+        hp::word(m, &wf, 0.020, 0.002 - k as f32 * 0.013, 0.0028, w);
+    }
+    m.rbox(&BLK, wf.at_h(0.0, -0.012, 0.004), Vec3::new(0.012, 0.018, 0.004), 0.003, wf.rot());
     let mut canopy = Mesh::default();
-    hp::toggle(&mut canopy, &wf.sub(0.0, -0.024, 0.008), 0.0, 0.0, true);
-    let pivot = wf.at_h(0.0, -0.024, 0.008);
-    let piece = b.add("canopy switch", G_ENGINE, canopy, Anim::hinge(Drive::new(Input::Canopy, 0.74)), pivot, wf.ax, None);
-    b.pieces[piece].hotspot = Some(Hotspot::click(wf.n() * 0.0145 + wf.ay * 0.0055, 0.012, "canopy"));
+    let cf = wf.sub(0.0, -0.012, 0.008);
+    // A paddle-shaped lever (three positions).
+    canopy.lathe(&CHROME, cf.o, cf.n(), &[[0.0050, 0.0], [0.0050, 0.0018], [0.0036, 0.0022], [0.0, 0.0024]], 10, false);
+    canopy.rbox(&hp::KNOB, cf.at_h(0.0, 0.0, 0.010), Vec3::new(0.0042, 0.0022, 0.0085), 0.0015, cf.rot());
+    let piece = b.add("canopy switch", G_ENGINE, canopy, Anim::hinge(Drive::new(Input::Canopy, 0.60).offset(-0.30)), cf.o, wf.ax, None);
+    b.pieces[piece].hotspot = Some(Hotspot::click(cf.n() * 0.017, 0.010, "canopy"));
+    // The canopy jettison handle on the left sill: yellow and black, decorative.
+    let z = -5.80;
+    let jf = Face::new(Vec3::new(-(wall_x(z) - 0.001), CON_Y + 0.090, z), -Vec3::Z, Vec3::Y);
+    hp::word(m, &jf, 0.0, 0.030, 0.0036, "CANOPY JETT");
+    m.rbox(&BLK, jf.at_h(0.0, 0.0, 0.004), Vec3::new(0.022, 0.012, 0.004), 0.003, jf.rot());
+    m.tube(&STEEL, &[jf.at_h(0.0, 0.0, 0.006), jf.at_h(0.0, 0.0, 0.020)], &|_| 0.0035, 8, false);
+    m.tube(&hp::stripes(0.010, true), &[jf.at_h(-0.020, 0.0, 0.022), jf.at_h(0.020, 0.0, 0.022)], &|_| 0.0055, 12, true);
 }
 
-// ---------------------------------------------------------------- the seat
-
-/// An ACES II: the Hornet's bucket, cushions, headbox and harness where this
-/// seat is, without the Martin-Baker's firing loop between the knees: its
-/// ejection handles are either side of the pan.
-fn seat(m: &mut Mesh) {
-    hp::seat(m);
-    // (The loop and its housing: everything in this box at the front of the pan.)
-    let c = hp::SRP;
-    let looped = |v: &crate::render::PartVertex| v.pos[0].abs() < 0.07 && v.pos[1] > c.y && v.pos[1] < c.y + 0.11 && v.pos[2] > c.z - 0.50 && v.pos[2] < c.z - 0.44;
-    m.i = m.i.chunks(3).filter(|t| !t.iter().all(|&i| looped(&m.v[i as usize]))).flatten().copied().collect();
-    m.transform(0, Mat4::from_translation(D));
-    // (Its rails stand a little taller than this canopy has room for.)
-    for v in m.v.iter_mut() {
-        v.pos[1] = v.pos[1].min(glass_y(v.pos[2], v.pos[0]) - 0.012);
-    }
-    for s in [-1.0f32, 1.0] {
-        let p = pan(s * 0.200, 0.38, 0.010);
-        let grip: Vec<Vec3> = (0..=14).map(|i| {
-            let a = PI * i as f32 / 14.0;
-            p + Vec3::new(s * 0.010 * a.sin(), 0.058 * a.sin(), 0.042 * a.cos())
-        }).collect();
-        m.tube(&hp::stripes(0.014, true), &grip, &|_| 0.0075, 10, true);
-        m.rbox(&SEAT_GREY, p + Vec3::new(0.0, -0.004, 0.0), Vec3::new(0.012, 0.010, 0.055), 0.004, Quat::from_rotation_x(0.10));
-    }
+/// The engine start panel at the front of the left console: battery and APU
+/// switches, an engine master switch per engine (each the simulator's L or R
+/// fuel control) and the engine start button between them. (The real panel's
+/// layout is not public: an estimate.)
+fn engine_panel(m: &mut Mesh, b: &mut Builder, f: &Face, u0: f32, v0: f32, u1: f32, v1: f32) {
+    let g = f.sub(0.0, 0.0, 0.0043);
+    hp::word(m, &g, (u0 + u1) * 0.5, v1 - 0.009, 0.0042, "ENG START");
+    let col = |k: f32| u0 + 0.030 + k * 0.042;
+    let (r1, r2) = (v1 - 0.058, v0 + 0.050);
+    // Lever-lock toggles that tip fore (on) and aft, each a piece.
+    let mut toggle = |b: &mut Builder, name: &'static str, u: f32, v: f32, input: Option<Input>, label: &str, id: Option<&'static str>| {
+        hp::word(m, &g, u, v + 0.021, 0.0030, label);
+        hp::word(m, &g, u, v - 0.019, 0.0024, "OFF");
+        m.lathe(&CHROME, g.at(u, v), g.n(), &[[0.0060, 0.0], [0.0060, 0.0018], [0.0045, 0.0024], [0.0, 0.0026]], 12, false);
+        let piv = g.at(u, v);
+        let mut t = Mesh::default();
+        t.tube(&CHROME, &[piv + g.n() * 0.002, piv + g.n() * 0.016], &|s| 0.0018 + 0.0006 * s, 10, true);
+        t.dome(&CHROME, piv + g.n() * 0.016, g.n(), 0.0026, 0.0020, 10, 0.0);
+        // (off: tipped aft, toward the pilot; on: forward)
+        let anim = match input { Some(i) => Anim::hinge(Drive::new(i, -0.70).offset(0.35)), None => Anim::hinge(Drive::NONE.offset(0.35)) };
+        let k = b.add(name, G_ENGINE, t, anim, piv, Vec3::X, None);
+        if let Some(id) = id {
+            b.pieces[k].hotspot = Some(Hotspot::click(g.n() * 0.0165, 0.0068, id));
+        }
+    };
+    toggle(b, "battery switch", col(0.0), r1, Some(Input::Master), "BATT", Some("master"));
+    toggle(b, "apu switch", col(1.0), r1, None, "APU", None);
+    toggle(b, "left engine switch", col(0.0), r2, Some(Input::FuelControl(0)), "L ENG", Some("fuel_control_l"));
+    toggle(b, "right engine switch", col(1.0), r2, Some(Input::FuelControl(1)), "R ENG", Some("fuel_control_r"));
+    // The start button: a guarded, momentary push button (held to start).
+    let c = g.at(col(2.4), (r1 + r2) * 0.5);
+    hp::word(m, &g, col(2.4), (r1 + r2) * 0.5 + 0.022, 0.0030, "START");
+    m.rbox(&BEZEL, c + g.n() * 0.003, Vec3::new(0.011, 0.011, 0.003), 0.002, g.rot());
+    let mut sb = Mesh::default();
+    sb.lathe(&mt(mat::PLASTIC, 0.10, 0.10, 0.10), c + g.n() * 0.006, g.n(), &[[0.0072, 0.0], [0.0072, 0.0040], [0.0062, 0.0052], [0.0, 0.0055]], 18, false);
+    rect(&mut sb, &legend_mat(style::KEY, sid("START"), Vec3::splat(0.10)), c + g.n() * 0.0116, g.ax, g.ay, 0.0055, 0.0025);
+    let k = b.add("start button", G_ENGINE, sb, Anim::Fixed, c, Vec3::X, None);
+    b.pieces[k].hotspot = Some(Hotspot::hold(g.n() * 0.0115, 0.0085, "starter"));
 }
 
 // ---------------------------------------------------------------- what moves
 
 fn controls(b: &mut Builder, f: &Face) {
-    // The side-stick: its boot rocks fore and aft, the grip in it from side to side; small throws.
-    let mut boot = Mesh::default();
-    let prof: Vec<[f32; 2]> = (0..=8).map(|i| {
-        let t = i as f32 / 8.0;
-        [0.040 - 0.020 * t + 0.004 * (i % 2) as f32, t * 0.045]
-    }).collect();
-    boot.lathe(&mt(mat::RUBBER, 0.03, 0.03, 0.032), STICK, Vec3::Y, &prof, 18, true);
-    let g = b.add("stick gimbal", G_ENGINE, boot, Anim::hinge(Drive::new(Input::Pitch, 0.09)), STICK, Vec3::X, None);
-    let mut st = Mesh::default();
-    stick(&mut st);
-    b.add("stick", G_ENGINE, st, Anim::hinge(Drive::new(Input::Roll, -0.10)), STICK, Vec3::Z, Some(g));
-
-    for (engine, x) in THR_X.into_iter().enumerate() {
-        let pivot = Vec3::new(x, THR_PIVOT.y, THR_PIVOT.z);
-        let mut grip = Mesh::default();
-        throttle(&mut grip, pivot, engine == 1);
-        let piece = b.add("throttle", G_ENGINE, grip, Anim::hinge(Drive::new(Input::Throttle, -0.55).offset(0.30)), pivot, Vec3::X, None);
-        b.pieces[piece].hotspot = Some(Hotspot::wheel(Vec3::new(0.0, 0.294, -0.010), 0.020, "throttle_up", "throttle_down"));
-    }
+    hotas::stick(b);
+    hotas::throttles(b);
+    icp_keys(b);
 
     // The landing gear handle: a wheel-shaped knob (red light inside) on an arm moving up and down its slot.
     let w = f.sub(GEAR_U, GEAR_V, 0.0);
     let mut gh = Mesh::default();
-    let arm_top = w.at_h(0.0, 0.0, 0.05);
-    gh.tube(&STEEL, &[w.at_h(0.0, 0.0, -0.01), arm_top], &|_| 0.0045, 10, false);
+    let arm_top = w.at_h(0.0, 0.0, 0.052);
+    gh.tube(&STEEL, &[w.at_h(0.0, 0.0, -0.01), arm_top], &|t| 0.0048 - 0.0008 * t, 12, false);
     let c = arm_top + w.n() * 0.004;
-    gh.lathe(&mt(mat::PLASTIC, 0.75, 0.74, 0.70), c - w.ax * 0.012, w.ax, &[[0.0, 0.0], [0.016, 0.0], [0.019, 0.003], [0.019, 0.021], [0.016, 0.024], [0.0, 0.024]], 22, false);
-    gh.lathe(&RED_LENS, c - w.ax * 0.013, w.ax, &[[0.0, 0.0], [0.009, 0.0], [0.009, 0.026], [0.0, 0.026]], 14, false);
+    // The wheel: a white tyre with tread grooves round it, a red lens in its hub.
+    let white = mt(mat::PLASTIC, 0.75, 0.74, 0.70);
+    let prof: Vec<[f32; 2]> = {
+        let mut p = vec![[0.0, 0.0], [0.016, 0.0], [0.0185, 0.0025]];
+        for k in 0..6 {
+            let y = 0.004 + k as f32 * 0.003;
+            p.push([0.0192, y]);
+            p.push([0.0180, y + 0.0012]);
+        }
+        p.extend([[0.0192, 0.0220], [0.016, 0.0245], [0.0, 0.0245]]);
+        p
+    };
+    gh.lathe(&white, c - w.ax * 0.0122, w.ax, &prof, 26, false);
+    gh.lathe(&RED_LENS, c - w.ax * 0.0128, w.ax, &[[0.0, 0.0], [0.0085, 0.0], [0.0085, 0.0256], [0.0, 0.0256]], 16, false);
     let piece = b.add("gear handle", G_ENGINE, gh, Anim::slide(Drive::new(Input::GearHandle, -0.028), w.ay), w.o, Vec3::X, None);
     b.pieces[piece].hotspot = Some(Hotspot::click(c - w.o, 0.021, "gear"));
 
-    // The Hornet's rudder pedals and the box they hang from.
-    let mut h = Builder::default();
-    hp::controls(&mut h, 0.0);
-    for mut p in h.pieces {
-        if p.name == "rudder pedal" || p.name == "pedal box" {
-            p.mesh.transform(0, Mat4::from_translation(D));
-            p.pivot += D;
-            p.parent = None;
-            b.pieces.push(p);
-        }
-    }
-}
+    // The emergency and parking brake handle under it: a T handle pulled out to set.
+    let pb = f.sub(GEAR_U, GEAR_V - 0.100, 0.0);
+    let mut ph = Mesh::default();
+    ph.tube(&STEEL, &[pb.at_h(0.0, 0.0, -0.004), pb.at_h(0.0, 0.0, 0.022)], &|_| 0.004, 10, false);
+    ph.tube(&mt(mat::PLASTIC, 0.08, 0.08, 0.085), &[pb.at_h(-0.020, 0.0, 0.026), pb.at_h(0.020, 0.0, 0.026)], &|t| 0.0058 - 0.0008 * (t * TAU).cos().abs(), 12, true);
+    let piece = b.add("parking brake handle", G_ENGINE, ph, Anim::slide(Drive::new(Input::ParkingBrake, 0.03), pb.n()), pb.o, Vec3::X, None);
+    b.pieces[piece].hotspot = Some(Hotspot::click(pb.n() * 0.026, 0.015, "parking_brake"));
 
-/// The side-stick's grip: short, leaning in toward the hand, the trigger in
-/// front and the weapon release, trim hat and paddle on its head.
-fn stick(m: &mut Mesh) {
-    let s0 = STICK + Vec3::Y * 0.035;
-    m.tube(&mt(mat::BLACK, 0.025, 0.025, 0.027), &[STICK + Vec3::Y * 0.01, s0], &|_| 0.012, 12, false);
-    let spine = hp::catmull(&[s0, s0 + Vec3::new(-0.004, 0.035, -0.002), s0 + Vec3::new(-0.010, 0.080, -0.010), s0 + Vec3::new(-0.014, 0.112, -0.026)], 6);
-    let grip = mt(mat::PLASTIC, 0.022, 0.022, 0.024).pat(pat::KNURL);
-    m.tube(&grip, &spine, &|t| 0.0155 + 0.0065 * (t * PI).sin() + 0.004 * smoothstep(0.7, 0.95, t), 16, true);
-    let top = spine[spine.len() - 1];
-    m.dome(&grip, top, Vec3::new(-0.1, 0.5, -1.0).normalize(), 0.018, 0.010, 14, 0.0);
-    // Head: the weapon release (red), the trim hat, the paddle low in front.
-    m.dome(&mt(mat::PLASTIC, 0.40, 0.025, 0.02), top + Vec3::new(-0.010, 0.014, 0.004), Vec3::new(-0.3, 1.0, 0.1).normalize(), 0.0050, 0.0036, 12, 0.0);
-    m.lathe(&BLK, top + Vec3::new(0.006, 0.016, 0.000), Vec3::Y, &[[0.0042, 0.0], [0.0042, 0.003], [0.0024, 0.0044], [0.0, 0.0046]], 10, false);
-    m.tube(&BLK, &hp::catmull(&[s0 + Vec3::new(-0.008, 0.085, -0.020), s0 + Vec3::new(-0.008, 0.070, -0.034), s0 + Vec3::new(-0.006, 0.048, -0.028)], 4), &|_| 0.004, 8, true);
-    m.rbox(&BLK, s0 + Vec3::new(-0.002, 0.030, -0.020), Vec3::new(0.010, 0.009, 0.004), 0.002, Quat::from_rotation_x(0.3));
-}
-
-/// One grip per engine, with the thumb controls on the inboard grip.
-fn throttle(m: &mut Mesh, pivot: Vec3, inboard: bool) {
-    let steel = mt(mat::STEEL, 0.25, 0.25, 0.26);
-    m.rbox(&steel, pivot + Vec3::Y * 0.17, Vec3::new(0.005, 0.08, 0.012), 0.003, Quat::IDENTITY);
-    let grip = mt(mat::PLASTIC, 0.024, 0.024, 0.026);
-    let c = pivot + Vec3::new(0.0, 0.270, -0.008);
-    m.rbox(&grip, c, Vec3::new(0.016, 0.040, 0.034), 0.016, Quat::from_rotation_x(-0.15));
-    m.rbox(&grip, c + Vec3::new(0.0, 0.030, -0.024), Vec3::new(0.016, 0.016, 0.022), 0.012, Quat::from_rotation_x(-0.5));
-    if !inboard { return; }
-    // Speedbrake (a slide switch) and a comm hat on the inboard side, the cursor pad on top.
-    m.rbox(&BLK, c + Vec3::new(0.017, 0.014, -0.012), Vec3::new(0.003, 0.012, 0.004), 0.0015, Quat::IDENTITY);
-    m.lathe(&BLK, c + Vec3::new(0.017, -0.010, 0.006), Vec3::X, &[[0.004, 0.0], [0.004, 0.003], [0.0, 0.004]], 10, false);
-    m.lathe(&mt(mat::RUBBER, 0.05, 0.05, 0.05), c + Vec3::new(-0.008, 0.046, -0.030), Vec3::new(0.0, 1.0, -0.4).normalize(), &[[0.0065, 0.0], [0.0065, 0.003], [0.005, 0.005], [0.0, 0.0055]], 12, false);
+    seat::pedals(b);
+    let _ = (STICK, SRP, FRAC_PI_2);
 }
 
 /// Looking down or behind from the seat, the view is mostly of the cockpit.

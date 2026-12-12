@@ -34,6 +34,10 @@ pub struct Parked {
     pub fin: u8,
     /// when it will leave (seconds of traffic time), if it will
     pub leave: f32,
+    /// when it came in to the stand (before the traffic began for those found there)
+    pub since: f32,
+    /// a pushback tug of the ramp (ramp.rs) is at its nose, ready
+    pub hooked: bool,
 }
 
 #[derive(Copy, Clone, PartialEq, Debug)]
@@ -106,7 +110,9 @@ pub struct Mover {
     pub alt: f32,
     pitch: f32,
     gear: bool,
-    stand: usize,
+    pub stand: usize,
+    /// pushed back by one of the ramp's tugs (ramp.rs), which draws it
+    pub ramp_tug: bool,
     /// where along the path to stop until the runway is free
     hold_s: f32,
     /// where along the path the runway starts (lined up from here on)
@@ -116,6 +122,13 @@ pub struct Mover {
     stuck: f32,
     ref_h: f32,
     gone: bool,
+}
+
+impl Mover {
+    /// Pushed back all the way, waiting for the tug to go before it taxis.
+    pub fn pushed(&self) -> bool {
+        self.phase == Phase::Push && self.s >= self.path.len()
+    }
 }
 
 pub struct Traffic {
@@ -133,6 +146,10 @@ pub struct Traffic {
     lock: Option<usize>,
     /// the next id a mover gets
     next_id: u32,
+    /// the ramp's vehicles (ramp.rs) are out at this airport: they bring the
+    /// fuel, the baggage and the pushback tug to the stands they serve
+    /// (`Net::serves`), and departures from those wait for their tug
+    pub ramp: bool,
 }
 
 /// Where the aircraft's origin (between its main wheels) is when parked at a stand.
@@ -151,12 +168,13 @@ impl Traffic {
             let fill = if s.terminal { 0.78 } else if apt.kind == 0 { 0.5 } else { 0.6 };
             if rng.f() < fill {
                 let ty = Self::type_for(&mut rng, s.size, apt.kind).min(Self::biggest(g));
-                parked.push(Parked { stand: i, ty, body: rng.pick(BODY.len()) as u8, fin: rng.pick(FIN.len()) as u8, leave: if parked.len() < 2 { 0.0 } else { 20.0 + rng.f() * 700.0 } });
+                let since = -(((i as u32).wrapping_mul(2654435761) >> 8) as f32 / 16_777_216.0) * 900.0;
+                parked.push(Parked { stand: i, ty, body: rng.pick(BODY.len()) as u8, fin: rng.pick(FIN.len()) as u8, leave: if parked.len() < 2 { 0.0 } else { 20.0 + rng.f() * 700.0 }, since, hooked: false });
                 taken[i] = true;
             }
         }
         let next_arr = 2.0 + rng.f() * 10.0;
-        Self { parked, taken, movers: Vec::new(), rng, t: 0.0, next_dep: 1.0, next_arr, active: None, lock: None, next_id: 1 }
+        Self { parked, taken, movers: Vec::new(), rng, t: 0.0, next_dep: 1.0, next_arr, active: None, lock: None, next_id: 1, ramp: false }
     }
 
     /// The biggest type the longest paved runway can take.
@@ -245,7 +263,8 @@ impl Traffic {
                     }
                     if m.s >= m.path.len() {
                         m.wait += dt;
-                        if m.wait > 6.0 {
+                        // (A ramp tug drives off clear first.)
+                        if m.wait > if m.ramp_tug { 11.0 } else { 6.0 } {
                             if let Some(p) = Self::taxi_out_path(g, m.pos, m.hdg, (ri, re), m.stand) {
                                 m.path = p.0;
                                 m.hold_s = p.1;
@@ -322,7 +341,7 @@ impl Traffic {
                         m.gone = true;
                         let (_, dir) = parked_at(g, m.stand, m.ty);
                         let _ = dir;
-                        self.parked.push(Parked { stand: m.stand, ty: m.ty, body: m.body, fin: m.fin, leave: self.t + 300.0 + self.rng.f() * 900.0 });
+                        self.parked.push(Parked { stand: m.stand, ty: m.ty, body: m.body, fin: m.fin, leave: self.t + 300.0 + self.rng.f() * 900.0, since: self.t, hooked: false });
                     }
                 }
                 Phase::Roll => {
@@ -408,6 +427,23 @@ impl Traffic {
         }
     }
 
+    /// The ramp's vehicles have left (the camera went away): the traffic
+    /// pushes back and draws its tugs, fuel and baggage itself again.
+    /// The traffic's clock (s), which the stands' departure times are on.
+    pub fn time(&self) -> f32 {
+        self.t
+    }
+
+    pub fn ramp_off(&mut self) {
+        self.ramp = false;
+        for p in &mut self.parked {
+            p.hooked = false;
+        }
+        for m in &mut self.movers {
+            m.ramp_tug = false;
+        }
+    }
+
     /// The aircraft that are airborne, as targets for a heat-seeking missile.
     /// Taxiing and parked aircraft are not (their engines are too cool, and
     /// they are not going anywhere).
@@ -443,7 +479,13 @@ impl Traffic {
     /// Someone at a stand pushes back and taxis out.
     fn depart(&mut self, g: &Geo) {
         let t = self.t;
-        let cands: Vec<usize> = (0..self.parked.len()).filter(|k| self.parked[*k].leave < t).collect();
+        // (Where the ramp's tugs push back, only once one is at the nose; not for ever, though.)
+        let ready = |p: &Parked| p.leave < t && (!self.ramp || p.hooked || p.ty < 2 || !g.ramp.serves(p.stand) || t - p.leave > 240.0);
+        let mut cands: Vec<usize> = (0..self.parked.len()).filter(|k| ready(&self.parked[*k])).collect();
+        // (Those with a tug waiting at the nose first.)
+        if self.ramp && cands.iter().any(|k| self.parked[*k].hooked) {
+            cands.retain(|k| self.parked[*k].hooked);
+        }
         if cands.is_empty() {
             return;
         }
@@ -460,7 +502,7 @@ impl Traffic {
         };
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1).max(1);
-        self.movers.push(Mover { id, ty: p.ty, body: p.body, fin: p.fin, phase, path, s: 0.0, v: 0.0, pos, hdg: dir, alt: 0.0, pitch: 0.0, gear: true, stand: p.stand, hold_s: 0.0, entry_s: 0.0, wait: 0.0, stuck: 0.0, ref_h: g.h(pos), gone: false });
+        self.movers.push(Mover { id, ty: p.ty, body: p.body, fin: p.fin, phase, path, s: 0.0, v: 0.0, pos, hdg: dir, alt: 0.0, pitch: 0.0, gear: true, stand: p.stand, ramp_tug: self.ramp && p.hooked, hold_s: 0.0, entry_s: 0.0, wait: 0.0, stuck: 0.0, ref_h: g.h(pos), gone: false });
         // The stand stays taken until it has left (see `step`).
     }
 
@@ -530,7 +572,7 @@ impl Traffic {
         let alt = (d0 + aim_dist(r.len)) * 3f32.to_radians().tan();
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1).max(1);
-        self.movers.push(Mover { id, ty, body: self.rng.pick(BODY.len()) as u8, fin: self.rng.pick(FIN.len()) as u8, phase: Phase::Final, path: Path::new(vec![pos, pos]), s: 0.0, v: t.v_app, pos, hdg: dir, alt, pitch: 2.5, gear: true, stand: si, hold_s: 0.0, entry_s: 0.0, wait: 0.0, stuck: 0.0, ref_h: g.h(thr), gone: false });
+        self.movers.push(Mover { id, ty, body: self.rng.pick(BODY.len()) as u8, fin: self.rng.pick(FIN.len()) as u8, phase: Phase::Final, path: Path::new(vec![pos, pos]), s: 0.0, v: t.v_app, pos, hdg: dir, alt, pitch: 2.5, gear: true, stand: si, ramp_tug: false, hold_s: 0.0, entry_s: 0.0, wait: 0.0, stuck: 0.0, ref_h: g.h(thr), gone: false });
     }
 
     /// From a stand to the runway's end: the path, where to hold short, and
@@ -662,7 +704,7 @@ impl Traffic {
                 continue;
             }
             aircraft(out, m.ty, m.body, m.fin, origin, x, y, z, m.gear);
-            if m.phase == Phase::Push && m.ty >= 2 && d < 3000.0 {
+            if m.phase == Phase::Push && m.ty >= 2 && d < 3000.0 && !m.ramp_tug {
                 // The tug pushing it, at the nose.
                 let nose = m.pos + m.hdg * (ty.nose + 4.5);
                 let o = g.world(nose, g.h(nose) as f64);
@@ -719,11 +761,15 @@ impl Traffic {
         // Belt loader up to the aft hold, on the right side.
         let aft = pos - dir * (ty.len - ty.nose) * 0.45;
         put(out, am::M_LOADER, aft + right * (ty.rf + 4.2), -right, white);
+        // (Fuel and baggage come and go in the ramp's vehicles where it serves the stand.)
+        let ramp = self.ramp && g.ramp.serves(p.stand);
         // A tug and its carts waiting beside it.
-        let tug = aft + right * (ty.rf + 9.0) - dir * 3.0;
-        put(out, am::M_TUG, tug, dir, if h(1) < 0.5 { white } else { yellow });
-        for k in 0..(2 + (h(2) * 3.0) as i32) {
-            put(out, am::M_CART, tug - dir * (4.6 + 3.6 * k as f32), dir, white);
+        if !ramp {
+            let tug = aft + right * (ty.rf + 9.0) - dir * 3.0;
+            put(out, am::M_TUG, tug, dir, if h(1) < 0.5 { white } else { yellow });
+            for k in 0..(2 + (h(2) * 3.0) as i32) {
+                put(out, am::M_CART, tug - dir * (4.6 + 3.6 * k as f32), dir, white);
+            }
         }
         // Forward hold too on the big ones.
         if p.ty >= 3 {
@@ -731,7 +777,7 @@ impl Traffic {
             put(out, am::M_LOADER, fwd + right * (ty.rf + 4.2), -right, white);
         }
         // Fuel at the right wing, sometimes.
-        if h(3) < 0.45 {
+        if !ramp && h(3) < 0.45 {
             put(out, am::M_FUEL, pos + right * (ty.span * 0.3) + dir * 6.0, -dir, white);
         }
         // Stairs at the front door on stands without a bridge.

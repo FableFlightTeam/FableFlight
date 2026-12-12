@@ -605,11 +605,11 @@ mod tests {
     fn exhaust_is_the_drawn_core_nozzle() {
         let m = build();
         let pose = posed(&m, 0.0, 0.0);
-        for e in 0..2 {
+        for (e, names) in NACELLE_NAMES.iter().enumerate() {
             let (o, rot) = frame(e);
             let ax = rot * Vec3::Z;
             // (the exhaust-metal vertices on the nozzle's rim: not the pylon's fairing over it)
-            let i = m.pieces.iter().position(|p| p.name == NACELLE_NAMES[e][1]).unwrap();
+            let i = m.pieces.iter().position(|p| p.name == names[1]).unwrap();
             let ring: Vec<Vec3> = m.pieces[i].mesh.v.iter()
                 .filter(|v| v.mat[0] == mat::EXHAUST)
                 .map(|v| pose[i].transform_point3(Vec3::from(v.pos)))

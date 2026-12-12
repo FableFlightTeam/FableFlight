@@ -177,6 +177,124 @@ fn flash_cloud(P: vec3f) -> vec3f {
   return FLASH_COL * e;
 }
 
+// ------------------------------------------------------------------ rainbows
+// Physical single-scattering phase function (sr^-1, normalized to geometric
+// drop cross section pi*a^2) for spherical liquid raindrops in direct sunlight,
+// from Airy diffraction theory (p = 2 primary and p = 3 secondary caustics)
+// integrated over liquid water dispersion (Daimon & Masumura 2007), a
+// 5778 K solar spectrum through CIE 1931 -> linear Rec.709, convolved with
+// the 0.533 deg limb-darkened solar disc and continuous Gamma drop-size
+// distributions:
+//   RB_PRI: polydisperse rain (mode 0.65 mm), antisolar angle 36.0..43.5 deg.
+//   RB_SUP: uniform small shower drops (mode 0.28 mm), showing supernumeraries.
+//   RB_SEC: secondary bow (reversed order, mode 0.65 mm), 49.5..55.5 deg.
+// Inside 36 deg the 1-reflection geometric continuum brightens the sky inside
+// the primary bow; between 43.5 and 49.5 deg no 1- or 2-reflection rays exit
+// a drop, naturally forming Alexander's dark band.
+const RB_PRI = array<vec3f, 64>(
+  vec3f(0.0285, 0.0285, 0.0285), vec3f(0.0282, 0.0280, 0.0296), vec3f(0.0282, 0.0282, 0.0300), vec3f(0.0281, 0.0283, 0.0303),
+  vec3f(0.0281, 0.0284, 0.0307), vec3f(0.0282, 0.0285, 0.0311), vec3f(0.0286, 0.0287, 0.0317), vec3f(0.0278, 0.0297, 0.0319),
+  vec3f(0.0284, 0.0288, 0.0325), vec3f(0.0285, 0.0296, 0.0330), vec3f(0.0285, 0.0299, 0.0334), vec3f(0.0294, 0.0301, 0.0342),
+  vec3f(0.0286, 0.0313, 0.0344), vec3f(0.0293, 0.0309, 0.0351), vec3f(0.0297, 0.0315, 0.0358), vec3f(0.0301, 0.0320, 0.0365),
+  vec3f(0.0306, 0.0325, 0.0371), vec3f(0.0310, 0.0331, 0.0378), vec3f(0.0314, 0.0336, 0.0386), vec3f(0.0319, 0.0341, 0.0394),
+  vec3f(0.0323, 0.0346, 0.0403), vec3f(0.0328, 0.0352, 0.0413), vec3f(0.0334, 0.0359, 0.0423), vec3f(0.0340, 0.0366, 0.0433),
+  vec3f(0.0346, 0.0374, 0.0445), vec3f(0.0352, 0.0382, 0.0457), vec3f(0.0359, 0.0390, 0.0471), vec3f(0.0366, 0.0398, 0.0486),
+  vec3f(0.0373, 0.0407, 0.0503), vec3f(0.0381, 0.0417, 0.0522), vec3f(0.0389, 0.0428, 0.0544), vec3f(0.0398, 0.0440, 0.0567),
+  vec3f(0.0408, 0.0453, 0.0594), vec3f(0.0419, 0.0467, 0.0624), vec3f(0.0431, 0.0482, 0.0660), vec3f(0.0443, 0.0499, 0.0701),
+  vec3f(0.0459, 0.0516, 0.0754), vec3f(0.0478, 0.0533, 0.0834), vec3f(0.0503, 0.0546, 0.0966), vec3f(0.0534, 0.0558, 0.1154),
+  vec3f(0.0559, 0.0578, 0.1353), vec3f(0.0563, 0.0620, 0.1474), vec3f(0.0532, 0.0706, 0.1427), vec3f(0.0462, 0.0854, 0.1190),
+  vec3f(0.0373, 0.1076, 0.0826), vec3f(0.0342, 0.1342, 0.0442), vec3f(0.0492, 0.1554, 0.0131), vec3f(0.0928, 0.1569, 0.0000),
+  vec3f(0.1462, 0.1348, 0.0000), vec3f(0.1818, 0.0967, 0.0000), vec3f(0.1814, 0.0562, 0.0000), vec3f(0.1454, 0.0259, 0.0000),
+  vec3f(0.0939, 0.0095, 0.0000), vec3f(0.0499, 0.0029, 0.0000), vec3f(0.0227, 0.0009, 0.0000), vec3f(0.0093, 0.0003, 0.0000),
+  vec3f(0.0037, 0.0001, 0.0000), vec3f(0.0015, 0.0000, 0.0000), vec3f(0.0006, 0.0000, 0.0000), vec3f(0.0003, 0.0000, 0.0000),
+  vec3f(0.0001, 0.0000, 0.0000), vec3f(0.0001, 0.0000, 0.0000), vec3f(0.0000, 0.0000, 0.0000), vec3f(0.0000, 0.0000, 0.0000),
+);
+const RB_SUP = array<vec3f, 64>(
+  vec3f(0.0285, 0.0285, 0.0285), vec3f(0.0282, 0.0280, 0.0296), vec3f(0.0282, 0.0281, 0.0299), vec3f(0.0282, 0.0283, 0.0303),
+  vec3f(0.0282, 0.0284, 0.0307), vec3f(0.0282, 0.0286, 0.0311), vec3f(0.0283, 0.0288, 0.0316), vec3f(0.0283, 0.0290, 0.0320),
+  vec3f(0.0283, 0.0293, 0.0325), vec3f(0.0285, 0.0296, 0.0329), vec3f(0.0286, 0.0299, 0.0335), vec3f(0.0288, 0.0303, 0.0340),
+  vec3f(0.0291, 0.0307, 0.0346), vec3f(0.0294, 0.0311, 0.0352), vec3f(0.0298, 0.0316, 0.0358), vec3f(0.0301, 0.0320, 0.0364),
+  vec3f(0.0305, 0.0325, 0.0371), vec3f(0.0309, 0.0330, 0.0378), vec3f(0.0313, 0.0335, 0.0386), vec3f(0.0318, 0.0340, 0.0395),
+  vec3f(0.0323, 0.0347, 0.0404), vec3f(0.0329, 0.0353, 0.0413), vec3f(0.0334, 0.0360, 0.0422), vec3f(0.0340, 0.0367, 0.0433),
+  vec3f(0.0346, 0.0374, 0.0444), vec3f(0.0352, 0.0381, 0.0456), vec3f(0.0358, 0.0389, 0.0469), vec3f(0.0365, 0.0397, 0.0484),
+  vec3f(0.0372, 0.0406, 0.0502), vec3f(0.0381, 0.0415, 0.0524), vec3f(0.0390, 0.0425, 0.0552), vec3f(0.0399, 0.0435, 0.0583),
+  vec3f(0.0404, 0.0449, 0.0604), vec3f(0.0406, 0.0472, 0.0606), vec3f(0.0409, 0.0502, 0.0594), vec3f(0.0428, 0.0532, 0.0606),
+  vec3f(0.0477, 0.0543, 0.0694), vec3f(0.0554, 0.0519, 0.0884), vec3f(0.0623, 0.0462, 0.1147), vec3f(0.0624, 0.0411, 0.1394),
+  vec3f(0.0513, 0.0431, 0.1526), vec3f(0.0317, 0.0575, 0.1483), vec3f(0.0141, 0.0846, 0.1273), vec3f(0.0123, 0.1173, 0.0958),
+  vec3f(0.0339, 0.1444, 0.0622), vec3f(0.0749, 0.1565, 0.0333), vec3f(0.1212, 0.1502, 0.0125), vec3f(0.1565, 0.1290, 0.0003),
+  vec3f(0.1675, 0.1006, 0.0000), vec3f(0.1568, 0.0723, 0.0000), vec3f(0.1321, 0.0483, 0.0000), vec3f(0.1020, 0.0301, 0.0000),
+  vec3f(0.0731, 0.0178, 0.0000), vec3f(0.0492, 0.0100, 0.0000), vec3f(0.0314, 0.0054, 0.0000), vec3f(0.0191, 0.0028, 0.0000),
+  vec3f(0.0112, 0.0014, 0.0000), vec3f(0.0064, 0.0007, 0.0000), vec3f(0.0036, 0.0003, 0.0000), vec3f(0.0019, 0.0002, 0.0000),
+  vec3f(0.0010, 0.0001, 0.0000), vec3f(0.0006, 0.0000, 0.0000), vec3f(0.0003, 0.0000, 0.0000), vec3f(0.0000, 0.0000, 0.0000),
+);
+const RB_SEC = array<vec3f, 32>(
+  vec3f(0.0000, 0.0000, 0.0000), vec3f(0.0002, 0.0000, 0.0000), vec3f(0.0004, 0.0000, 0.0000), vec3f(0.0010, 0.0000, 0.0000),
+  vec3f(0.0023, 0.0001, 0.0000), vec3f(0.0051, 0.0002, 0.0000), vec3f(0.0102, 0.0006, 0.0000), vec3f(0.0173, 0.0018, 0.0000),
+  vec3f(0.0242, 0.0047, 0.0000), vec3f(0.0268, 0.0095, 0.0000), vec3f(0.0232, 0.0153, 0.0000), vec3f(0.0157, 0.0198, 0.0000),
+  vec3f(0.0083, 0.0214, 0.0000), vec3f(0.0041, 0.0199, 0.0015), vec3f(0.0038, 0.0164, 0.0053), vec3f(0.0048, 0.0130, 0.0100),
+  vec3f(0.0060, 0.0105, 0.0148), vec3f(0.0069, 0.0088, 0.0181), vec3f(0.0073, 0.0078, 0.0191), vec3f(0.0073, 0.0073, 0.0178),
+  vec3f(0.0070, 0.0071, 0.0153), vec3f(0.0066, 0.0070, 0.0126), vec3f(0.0063, 0.0068, 0.0108), vec3f(0.0060, 0.0067, 0.0097),
+  vec3f(0.0058, 0.0064, 0.0090), vec3f(0.0057, 0.0062, 0.0085), vec3f(0.0055, 0.0061, 0.0080), vec3f(0.0054, 0.0059, 0.0076),
+  vec3f(0.0052, 0.0057, 0.0073), vec3f(0.0050, 0.0056, 0.0070), vec3f(0.0049, 0.0054, 0.0067), vec3f(0.0055, 0.0055, 0.0055),
+);
+
+fn rainbow_phase(deg: f32, small: f32) -> vec3f {
+  if (deg >= 65.0) { return vec3f(0.0); }
+  if (deg < 36.0) {
+    let u = deg / 36.0;
+    return vec3f(0.00232 + 0.02614 * u * u * (0.4 + 0.6 * u));
+  }
+  if (deg < 43.5) {
+    let x = (deg - 36.0) * (63.0 / 7.5);
+    let i = min(u32(x), 62u);
+    let f = x - f32(i);
+    let a = mix(RB_PRI[i], RB_PRI[i + 1u], f);
+    if (small <= 0.0) { return a; }
+    return mix(a, mix(RB_SUP[i], RB_SUP[i + 1u], f), small);
+  }
+  if (deg < 49.5) { return vec3f(0.0); }
+  if (deg < 55.5) {
+    let x = (deg - 49.5) * (31.0 / 6.0);
+    let i = min(u32(x), 30u);
+    let f = x - f32(i);
+    return mix(RB_SEC[i], RB_SEC[i + 1u], f);
+  }
+  return vec3f(0.0055 * (1.0 - smoothstep(55.5, 65.0, deg)));
+}
+
+// Fraction of precipitation at altitude h that is liquid water (snow.rs snow_share).
+// Snowflakes and ice crystals do not form rainbows.
+fn rain_liquid(h: f32) -> f32 {
+  return 1.0 - smoothstep(G.fresh.z - 450.0, G.fresh.z - 50.0, h);
+}
+
+// Sunlight reaching a raindrop at p (planet-centred): x = cloud-shadow visibility
+// (including diffuse forward cloud glow), y = direct un-scattered sunlight only
+// (required for rainbows). Falls back to overcast/nimbo checks when cloud shadows
+// are disabled on Very Low graphics.
+fn rain_sun_dir(p: vec3f) -> vec2f {
+  if (G.cs[4].w >= 0.5) {
+    let cs = cloud_sun(p, false);
+    return vec2f(cs.vis, cs.dir);
+  }
+  var dir = 1.0 - smoothstep(0.60, 0.92, G.cloud.x);
+  if (G.nimbo[0].w > 0.0) {
+    let ts = ray_sphere(p, G.sun_dir.xyz, G.planet.w + G.nimbo[1].w).y;
+    if (ts > 0.0) { dir *= 1.0 - smoothstep(0.25, 0.75, nimbo_area(p + G.sun_dir.xyz * ts)); }
+  }
+  return vec2f(mix(0.22, 1.0, dir), dir);
+}
+
+// Direct moonlight reaching a raindrop at p (cloud shadows are baked for the sun).
+fn rain_moon_dir(p: vec3f) -> f32 {
+  var dir = 1.0 - smoothstep(0.55, 0.88, G.cloud.x);
+  if (G.nimbo[0].w > 0.0) {
+    let ts = ray_sphere(p, G.moon.xyz, G.planet.w + G.nimbo[1].w).y;
+    if (ts > 0.0) { dir *= 1.0 - smoothstep(0.25, 0.75, nimbo_area(p + G.moon.xyz * ts)); }
+  }
+  return dir;
+}
+
 // ------------------------------------------------------------- rain shafts
 // Under a storm or a shower the rain hangs from the base to the ground as a grey
 // curtain, downwind of the updraft, streaked and thickest in the middle. Each
@@ -210,6 +328,30 @@ fn storm_rain(oc: vec3f, rd: vec3f, tmax: f32, mask: u32, sb: vec2f, jit: f32, s
   if (G.up.w >= base && sb.x <= 0.0) { return o; }
   let n = u32(G.storm.w);
   let rg = G.planet.w;
+  // Precompute the rainbow phase once per ray (depends only on antisolar angle).
+  let sun = G.sun_dir.xyz;
+  let cos_anti = -dot(rd, sun);
+  let has_bow = G.sun_dir.w > 0.0 && cos_anti > 0.42;
+  var rb_std = vec3f(0.0);
+  var rb_sml = vec3f(0.0);
+  var top_arc = 0.0;
+  if (has_bow) {
+    let deg = acos(clamp(cos_anti, -1.0, 1.0)) * (180.0 / PI);
+    rb_std = rainbow_phase(deg, 0.0);
+    rb_sml = rainbow_phase(deg, 1.0);
+    // Large falling drops flatten into oblate spheroids, so small spherical drops
+    // (and supernumerary fringes) stand out most near the top of the arc.
+    let perp = rd + sun * cos_anti;
+    let pl = length(perp);
+    if (pl > 1e-4) { top_arc = max(dot(perp / pl, G.up.xyz), 0.0); }
+  }
+  let cos_m = -dot(rd, G.moon.xyz);
+  let has_mbow = G.moon.w > 0.015 && cos_m > 0.42;
+  var rb_moon = vec3f(0.0);
+  if (has_mbow) {
+    let mraw = rainbow_phase(acos(clamp(cos_m, -1.0, 1.0)) * (180.0 / PI), 0.0);
+    rb_moon = mix(mraw, vec3f(luma(mraw)), 0.72) * MOON_TINT;
+  }
   var wsum = 0.0;
   var rem = mask & select((1u << n) - 1u, 0xffffffffu, n >= 32u);
   while (rem != 0u) {
@@ -270,12 +412,10 @@ fn storm_rain(oc: vec3f, rd: vec3f, tmax: f32, mask: u32, sb: vec2f, jit: f32, s
     // Only under the cloud base.
     if (G.up.w < base) { t1 = min(t1, sb.y); } else { t0 = max(t0, sb.x); }
     if (t1 <= t0) { continue; }
-    let ns = select(select(6, 8, line), select(4, 5, line), storm_tier() <= 1);
+    let low_t = storm_tier() <= 1;
+    let ns = select(select(select(6, 8, line), select(4, 5, line), low_t), select(10, 6, low_t), has_bow || has_mbow);
     let dt = (t1 - t0) / f32(ns);
-    // The sun reaching the shaft, looked up once in its middle. (A squall
-    // line's rain lies under its towers and anvil, and the stretch through it
-    // can be tens of km long: its middle says little, so per sample.)
-    var vis = cloud_sun(oc + rd * (0.5 * (t0 + t1)), false).vis;
+    var T_shaft = 1.0;
     for (var k = 0; k < ns; k++) {
       let ts = t0 + dt * (f32(k) + jit);
       let p = oc + rd * ts;
@@ -335,8 +475,9 @@ fn storm_rain(oc: vec3f, rd: vec3f, tmax: f32, mask: u32, sb: vec2f, jit: f32, s
       let e = 0.0015 * (1.0 + 0.5 * sup) * sqrt(amt) * core * cores * mix(mix(mix(0.5, 0.1, young), mix(0.5, 0.12, f32(line)), heavy) * (1.0 - 0.4 * sup), 1.0, streak * streak) * vert * (1.0 + 2.0 * young);
       if (e <= 1e-7) { continue; }
       let upn = p / length(p);
-      let mu = dot(upn, G.sun_dir.xyz);
-      if (line) { vis = cloud_sun(p, false).vis; }
+      let mu = dot(upn, sun);
+      let rs = rain_sun_dir(p);
+      let sunc = sun_trans(h, mu) * G.sun_dir.w;
       // Under the storm the rain is in deep shade: the storm above takes most of
       // the sky light, and the sun only gets in where the shadow map lets it (low
       // sun under the anvil's edge). So it stands out dark against the sky.
@@ -355,14 +496,38 @@ fn storm_rain(oc: vec3f, rd: vec3f, tmax: f32, mask: u32, sb: vec2f, jit: f32, s
       // darker deeper in under the storm. (In the storm's shade from above it
       // was a flat blue-black band, darker than the shelf's underside.)
       if (line) { amb = vec3f(luma(sky_amb)) * mix(0.26, 0.07, smoothstep(0.6 * SHELF_W * R, (SHELF_W + 1.4) * R, us)) * mix(1.25, 0.8, smoothstep(0.0, base * 0.8, h)); }
-      var S = (sun_trans(h, mu) * G.sun_dir.w * vis * 0.03 + amb) * mix(vec3f(0.88, 0.93, 0.97), vec3f(0.8, 0.94, 0.86), heavy);
+      var S = (sunc * rs.x * 0.03 + amb) * mix(vec3f(0.88, 0.93, 0.97), vec3f(0.8, 0.94, 0.86), heavy);
       // Lightning lights up the rain around it.
       if (G.stormfx.z > 0.0) { S += flash_light(p - oc) * 0.08; }
       let st = exp(-e * dt);
       o.L += o.T * S * (1.0 - st);
+      // Direct sunlit rainbow scattering (and faint lunar rainbow under bright moon).
+      // Sunlight enters from the camera side of the shaft (~T_shaft attenuation),
+      // so the single-scatter integral saturates naturally in thick cores.
+      if (has_bow && rs.y > 0.001) {
+        let hail_core = sup * (1.0 - smoothstep(0.3, 0.75, rad));
+        let drop_ok = rain_liquid(h) * (1.0 - 0.85 * hail_core);
+        if (drop_ok > 0.001) {
+          let small = clamp((1.0 - smoothstep(0.00025, 0.0010, e)) * (0.45 + 0.55 * top_arc), 0.0, 1.0);
+          let S_bow = sunc * mix(rb_std, rb_sml, small) * (rs.y * drop_ok);
+          o.L += o.T * T_shaft * S_bow * (0.5 * (1.0 - st * st));
+        }
+      }
+      if (has_mbow) {
+        let mum = dot(upn, G.moon.xyz);
+        if (mum > -0.02) {
+          let hail_core = sup * (1.0 - smoothstep(0.3, 0.75, rad));
+          let drop_ok = rain_liquid(h) * (1.0 - 0.85 * hail_core) * rain_moon_dir(p);
+          if (drop_ok > 0.001) {
+            let S_mbow = sun_trans(h, mum) * G.moon.w * rb_moon * drop_ok;
+            o.L += o.T * T_shaft * S_mbow * (0.5 * (1.0 - st * st));
+          }
+        }
+      }
       let w = o.T * (1.0 - st);
       o.t += ts * w;
       wsum += w;
+      T_shaft *= st;
       o.T *= st;
     }
   }
@@ -393,11 +558,33 @@ fn nimbo_rain(oc: vec3f, rd: vec3f, tmax: f32, jit: f32, col: vec3f) -> Rain {
     t1 = min(t1, sb.y);
   }
   if (t1 <= t0) { return o; }
+  let sun = G.sun_dir.xyz;
+  let cos_anti = -dot(rd, sun);
+  let has_bow = G.sun_dir.w > 0.0 && cos_anti > 0.42;
+  var rb_std = vec3f(0.0);
+  var rb_sml = vec3f(0.0);
+  var top_arc = 0.0;
+  if (has_bow) {
+    let deg = acos(clamp(cos_anti, -1.0, 1.0)) * (180.0 / PI);
+    rb_std = rainbow_phase(deg, 0.0);
+    rb_sml = rainbow_phase(deg, 1.0);
+    let perp = rd + sun * cos_anti;
+    let pl = length(perp);
+    if (pl > 1e-4) { top_arc = max(dot(perp / pl, G.up.xyz), 0.0); }
+  }
+  let cos_m = -dot(rd, G.moon.xyz);
+  let has_mbow = G.moon.w > 0.015 && cos_m > 0.42;
+  var rb_moon = vec3f(0.0);
+  if (has_mbow) {
+    let mraw = rainbow_phase(acos(clamp(cos_m, -1.0, 1.0)) * (180.0 / PI), 0.0);
+    rb_moon = mix(mraw, vec3f(luma(mraw)), 0.72) * MOON_TINT;
+  }
   let ext = NIMBO_E * pow(G.nimbo[0].w, 1.2);
   let len = t1 - t0;
   var tp = t0;
   var wsum = 0.0;
-  let n = 6;
+  var T_shaft = 1.0;
+  let n = select(6, 10, has_bow || has_mbow);
   for (var k = 0; k < n; k++) {
     let f = f32(k + 1) / f32(n);
     let tn = t0 + len * f * f;
@@ -419,9 +606,33 @@ fn nimbo_rain(oc: vec3f, rd: vec3f, tmax: f32, jit: f32, col: vec3f) -> Rain {
     if (e <= 1e-8) { continue; }
     let st = exp(-e * dt);
     o.L += o.T * col * (1.0 - st);
+    // Rainbows only appear where direct sunlight reaches under the deck's edge
+    // (deep inside an overcast rain deck dir is 0).
+    if (has_bow) {
+      let rs = rain_sun_dir(p);
+      let drop_ok = rain_liquid(h);
+      if (rs.y * drop_ok > 0.001) {
+        let mu = dot(up, sun);
+        let sunc = sun_trans(h, mu) * G.sun_dir.w;
+        let small = clamp((1.0 - smoothstep(0.00025, 0.0009, e)) * (0.45 + 0.55 * top_arc), 0.0, 1.0);
+        let S_bow = sunc * mix(rb_std, rb_sml, small) * (rs.y * drop_ok);
+        o.L += o.T * T_shaft * S_bow * (0.5 * (1.0 - st * st));
+      }
+    }
+    if (has_mbow) {
+      let mum = dot(up, G.moon.xyz);
+      if (mum > -0.02) {
+        let drop_ok = rain_liquid(h) * rain_moon_dir(p);
+        if (drop_ok > 0.001) {
+          let S_mbow = sun_trans(h, mum) * G.moon.w * rb_moon * drop_ok;
+          o.L += o.T * T_shaft * S_mbow * (0.5 * (1.0 - st * st));
+        }
+      }
+    }
     let w = o.T * (1.0 - st);
     o.t += ts * w;
     wsum += w;
+    T_shaft *= st;
     o.T *= st;
   }
   if (wsum > 0.0) { o.t /= wsum; }
@@ -439,7 +650,16 @@ fn depth_match(a: f32, b: f32) -> f32 {
   return exp(-rel * rel * 200.0);
 }
 
+// The contrails' shadow on a cloud, worked out once a pixel at the first lit
+// sample (the face seen) and kept for the rest of the ray: per sample it costs
+// too much, and the face is what shows the shadow.
+fn ctr_cached(pl: vec3f, c: ptr<function, f32>) -> f32 {
+  if (*c < 0.0) { *c = contrail_shade(pl); }
+  return *c;
+}
+
 @fragment fn fs(in: FsIn) -> CloudOut {
+  var ctr_sh = -1.0;
   var o = CloudOut(vec4f(0.0, 0.0, 0.0, 1.0), vec2f(0.0));
   let ray = view_ray(in.uv);
   let rd = normalize(ray);
@@ -854,7 +1074,7 @@ fn depth_match(a: f32, b: f32) -> f32 {
       let powder = mix(1.0, clamp(dprob * vprob * 1.25, 0.0, 1.0), 0.55 * (1.0 - smoothstep(0.0, 0.6, cs)));
       let mu = dot(upn, sun);
       var sunc = sun_trans(hl, mu) * G.sun_dir.w;
-      sunc *= vsh;
+      sunc *= vsh * ctr_cached(pl, &ctr_sh);
       let anv_occ = mix(0.32, 0.62, smoothstep(0.70, 0.98, hn));
       occ = mix(occ, max(occ, anv_occ), anv);
       var cg = vec3f(0.0);
@@ -959,6 +1179,7 @@ fn depth_match(a: f32, b: f32) -> f32 {
 // without storm_sd, storm_rain, or nimbo_rain compiled into the pipeline,
 // halving register pressure and raising GPU occupancy.
 @fragment fn fs_plain(in: FsIn) -> CloudOut {
+  var ctr_sh = -1.0;
   var o = CloudOut(vec4f(0.0, 0.0, 0.0, 1.0), vec2f(0.0));
   let ray = view_ray(in.uv);
   let rd = normalize(ray);
@@ -1136,7 +1357,7 @@ fn depth_match(a: f32, b: f32) -> f32 {
       let vprob = pow(clamp(remap(hn, 0.05, 0.2, 0.25, 1.0), 0.25, 1.0), 0.8);
       let powder = mix(1.0, clamp(dprob * vprob * 1.25, 0.0, 1.0), 0.55 * (1.0 - smoothstep(0.0, 0.6, cs)));
       let mu = dot(upn, sun);
-      let sunc = sun_trans(hl, mu) * G.sun_dir.w;
+      let sunc = sun_trans(hl, mu) * G.sun_dir.w * ctr_cached(pl, &ctr_sh);
       var cg = vec3f(0.0);
       if (glow_on()) { cg = city_amb(pl); }
       let amb = (sky_amb * mix(0.32, 0.96, hn) * mix(0.18, 1.0, occ) + gnd_amb * mix(1.0, 0.25, hn) * mix(0.5, 1.0, occ) + cg * (mix(1.0, 0.25, hn) + (1.0 - hn) * 0.5)) * mix(0.5, 1.0, powder);
@@ -1216,6 +1437,7 @@ fn depth_match(a: f32, b: f32) -> f32 {
 // haze, and rain logic so GPU register pressure stays low. Outputs unhazed
 // `(L_storm, T_storm)` and `(t_weighted_km, t_entry_km)` for `fs_plain_comp`.
 @fragment fn fs_storm(in: FsIn) -> CloudOut {
+  var ctr_sh = -1.0;
   var o = CloudOut(vec4f(0.0, 0.0, 0.0, 1.0), vec2f(0.0));
   if (G.start.x > 0.0) { return o; }
   let hp = vec2i(in.pos.xy);
@@ -1556,7 +1778,7 @@ fn depth_match(a: f32, b: f32) -> f32 {
     let vprob = pow(clamp(remap(hn, 0.05, 0.2, 0.25, 1.0), 0.25, 1.0), 0.8);
     let powder = mix(1.0, clamp(dprob * vprob * 1.25, 0.0, 1.0), 0.55 * (1.0 - smoothstep(0.0, 0.6, cs)));
     let mu = dot(upn, sun);
-    let sunc = sun_trans(hl, mu) * G.sun_dir.w * vsh;
+    let sunc = sun_trans(hl, mu) * G.sun_dir.w * vsh * ctr_cached(pl, &ctr_sh);
     let anv_occ = mix(0.32, 0.62, smoothstep(0.70, 0.98, hn));
     occ = mix(occ, max(occ, anv_occ), anv);
     var cg = vec3f(0.0);
@@ -1599,6 +1821,7 @@ fn depth_match(a: f32, b: f32) -> f32 {
 // and mid-level alto in depth order, applies storm-anvil shadows via band-2
 // `cloud_sun`, and finishes with aerial haze and cirrus.
 @fragment fn fs_plain_comp(in: FsIn) -> CloudOut {
+  var ctr_sh = -1.0;
   var o = CloudOut(vec4f(0.0, 0.0, 0.0, 1.0), vec2f(0.0));
   let ray = view_ray(in.uv);
   let rd = normalize(ray);
@@ -1817,7 +2040,7 @@ fn depth_match(a: f32, b: f32) -> f32 {
       let vprob = pow(clamp(remap(hn, 0.05, 0.2, 0.25, 1.0), 0.25, 1.0), 0.8);
       let powder = mix(1.0, clamp(dprob * vprob * 1.25, 0.0, 1.0), 0.55 * (1.0 - smoothstep(0.0, 0.6, cs)));
       let mu = dot(upn, sun);
-      let sunc = sun_trans(hl, mu) * G.sun_dir.w * vsh;
+      let sunc = sun_trans(hl, mu) * G.sun_dir.w * vsh * ctr_cached(pl, &ctr_sh);
       var cg = vec3f(0.0);
       if (glow_on()) { cg = city_amb(pl); }
       let amb = (sky_amb * mix(0.32, 0.96, hn) * mix(0.18, 1.0, occ) + gnd_amb * mix(1.0, 0.25, hn) * mix(0.5, 1.0, occ) + cg * (mix(1.0, 0.25, hn) + (1.0 - hn) * 0.5)) * mix(0.5, 1.0, powder);

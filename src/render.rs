@@ -24,6 +24,11 @@ pub(crate) fn msaa() -> u32 {
     MSAA_N.load(std::sync::atomic::Ordering::Relaxed)
 }
 const MAX_INST: usize = 16384;
+/// scenery instances drawn in a frame, and materials in all the packs together
+const MAX_SCENERY: usize = 8192;
+const MAX_PEOPLE: usize = 1024;
+const MAX_WIRES: usize = 32768;
+const SC_MATS: usize = 128;
 const MAX_FALL: usize = 4096;
 /// trees and undergrowth close enough to the camera for their leaf cards
 pub const MAX_NEAR: usize = 20000;
@@ -197,8 +202,9 @@ pub struct Globals {
     pub nav: [f32; 4],
     /// Cessna instruments, radio receivers and heading-up navigation plot
     /// (rows 0-7); the autoflight and systems state the glass cockpits show
-    /// (rows 8-11, main.rs `cockpit_globals`, read by deck650.wgsl).
-    pub cockpit: [[f32; 4]; 12],
+    /// (rows 8-11, game/scene.rs `cockpit_globals`, read by deck650.wgsl and deck350.wgsl);
+    /// rows 12-21 what only the A350's displays show (deck350.wgsl)
+    pub cockpit: [[f32; 4]; 22],
     /// snow lying on the ground (snow.rs `globals`): snow line under the
     /// camera (m), its change northwards (m per m), +1 / -1 for the north /
     /// south pole, 1 when there is any snow
@@ -216,7 +222,8 @@ pub struct Globals {
     pub flakes: [f32; 4],
     pub flakes_v: [f32; 4],
     /// fresh snow lying where it has snowed (snow.rs `Fresh`): its snow line
-    /// (m), how far it has settled (0..1)
+    /// (m), how far it has settled (0..1), and the freezing level (m, 1e6 when
+    /// snow is off) for separating liquid rain from snow aloft
     pub fresh: [f32; 4],
     /// dynamic snow tracks (snowtrack.rs `SnowTrack::globals`): SW corner of
     /// the active window relative to the camera + side length in m (0 = none);
@@ -238,7 +245,62 @@ pub struct Globals {
     /// rgb = 1 / max(albedo mean, 0.02), w = cavity mean; det_hmean = height mean (4 per vec4)
     pub det_mean: [[f32; 4]; 16],
     pub det_hmean: [[f32; 4]; 4],
+    /// apron floodlights lighting the ground and what stands on it (common.wgsl
+    /// `flood_light`), eight, two each: camera-relative lamp + intensity (0 =
+    /// none, and none after it); beam direction + cosine of its half-angle
+    pub flood: [[f32; 4]; 16],
+    /// cockpit gaze-adaptive luminance (main.rs, cockpit.rs, plane.wgsl):
+    /// xyz = pilot gaze forward direction (world space, unit), w = cockpit eye
+    /// dark-adaptation 0..1 (0 outside cockpit)
+    pub pit_adapt: [f32; 4],
+    /// boat wakes (boatwake.rs): the field's east axis + 1 when on; its
+    /// north axis + the trail layer to read; the camera from the near and the
+    /// far square's centres (m); their half sides (m)
+    pub wake: [[f32; 4]; 4],
+    /// the gusts drawn on the ground and water (game/scene.rs `gust_globals`,
+    /// common.wgsl `gust_band`): the surface wind's direction (planet frame,
+    /// toward) + 1 when on; its speed (m/s), gustiness 0..1, -, -; where the
+    /// air carrying the crops' small waves has got to (along, across the
+    /// wind, m, wrapped); then the waves of the gust field (gust.rs `visible`)
+    pub gust: [[f32; 4]; GUST_G],
+    /// the farming year on the cropland (season.rs `fields`, terrain.wgsl
+    /// `farm_year`): the day of the farming year, how much the seasons
+    /// show, the days the spring is late here, 1 when on
+    pub fields: [f32; 4],
+    /// people's day, for the lit windows (common.wgsl `life_home` and the
+    /// others): the local hour at the camera, the day of the week (0 Monday),
+    /// 1 when on
+    pub life: [f32; 4],
+    /// cold mornings (morning.rs, common.wgsl `frost_at`, `mist_along`): the
+    /// frost on sunlit ground and in shade (0..1), the valley mist's
+    /// extinction at full strength in a valley (1/m), its depth's share
+    pub morning: [f32; 4],
+    /// the mist's valleys (morning.rs `MistMap::globals`): the map's centre
+    /// from the camera + its cell side (m, 0 = none); its east axis + the
+    /// lowest floor (m); its north axis + the highest top (m); the cells,
+    /// a floor (m above the lowest) and how valley-like (-1..1) as two
+    /// halves in each u32
+    pub mist_c: [f32; 4],
+    pub mist_e: [f32; 4],
+    pub mist_n: [f32; 4],
+    /// beyond the map: the region's floor (m), how valley-like it is, and
+    /// where the mist ends (m from the map's centre)
+    pub mist_r: [f32; 4],
+    pub mist: [[u32; 4]; crate::morning::MIST_V4],
+    /// the fields the farm machines are at work on, the harvest and the
+    /// ploughing done pass by pass (harvest.rs `globals`, terrain.wgsl
+    /// `harvest_slot`): three rows a slot
+    pub harvest: [[f32; 4]; 3 * crate::harvest::SLOTS],
+    /// contrails' shadows (contrails.rs `Contrails::shadow_globals`, common.wgsl
+    /// `contrail_shade`), two each: one end (camera-relative) + radius (m); the
+    /// other end + optical depth across the trail
+    pub ctr: [[f32; 4]; 2 * crate::contrails::MAX_SHADOWS],
+    /// x how many of them
+    pub ctr_n: [f32; 4],
 }
+
+/// vec4s of Globals.gust (common.wgsl GUST_*)
+pub const GUST_G: usize = 3 + crate::gust::VIS_ROWS;
 
 /// Raindrops drawn around the camera in rain (as many as the rain is heavy show).
 pub const RAIN_DROPS: u32 = 131072;
@@ -591,6 +653,9 @@ pub struct FieldGpu {
 pub struct TileGpu {
     vbuf: wgpu::Buffer,
     bind: wgpu::BindGroup,
+    /// gpu bytes, for the memory figures (`--features mem-stats`)
+    #[cfg_attr(not(feature = "mem-stats"), allow(dead_code))]
+    pub bytes: usize,
     radius: f32,
     wet: bool,
     all_water: bool,
@@ -598,7 +663,7 @@ pub struct TileGpu {
 /// The cells of the terrain tiles' tessellated blocks (world.rs `tess_cells`),
 /// each `cell | k << 16` for a 2^k x 2^k patch (terrain.wgsl `vs_tess`), in
 /// groups of (tile index in `Frame::tiles`, k, first, count).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct TessCells {
     pub cells: Vec<u32>,
     pub groups: Vec<(u32, u32, u32, u32)>,
@@ -651,6 +716,11 @@ pub struct BuildGpu {
     pub trees: Option<wgpu::Buffer>,
 }
 impl BuildGpu {
+    /// gpu memory the tile holds.
+    pub fn bytes(&self) -> u64 {
+        self.vbuf.size() + self.ibuf.size() + self.road.as_ref().map_or(0, |r| r.0.size() + r.1.size()) + self.trees.as_ref().map_or(0, |t| t.size())
+    }
+
     /// The cells (bit per cell) with geometry inside a shadow cascade's box,
     /// `vp` its camera-relative view-projection; `o` the tile's offset from the camera.
     fn cells_in(&self, vp: &glam::Mat4, o: glam::Vec3) -> u64 {
@@ -729,6 +799,7 @@ pub fn tile_bytes(t: &crate::sources::TileData) -> usize {
 /// Distance rings used to sort tree impostor chunks front-to-back for Early-Z occlusion.
 pub const IMP_RINGS: u8 = 6;
 /// One model drawn for a run of the frame's near instances.
+#[derive(Clone)]
 pub struct NearDraw {
     pub mesh: u32,
     pub first: u32,
@@ -738,6 +809,7 @@ pub struct NearDraw {
     /// standing tree (already casts into cascade 0 via `dd.trees`), vs undergrowth
     pub tree: bool,
 }
+#[derive(Clone)]
 pub struct TreeDraw {
     pub mesh: u32,
     pub first: u32,
@@ -755,6 +827,7 @@ pub struct TreeDraw {
     pub ring: u8,
 }
 /// Everything drawn for one detail tile this frame.
+#[derive(Clone)]
 pub struct DetailDraw<'a> {
     pub gpu: &'a BuildGpu,
     /// tile offset, roof atlas mapping, and how far each level of detail has
@@ -792,6 +865,9 @@ pub struct MeshGpu {
     bind: Option<std::sync::Arc<wgpu::BindGroup>>,
     /// indices before the instrument faces and displays, which come last.
     n_main: u32,
+    /// the mesh's box at rest (the glass pass copies only the screen it covers).
+    lo: glam::Vec3,
+    hi: glam::Vec3,
 }
 
 /// the aircraft shader specialised for one kind, without the instrument faces.
@@ -799,6 +875,8 @@ pub struct ObjFast {
     kind: u32,
     cut: wgpu::RenderPipeline,
     solid: wgpu::RenderPipeline,
+    /// depth only, for the whole pieces before `solid` shades them
+    pre: wgpu::RenderPipeline,
 }
 
 /// triangles of instrument faces (9) and displays (14) moved to the end, and where they start.
@@ -890,6 +968,71 @@ static FAST_STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::ne
 /// being built and the generic set have (for `Renderer::aircraft_prep`).
 static FAST_STEPS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 static GEN_STEPS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// Aircraft pipelines queued on the compile threads and not built yet, and how
+/// many of the current run of them are (`Renderer::shader_progress`). A run
+/// lasts from the first queued while none were left until none are.
+static COMPILE_LEFT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static COMPILE_DONE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// When the current run first took `BIG_COMPILE` (None until it does, so a set
+/// still waiting its turn, as the generic one on the start screen, shows nothing).
+static COMPILE_SINCE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// The background aircraft shader compiles: how far the current run is.
+#[derive(Clone, Copy, Debug)]
+pub struct ShaderProgress {
+    pub done: u32,
+    pub total: u32,
+    pub secs: f64,
+}
+
+/// `FABLE_SLOW_SHADERS=<seconds>`: each aircraft pipeline takes that much
+/// longer, to see the compile indicators without a cold driver cache.
+pub fn slow_shaders() -> Option<f64> {
+    static SLOW: std::sync::LazyLock<Option<f64>> = std::sync::LazyLock::new(|| std::env::var("FABLE_SLOW_SHADERS").ok().and_then(|v| v.parse().ok()).filter(|s: &f64| *s > 0.0));
+    *SLOW
+}
+
+/// `n` pipelines queued on a compile thread, counted down as each is built.
+/// Dropped early (a thread that gives up or panics), the rest leave the count.
+struct CompileJob(u32);
+
+impl CompileJob {
+    fn queue(n: u32) -> Self {
+        use std::sync::atomic::Ordering::SeqCst;
+        if COMPILE_LEFT.fetch_add(n, SeqCst) == 0 {
+            COMPILE_DONE.store(0, SeqCst);
+        }
+        CompileJob(n)
+    }
+    /// Called holding `BIG_COMPILE`: the run is compiling from now on.
+    fn begin(&self) {
+        COMPILE_SINCE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(std::time::Instant::now);
+    }
+    /// One pipeline built (held `slow_shaders` longer first).
+    fn step(&mut self) {
+        if let Some(s) = slow_shaders() {
+            std::thread::sleep(std::time::Duration::from_secs_f64(s));
+        }
+        if self.0 > 0 {
+            self.0 -= 1;
+            COMPILE_DONE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Self::leave(1);
+        }
+    }
+    fn leave(n: u32) {
+        if COMPILE_LEFT.fetch_sub(n, std::sync::atomic::Ordering::SeqCst) == n {
+            *COMPILE_SINCE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+    }
+}
+
+impl Drop for CompileJob {
+    fn drop(&mut self) {
+        if self.0 > 0 {
+            Self::leave(self.0);
+        }
+    }
+}
 
 /// The aircraft not drawn yet, its shaders still being compiled: of the
 /// `total` pipelines it needs, `done`, and since when it has waited.
@@ -930,21 +1073,26 @@ pub enum ObjGenMsg {
 const A_PART: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32x2, 4 => Float32x4];
 
 /// The generic `obj` (cut) and `solid` pipelines: what draws the aircraft.
-fn obj_generic_draw(d: &wgpu::Device, l0: &wgpu::BindGroupLayout, l_obj: &wgpu::BindGroupLayout, l_casc: &wgpu::BindGroupLayout, m: &wgpu::ShaderModule) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
+fn obj_generic_draw(d: &wgpu::Device, l0: &wgpu::BindGroupLayout, l_obj: &wgpu::BindGroupLayout, l_casc: &wgpu::BindGroupLayout, m: &wgpu::ShaderModule, job: &mut CompileJob) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
     let vb = [Some(wgpu::VertexBufferLayout { array_stride: 64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &A_PART })];
     let geom = |label: &str, mode: u8| geom_pipeline(d, l0, l_casc, label, Some(l_obj), m, &vb, mode);
     use std::sync::atomic::Ordering::Relaxed;
     let obj = geom("obj", 0);
+    job.step();
     GEN_STEPS.store(1, Relaxed);
     let solid = geom("obj solid", 5);
+    job.step();
     GEN_STEPS.store(2, Relaxed);
     (obj, solid)
 }
 
-fn obj_generic_rest(d: &wgpu::Device, l0: &wgpu::BindGroupLayout, l_obj: &wgpu::BindGroupLayout, l_casc: &wgpu::BindGroupLayout, l_glass: &wgpu::BindGroupLayout, m: &wgpu::ShaderModule) -> ObjRest {
+fn obj_generic_rest(d: &wgpu::Device, l0: &wgpu::BindGroupLayout, l_obj: &wgpu::BindGroupLayout, l_casc: &wgpu::BindGroupLayout, l_glass: &wgpu::BindGroupLayout, m: &wgpu::ShaderModule, job: &mut CompileJob) -> ObjRest {
     let vb = [Some(wgpu::VertexBufferLayout { array_stride: 64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &A_PART })];
     let geom = |label: &str, mode: u8| geom_pipeline(d, l0, l_casc, label, Some(l_obj), m, &vb, mode);
-    let (shadow, shadow_solid) = (geom("obj shadow", 4), geom("obj shadow solid", 1));
+    let shadow = geom("obj shadow", 4);
+    job.step();
+    let shadow_solid = geom("obj shadow solid", 1);
+    job.step();
     let p_glass = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("glass"),
         layout: Some(&d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(l0), Some(l_obj), Some(l_glass)], immediate_size: 0 })),
@@ -968,30 +1116,58 @@ fn obj_generic_rest(d: &wgpu::Device, l0: &wgpu::BindGroupLayout, l_obj: &wgpu::
         multiview_mask: None,
         cache: None,
     });
+    job.step();
     ObjRest { shadow, shadow_solid, glass: p_glass }
 }
 
-/// the g-buffer pipeline for aircraft parts, mode 0 or 5 of `geom`.
-fn obj_pipeline(d: &wgpu::Device, layout: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, cut: bool) -> wgpu::RenderPipeline {
+/// The specialised aircraft pipelines (`ObjFast`): cut pieces, whole pieces,
+/// and a depth prepass of the whole pieces, so the heavy shader runs once per
+/// visible pixel rather than for every layer of the cockpit (11.4 -> 3.2 ms of
+/// cockpit shading on an RTX 2050). The prepass and the shading share a module
+/// and an `@invariant` position (plane.wgsl), so their depths match exactly.
+#[derive(Clone, Copy, PartialEq)]
+enum ObjPass {
+    Cut,
+    Solid,
+    Pre,
+}
+fn obj_pipeline(d: &wgpu::Device, layout: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, pass: ObjPass) -> wgpu::RenderPipeline {
     const A_PART: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32x2, 4 => Float32x4];
     let opts = wgpu::PipelineCompilationOptions::default();
+    let w = if pass == ObjPass::Pre { wgpu::ColorWrites::empty() } else { wgpu::ColorWrites::ALL };
     let targets = [
-        Some(wgpu::ColorTargetState { format: HDR, blend: None, write_mask: wgpu::ColorWrites::ALL }),
-        Some(wgpu::ColorTargetState { format: HDR, blend: None, write_mask: wgpu::ColorWrites::ALL }),
-        Some(wgpu::ColorTargetState { format: AMB, blend: None, write_mask: wgpu::ColorWrites::ALL }),
+        Some(wgpu::ColorTargetState { format: HDR, blend: None, write_mask: w }),
+        Some(wgpu::ColorTargetState { format: HDR, blend: None, write_mask: w }),
+        Some(wgpu::ColorTargetState { format: AMB, blend: None, write_mask: w }),
     ];
+    // whole pieces are shaded on their own prepass depth
+    let compare = if pass == ObjPass::Solid { wgpu::CompareFunction::GreaterEqual } else { wgpu::CompareFunction::Greater };
     d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("obj fast"),
+        label: Some(match pass {
+            ObjPass::Cut => "obj fast cut",
+            ObjPass::Solid => "obj fast solid",
+            ObjPass::Pre => "obj fast depth prepass",
+        }),
         layout: Some(layout),
         vertex: wgpu::VertexState { module: m, entry_point: Some("vs"), compilation_options: opts.clone(), buffers: &[Some(wgpu::VertexBufferLayout { array_stride: 64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &A_PART })] },
         primitive: Default::default(),
-        depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(true), depth_compare: Some(wgpu::CompareFunction::Greater), stencil: Default::default(), bias: Default::default() }),
+        depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(true), depth_compare: Some(compare), stencil: Default::default(), bias: Default::default() }),
         multisample: wgpu::MultisampleState { count: msaa(), mask: !0, alpha_to_coverage_enabled: false },
-        fragment: Some(wgpu::FragmentState { module: m, entry_point: Some(if cut { "fs" } else { "fs_solid" }), compilation_options: opts, targets: &targets }),
+        fragment: Some(wgpu::FragmentState {
+            module: m,
+            entry_point: Some(match pass {
+                ObjPass::Cut => "fs",
+                ObjPass::Solid => "fs_solid",
+                ObjPass::Pre => "fs_pre",
+            }),
+            compilation_options: opts,
+            targets: &targets,
+        }),
         multiview_mask: None,
         cache: None,
     })
 }
+#[derive(Clone)]
 pub struct DrawObj {
     pub mesh: usize,
     pub model: Mat4,
@@ -1027,6 +1203,7 @@ impl DrawObj {
     pub const DEFAULT: DrawObj = DrawObj { mesh: 0, model: Mat4::IDENTITY, tint: [0.0; 4], glow: [0.0; 4], params: [[0.0; 4]; 6], cast: 0, glass: false, cut: false, tear: [[0.0; 4]; 2], dmg: [0.0; 4], dmg2: [0.0; 4], crumple: [0.0; 4], crumple_dir: [0.0; 4], pose: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]], flex: 0.0 };
 }
 
+#[derive(Clone)]
 pub struct Frame<'a> {
     pub g: Globals,
     /// terrain tile and its uniform: offset, info, tessellated cell block (see terrain.wgsl)
@@ -1048,12 +1225,21 @@ pub struct Frame<'a> {
     pub objs: Vec<DrawObj>,
     /// (mesh, instance) for cars, rubble, rocks
     pub insts: Vec<(u32, Inst)>,
+    /// (mesh, instance) of the hand-made airport scenery (scenery.rs)
+    pub scenery: Vec<(u32, Inst)>,
+    /// (mesh, instance) of the people in the balloon baskets (`set_people`)
+    pub people: Vec<(u32, Inst)>,
+    /// spans of power line wire (power.rs)
+    pub wires: Vec<crate::power::Wire>,
     /// (tree mesh, instance) for trees that have been knocked loose, camera-relative
     pub fall: Vec<(u32, TreeInst)>,
     /// trees (for their leaf cards) and undergrowth near the camera, relative to their tiles
     pub near: Vec<TreeInst>,
     /// shadow cascades, the aircraft's shadow, the 3D tiles' coverage mask
     pub casc_vp: [[[f32; 4]; 4]; CASCADES + 4],
+    /// bit per cascade kept from an earlier frame and not drawn (main.rs
+    /// `casc_keep`: the outer two take turns)
+    pub casc_skip: u8,
     /// the shore field's part this frame (shore.rs), and for drawing its
     /// mask: the new square's centre (camera-relative) and the terrain tiles
     /// near it that are out of view (their uniforms follow the view tiles')
@@ -1066,6 +1252,8 @@ pub struct Frame<'a> {
     pub fluid: Option<crate::fluid::FluidFrame>,
     /// this frame's ocean spectrum (ocean.rs)
     pub ocean: Option<crate::ocean::OceanU>,
+    /// the boats' wakes to carry on and put down this frame (boatwake.rs)
+    pub wake: Option<&'a crate::boatwake::WakeFrame>,
     pub egui: Option<(Vec<egui::ClippedPrimitive>, egui::TexturesDelta, f32)>,
     pub shot: Option<std::path::PathBuf>,
     /// the start screen's title, drawn at this UI scale (None: not shown)
@@ -1075,6 +1263,8 @@ pub struct Frame<'a> {
     pub bolts: Vec<[f32; 8]>,
     /// adaptive-LOD contrail ribbon nodes and segments (contrails.rs)
     pub contrails: &'a crate::contrails::DrawData,
+    /// smoke and steam plumes, by level of detail (smoke.rs)
+    pub smoke: &'a crate::smoke::DrawData,
     /// COVER_N x COVER_N, row by row: how far the building tile there has faded
     /// in (255 = fully drawn, 0 = none), from the corner tile in
     /// `World::cover_base`. The terrain's city glow gives way to it.
@@ -1085,6 +1275,126 @@ pub struct Frame<'a> {
     pub snow: Option<Vec<u8>>,
     /// dirty sub-rectangles of the dynamic snow track map (snowtrack.rs, RG8)
     pub snow_tracks: Vec<crate::snowtrack::Upload>,
+    /// base cockpit/camera pose for per-eye OpenXR view math (vr.rs)
+    pub xr_base: Option<crate::vr::XrViewBase>,
+    /// translucent 3D VR hand indicator orbs (camera-relative, vr.rs / vr_cockpit.rs)
+    pub vr_orbs: Vec<crate::vr::VrOrb>,
+    /// 3D VR menu UI quad, laser beams, and target dots (rendered after tonemap in LDR space)
+    pub vr_overlay: crate::vr::VrOverlay,
+    /// 3D-anchored globe labels/markers projected per VR eye before the floating UI panel
+    pub vr_globe: crate::vr::VrGlobeLabels,
+    /// comfort vignette strength this frame (Settings › VR)
+    pub vr_vignette: f32,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Default, bytemuck::Pod, bytemuck::Zeroable)]
+struct VrOvUniform {
+    view_proj: [[f32; 4]; 4],
+    eye_pos: [f32; 4],
+    quad_c: [f32; 4],
+    quad_r: [f32; 4],
+    quad_u: [f32; 4],
+    /// this eye's field of view as tangents: left, right, down, up
+    fov_tan: [f32; 4],
+    /// x: comfort vignette strength
+    vig: [f32; 4],
+}
+
+/// What VR draws besides the eyes' scene: the menu on its own OpenXR layer,
+/// the depth layer and the comfort vignette (Settings › VR).
+struct VrExtras {
+    /// the menu panel cutting its hole in the scene, when the menu is on its own layer
+    p_ui_hole: wgpu::RenderPipeline,
+    p_vignette: wgpu::RenderPipeline,
+    /// the headset blit that keeps alpha (for the scene and the menu layer)
+    p_xr_blit_a: Option<wgpu::RenderPipeline>,
+    /// the scene's depth into the depth layer
+    p_xr_depth: Option<wgpu::RenderPipeline>,
+    /// Settings › VR: menus on their own layer
+    menu_layer: bool,
+    /// this frame's menu is on its own layer
+    layer_now: bool,
+    /// this frame's vignette strength, and the eye being drawn's field of view (tangents)
+    vignette: f32,
+    fov_tan: [f32; 4],
+}
+
+impl VrExtras {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        d: &wgpu::Device,
+        post_layout: &wgpu::PipelineLayout,
+        m_post: &wgpu::ShaderModule,
+        ui_layout: &wgpu::PipelineLayout,
+        m_ui: &wgpu::ShaderModule,
+        ui_fmt: wgpu::TextureFormat,
+        xr_fmt: Option<wgpu::TextureFormat>,
+    ) -> Self {
+        let ui_pipe = |label: &str, vs: &str, fs: &str, blend: wgpu::BlendState| {
+            d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(ui_layout),
+                vertex: wgpu::VertexState { module: m_ui, entry_point: Some(vs), compilation_options: Default::default(), buffers: &[] },
+                primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: m_ui,
+                    entry_point: Some(fs),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState { format: ui_fmt, blend: Some(blend), write_mask: wgpu::ColorWrites::ALL })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        // the hole: colour * (1 - menu alpha), alpha 0
+        let hole = wgpu::BlendState {
+            color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
+            alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::Zero, operation: wgpu::BlendOperation::Add },
+        };
+        let p_ui_hole = ui_pipe("vr ui hole", "vs_quad", "fs_hole", hole);
+        let p_vignette = ui_pipe("vr vignette", "vs_vig", "fs_vig", wgpu::BlendState::ALPHA_BLENDING);
+        let p_xr_blit_a = xr_fmt.map(|f| {
+            d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("xr blit alpha"),
+                layout: Some(post_layout),
+                vertex: wgpu::VertexState { module: m_post, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: m_post,
+                    entry_point: Some(if f.is_srgb() { "fs_blit_srgb_a" } else { "fs_blit_a" }),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState { format: f, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        });
+        let p_xr_depth = xr_fmt.map(|_| {
+            d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("xr depth"),
+                layout: Some(post_layout),
+                vertex: wgpu::VertexState { module: m_post, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
+                primitive: Default::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Always),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState { module: m_post, entry_point: Some("fs_xr_depth"), compilation_options: Default::default(), targets: &[] }),
+                multiview_mask: None,
+                cache: None,
+            })
+        });
+        Self { p_ui_hole, p_vignette, p_xr_blit_a, p_xr_depth, menu_layer: true, layer_now: false, vignette: 0.0, fov_tan: [-1.0, 1.0, -1.0, 1.0] }
+    }
 }
 
 struct Targets {
@@ -1142,9 +1452,17 @@ struct Targets {
 }
 
 pub struct Renderer {
+    /// amd's frame generation while it runs (framegen.rs); it owns the swapchain then.
+    pub fg: Option<crate::framegen::FrameGen>,
+    /// amd's queues, when the device was opened with them.
+    fg_plan: Option<crate::framegen::Plan>,
+    /// why frame generation is not running, when it was asked for.
+    pub fg_err: Option<String>,
+    /// a streaming upload found the gpu full (`take_out_of_memory`).
+    out_of_memory: std::sync::atomic::AtomicBool,
     gpu_timer: Option<crate::gputime::GpuTimer>,
     /// the whole frame's GPU time, read without waiting (dynamic graphics)
-    frame_clock: Option<crate::gputime::FrameClock>,
+    pub frame_clock: Option<crate::gputime::FrameClock>,
     ground_mats: GroundMats,
     pub device: wgpu::Device,
     /// --fps-log: seconds spent this period in the game's own update, waiting
@@ -1152,9 +1470,15 @@ pub struct Renderer {
     pub stats: [f64; 4],
     /// --headless: draw every frame in full but never show it
     pub headless: bool,
+    /// the compositor is not showing the window (another workspace, minimised).
+    pub occluded: bool,
+    /// a scripted run (--shot, --record): keeps drawing while hidden, vsync off.
+    pub scripted: bool,
     /// a GPU that shares the CPU's memory and power (Apple silicon, laptop
     /// chips): the defaults trade a little for speed there
     pub integrated: bool,
+    /// a discrete gpu with a small memory budget, like a 4 gb card.
+    pub low_vram: bool,
     /// the GPU's PCI vendor id (0x8086 Intel, 0x1002 AMD, 0x10de NVIDIA)
     pub vendor: u32,
     /// the volumetric clouds drawn (graphics settings; off skips their march)
@@ -1168,6 +1492,15 @@ pub struct Renderer {
     device_lost: Arc<std::sync::atomic::AtomicBool>,
     surface: wgpu::Surface<'static>,
     pub config: wgpu::SurfaceConfiguration,
+    #[cfg(any(windows, target_os = "linux"))]
+    xr: Option<crate::vr::OpenXrRuntime>,
+    #[cfg(any(windows, target_os = "linux"))]
+    xr_error: Option<String>,
+    #[cfg(any(windows, target_os = "linux"))]
+    xr_eye: Option<usize>,
+    p_xr_blit: Option<wgpu::RenderPipeline>,
+    #[cfg(any(windows, target_os = "linux"))]
+    xr_cs: [[f32; 4]; 2 * CS_MAP],
     globals_ub: wgpu::Buffer,
     bg0: wgpu::BindGroup,
     bg0_pre: wgpu::BindGroup,
@@ -1196,6 +1529,28 @@ pub struct Renderer {
     p_field: wgpu::RenderPipeline,
     p_lights: wgpu::RenderPipeline,
     dyn_lights: wgpu::Buffer,
+    p_vr_hand: wgpu::RenderPipeline,
+    vr_orb_vbuf: wgpu::Buffer,
+    vr_orb_ibuf: wgpu::Buffer,
+    vr_orb_nidx: u32,
+    vr_orb_inst: wgpu::Buffer,
+    l_vr_ui: wgpu::BindGroupLayout,
+    s_vr_ui: wgpu::Sampler,
+    p_vr_ui_quad: wgpu::RenderPipeline,
+    p_vr_beam: wgpu::RenderPipeline,
+    p_vr_dot: wgpu::RenderPipeline,
+    vr_ov_ub: wgpu::Buffer,
+    vr_beam_inst: wgpu::Buffer,
+    vr_dot_inst: wgpu::Buffer,
+    vr_ui_tex: wgpu::Texture,
+    vr_ui_view: wgpu::TextureView,
+    bg_vr_ui: wgpu::BindGroup,
+    vr_ui_size: [u32; 2],
+    vrx: VrExtras,
+    #[cfg(any(windows, target_os = "linux"))]
+    vr_ov_eye: Option<([[f32; 4]; 4], [f32; 4])>,
+    #[cfg(any(windows, target_os = "linux"))]
+    vr_globe_eye: Option<(Vec<egui::ClippedPrimitive>, f32)>,
     /// falling rain and lightning channels (precip.wgsl), over the clouds
     p_rain: wgpu::RenderPipeline,
     p_veil: wgpu::RenderPipeline,
@@ -1206,6 +1561,10 @@ pub struct Renderer {
     bg_contrails: wgpu::BindGroup,
     contrail_nodes: wgpu::Buffer,
     contrail_segs: wgpu::Buffer,
+    /// smoke and steam plumes (smoke.wgsl), drawn with the contrails
+    p_smoke: wgpu::RenderPipeline,
+    bg_smoke: wgpu::BindGroup,
+    smoke_buf: wgpu::Buffer,
     /// loose trees; `p_tree_near` draws the rest short of IMP_DIST (with the
     /// outlines of their crowns cut into clumps), `imp` the ones beyond
     p_tree: wgpu::RenderPipeline,
@@ -1221,6 +1580,21 @@ pub struct Renderer {
     fall_buf: wgpu::Buffer,
     tree_lib: Option<MeshLib>,
     inst_lib: Option<MeshLib>,
+    /// hand-made airport scenery (scenery.rs): pipelines, its materials and
+    /// textures (group 1), its meshes and this frame's instances
+    p_scenery: wgpu::RenderPipeline,
+    p_scenery_shadow: wgpu::RenderPipeline,
+    /// power line wires (power.rs, wires.wgsl) and their spans this frame
+    p_wires: wgpu::RenderPipeline,
+    wires_buf: wgpu::Buffer,
+    l_scenery: wgpu::BindGroupLayout,
+    scenery_buf: wgpu::Buffer,
+    scenery_lib: Option<MeshLib>,
+    bg_scenery: Option<wgpu::BindGroup>,
+    /// the balloon people: the same pipelines, their own meshes, materials and pictures
+    people_buf: wgpu::Buffer,
+    people_lib: Option<MeshLib>,
+    bg_people: Option<wgpu::BindGroup>,
     l_tile: wgpu::BindGroupLayout,
     l_build: wgpu::BindGroupLayout,
     l_comp_cls: wgpu::BindGroupLayout,
@@ -1264,6 +1638,11 @@ pub struct Renderer {
     photo_mask: wgpu::TextureView,
     /// the mask holds something that has to be cleared when no tiles are drawn
     photo_mask_dirty: bool,
+    /// the mask is allocated at full size: it starts at 1x1 (128 MB saved)
+    /// until the first 3D tile is drawn (`grow_photo_mask`)
+    photo_mask_big: bool,
+    /// the sun shadow map's array view, to make `bg0` again
+    shadow_all: wgpu::TextureView,
     /// how far each building tile around the camera has faded in (`Frame::cover`)
     light_cover: wgpu::Texture,
     light_cover_view: wgpu::TextureView,
@@ -1343,6 +1722,8 @@ pub struct Renderer {
     vol_acc: wgpu::Buffer,
     pub fluid: crate::fluid::FluidGpu,
     ocean: crate::ocean::OceanGpu,
+    /// the boats' wakes on the water (boatwake.rs)
+    wake: crate::boatwake::WakeGpu,
     shore: crate::shore::ShoreGpu,
     fluid_t: crate::fluid::FluidTargets,
     /// game time (s) until which some smoke may still be alive, and the time now
@@ -1418,6 +1799,45 @@ pub(crate) fn buf_res(binding: u32, b: &wgpu::Buffer, size: u64) -> wgpu::BindGr
     wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: b, offset: 0, size: wgpu::BufferSize::new(size) }) }
 }
 
+/// budget in bytes under which a card is small, a 4 gb card gets about 3.3 gb.
+pub const LOW_VRAM: u64 = 4608 << 20;
+/// largest sun shadow map on a small card.
+const LOW_VRAM_SHADOW: u32 = 4096;
+
+/// the gpu memory this process uses and the budget the os gives it, in bytes
+/// (VK_EXT_memory_budget, device local heaps). none off vulkan or without it.
+pub fn vram_of(device: &wgpu::Device) -> Option<(u64, u64)> {
+    #[cfg(any(windows, target_os = "linux"))]
+    unsafe {
+        use ash::vk;
+        let hal = device.as_hal::<wgpu::hal::api::Vulkan>()?;
+        let inst = hal.shared_instance().raw_instance();
+        let pd = hal.raw_physical_device();
+        static HAS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let has = *HAS.get_or_init(|| inst.enumerate_device_extension_properties(pd).is_ok_and(|v| v.iter().any(|e| e.extension_name_as_c_str() == Ok(ash::ext::memory_budget::NAME))));
+        if !has {
+            return None;
+        }
+        let mut budget = vk::PhysicalDeviceMemoryBudgetPropertiesEXT::default();
+        let mut props = vk::PhysicalDeviceMemoryProperties2::default().push_next(&mut budget);
+        inst.get_physical_device_memory_properties2(pd, &mut props);
+        let mp = props.memory_properties;
+        let (mut used, mut total) = (0u64, 0u64);
+        for i in 0..mp.memory_heap_count as usize {
+            if mp.memory_heaps[i].flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL) {
+                used += budget.heap_usage[i];
+                total += budget.heap_budget[i];
+            }
+        }
+        (total > 0).then_some((used, total))
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = device;
+        None
+    }
+}
+
 /// The sun's shadow map: one layer per cascade and one for the aircraft, as
 /// an array (for lookups) and one view per layer (to draw into).
 fn make_shadow(d: &wgpu::Device, res: u32) -> (wgpu::TextureView, Vec<wgpu::TextureView>) {
@@ -1464,10 +1884,26 @@ struct Bg0Src {
     gclouds: wgpu::TextureView,
     snow: wgpu::TextureView,
     snow_track: wgpu::TextureView,
+    wake: wgpu::TextureView,
+    /// stand-ins for the shadow passes' variant (`make_shadow_pass`)
+    black: wgpu::TextureView,
+    dummy_depth: wgpu::TextureView,
+    dummy_vol: wgpu::TextureView,
+    no_cs: wgpu::TextureView,
 }
 
 impl Bg0Src {
     fn make(&self, d: &wgpu::Device, shadow: &wgpu::TextureView) -> wgpu::BindGroup {
+        self.make_with(d, &self.sky, shadow, &self.vol, &self.cs)
+    }
+
+    /// The variant the shadow passes use (`bg0_shadow`): it reads the photo
+    /// mask, so it is made again when the mask is (`grow_photo_mask`).
+    fn make_shadow_pass(&self, d: &wgpu::Device) -> wgpu::BindGroup {
+        self.make_with(d, &self.black, &self.dummy_depth, &self.dummy_vol, &self.no_cs)
+    }
+
+    fn make_with(&self, d: &wgpu::Device, sky: &wgpu::TextureView, shadow: &wgpu::TextureView, vol: &wgpu::TextureView, cs: &wgpu::TextureView) -> wgpu::BindGroup {
         fn samp(b: u32, s: &wgpu::Sampler) -> wgpu::BindGroupEntry<'_> {
             wgpu::BindGroupEntry { binding: b, resource: wgpu::BindingResource::Sampler(s) }
         }
@@ -1478,7 +1914,7 @@ impl Bg0Src {
                 buf_res(0, &self.ub, 0),
                 tex_res(1, &self.trans),
                 tex_res(2, &self.ms),
-                tex_res(3, &self.sky),
+                tex_res(3, sky),
                 tex_res(4, &self.noise),
                 tex_res(5, &self.wave),
                 samp(6, &self.s_clamp),
@@ -1486,18 +1922,19 @@ impl Bg0Src {
                 tex_res(8, shadow),
                 samp(9, &self.s_shadow),
                 samp(10, &self.s_aniso),
-                tex_res(11, &self.vol),
+                tex_res(11, vol),
                 tex_res(12, &self.det_alb),
                 tex_res(13, &self.det_nrm),
                 samp(14, &self.s_detail),
                 tex_res(15, &self.mask),
-                tex_res(16, &self.cs),
+                tex_res(16, cs),
                 tex_res(17, &self.ocean),
                 tex_res(18, &self.shore),
                 tex_res(19, &self.glow),
                 tex_res(20, &self.gclouds),
                 tex_res(21, &self.snow),
                 tex_res(22, &self.snow_track),
+                tex_res(23, &self.wake),
             ],
         })
     }
@@ -1596,6 +2033,45 @@ const PAINT_UB: u64 = 112;
 fn paint_box(paint: Option<&crate::aircraft::Paint>) -> [f32; 8] {
     let Some(p) = paint else { return [0.0; 8] };
     [p.span as f32, p.length as f32, (p.centre[0] + p.length * 0.5) as f32, (p.span * 0.5 - p.centre[1]) as f32, p.views as f32, p.relief, p.sheen, 0.0]
+}
+
+/// A texture array from square RGBA8 pictures, with its mip chain (each
+/// texel of a level the mean of the four under it).
+fn layer_texture(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, size: u32, layers: &[Vec<u8>], format: wgpu::TextureFormat) -> wgpu::TextureView {
+    let mips = 32 - size.leading_zeros();
+    let t = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: layers.len() as u32 },
+        mip_level_count: mips,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for (layer, px) in layers.iter().enumerate() {
+        let (mut cur, mut w) = (px.clone(), size);
+        for level in 0..mips {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &t, mip_level: level, origin: wgpu::Origin3d { x: 0, y: 0, z: layer as u32 }, aspect: wgpu::TextureAspect::All },
+                &cur,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(w) },
+                wgpu::Extent3d { width: w, height: w, depth_or_array_layers: 1 },
+            );
+            let nw = (w / 2).max(1);
+            let mut next = vec![0u8; (nw * nw * 4) as usize];
+            for y in 0..nw {
+                for x in 0..nw {
+                    for c in 0..4 {
+                        let s = |dx: u32, dy: u32| cur[(((y * 2 + dy).min(w - 1) * w + (x * 2 + dx).min(w - 1)) * 4 + c) as usize] as u32;
+                        next[((y * nw + x) * 4 + c) as usize] = ((s(0, 0) + s(1, 0) + s(0, 1) + s(1, 1) + 2) / 4) as u8;
+                    }
+                }
+            }
+            (cur, w) = (next, nw);
+        }
+    }
+    t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() })
 }
 
 /// An aircraft's paint (`aircraft::Paint`, e.g. the Hornet's
@@ -1911,16 +2387,75 @@ fn wave_texture() -> Vec<u8> {
 impl Renderer {
     /// `samples`: the g-buffer's MSAA samples (1, 2 or 4), or None to suit
     /// the GPU (fewer on integrated graphics).
-    pub async fn new(window: Arc<winit::window::Window>, vsync: bool, samples: Option<u32>) -> anyhow::Result<Self> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let surface = instance.create_surface(window.clone())?;
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, force_fallback_adapter: false, compatible_surface: Some(&surface), ..Default::default() })
-            .await?;
+    pub async fn new(window: Arc<winit::window::Window>, vsync: bool, samples: Option<u32>, vr_requested: bool) -> anyhow::Result<Self> {
+        #[cfg(target_os = "linux")]
+        let mut xr_boot: Option<crate::vr::XrVulkanBootstrap> = None;
+        #[cfg(any(windows, target_os = "linux"))]
+        let mut xr_error: Option<String> = None;
+
+        let make_instance = |force_dx12: bool| {
+            let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+            if force_dx12 {
+                desc.backends = wgpu::Backends::DX12;
+            } else if let Some(b) = wgpu::Backends::from_env() {
+                desc.backends = b;
+            }
+            wgpu::Instance::new(desc)
+        };
+
+        #[cfg(target_os = "linux")]
+        let (instance, surface, adapter) = if vr_requested {
+            match crate::vr::XrVulkanBootstrap::init() {
+                Ok((inst, adap, boot)) => {
+                    let surf = inst.create_surface(window.clone())?;
+                    xr_boot = Some(boot);
+                    (inst, surf, adap)
+                }
+                Err(e) => {
+                    let msg = e.to_string();
+                    log::error!("VR startup failed (falling back to desktop): {msg}");
+                    xr_error = Some(msg);
+                    let inst = make_instance(false);
+                    let surf = inst.create_surface(window.clone())?;
+                    let adap = inst
+                        .request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, force_fallback_adapter: false, compatible_surface: Some(&surf), ..Default::default() })
+                        .await?;
+                    (inst, surf, adap)
+                }
+            }
+        } else {
+            let inst = make_instance(false);
+            let surf = inst.create_surface(window.clone())?;
+            let adap = inst
+                .request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, force_fallback_adapter: false, compatible_surface: Some(&surf), ..Default::default() })
+                .await?;
+            (inst, surf, adap)
+        };
+
+        #[cfg(not(target_os = "linux"))]
+        let (instance, surface, adapter) = {
+            let inst = make_instance(cfg!(windows) && vr_requested);
+            let surf = inst.create_surface(window.clone())?;
+            let adap = inst
+                .request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, force_fallback_adapter: false, compatible_surface: Some(&surf), ..Default::default() })
+                .await?;
+            (inst, surf, adap)
+        };
         let info = adapter.get_info();
-        log::info!("GPU: {} ({:?})", info.name, info.device_type);
+        let driver = format!("{} {}", info.driver, info.driver_info);
+        let driver = driver.trim();
+        if driver.is_empty() {
+            log::info!("GPU: {} ({:?}, {:?})", info.name, info.device_type, info.backend);
+        } else {
+            log::info!("GPU: {} ({:?}, {:?}, {driver})", info.name, info.device_type, info.backend);
+        }
         crate::progress::step("gpu");
         let integrated = info.device_type == wgpu::DeviceType::IntegratedGpu;
+        let vram = vram_bytes(&adapter);
+        match vram {
+            Some(b) => log::info!("GPU memory: {} MB", b >> 20),
+            None => log::info!("GPU memory: unknown"),
+        }
         let samples = samples.unwrap_or(if !integrated { 4 } else if info.vendor == 0x8086 { 1 } else { 2 });
         // Intel integrated GPUs hang (i915 "GPU HANG ... context reset", then a lost
         // device) within a minute of the start screen at 4x; 2x runs clean (seen on
@@ -1934,12 +2469,12 @@ impl Renderer {
         log::info!("MSAA {}x", msaa());
         let al = adapter.limits();
         if al.max_texture_dimension_2d < 8192
-            || al.max_sampled_textures_per_shader_stage < 26
+            || al.max_sampled_textures_per_shader_stage < 27
             || al.max_storage_buffers_per_shader_stage < 8
             || al.max_storage_textures_per_shader_stage < 4
         {
             anyhow::bail!(
-                "GPU {} does not meet required limits (need max_texture_dimension_2d >= 8192 [{}], sampled_textures >= 26 [{}], storage_buffers >= 8 [{}], storage_textures >= 4 [{}])",
+                "GPU {} does not meet required limits (need max_texture_dimension_2d >= 8192 [{}], sampled_textures >= 27 [{}], storage_buffers >= 8 [{}], storage_textures >= 4 [{}])",
                 info.name,
                 al.max_texture_dimension_2d,
                 al.max_sampled_textures_per_shader_stage,
@@ -1950,7 +2485,7 @@ impl Renderer {
         let defaults = wgpu::Limits::default();
         let required_limits = wgpu::Limits {
             max_texture_dimension_2d: al.max_texture_dimension_2d.min(16384).max(8192),
-            max_sampled_textures_per_shader_stage: al.max_sampled_textures_per_shader_stage.clamp(26, 64),
+            max_sampled_textures_per_shader_stage: al.max_sampled_textures_per_shader_stage.clamp(27, 64),
             max_storage_buffers_per_shader_stage: al.max_storage_buffers_per_shader_stage.max(defaults.max_storage_buffers_per_shader_stage).min(16),
             max_storage_textures_per_shader_stage: al.max_storage_textures_per_shader_stage.max(defaults.max_storage_textures_per_shader_stage).min(8),
             max_samplers_per_shader_stage: al.max_samplers_per_shader_stage.max(defaults.max_samplers_per_shader_stage).min(32),
@@ -1959,27 +2494,67 @@ impl Renderer {
         // AMD's FSR 4 runtime needs extensions wgpu does not turn on (fsr4.rs):
         // the device is opened through wgpu-hal with them when it may be used,
         // and the usual way otherwise or if that fails.
+        // On Linux VR, OpenXR creates the VkDevice so runtime extensions are enabled.
         let mut fsr4_device = false;
-        let opened = if crate::fsr4::rt::wanted(&info) {
-            let desc = wgpu::DeviceDescriptor { label: None, required_features: required_features | crate::fsr4::rt::features(&adapter), required_limits: required_limits.clone(), memory_hints: MEMORY_HINTS, ..Default::default() };
-            match crate::fsr4::rt::open_device(&adapter, &desc) {
-                Ok(dq) => {
-                    fsr4_device = true;
-                    Some(dq)
+        let want4 = crate::fsr4::rt::wanted(&info);
+        let fg_families = if crate::framegen::wanted(&info) { crate::framegen::families(&adapter, &surface) } else { None };
+        let mut fg_plan = None;
+        #[cfg(target_os = "linux")]
+        let mut xr_family: Option<u32> = None;
+        let opened = {
+            #[cfg(target_os = "linux")]
+            let xr_dev = if let Some(boot) = &xr_boot {
+                let desc = wgpu::DeviceDescriptor { label: None, required_features, required_limits: required_limits.clone(), memory_hints: MEMORY_HINTS, ..Default::default() };
+                match boot.create_device(&adapter, &desc) {
+                    Ok((d, q, fam)) => {
+                        xr_family = Some(fam);
+                        Some((d, q))
+                    }
+                    Err(e) => {
+                        let msg = e.to_string();
+                        log::error!("VR Vulkan device creation failed (falling back to desktop): {msg}");
+                        xr_error = Some(msg);
+                        xr_boot = None;
+                        None
+                    }
                 }
-                Err(e) => {
-                    log::warn!("device for FSR 4: {e}; opening it without");
-                    None
+            } else {
+                None
+            };
+            #[cfg(not(target_os = "linux"))]
+            let xr_dev: Option<(wgpu::Device, wgpu::Queue)> = None;
+
+            if xr_dev.is_some() {
+                xr_dev
+            } else if want4 || fg_families.is_some() {
+                let extra = if want4 { crate::fsr4::rt::features(&adapter) } else { wgpu::Features::empty() };
+                let desc = wgpu::DeviceDescriptor { label: None, required_features: required_features | extra, required_limits: required_limits.clone(), memory_hints: MEMORY_HINTS, ..Default::default() };
+                match crate::fsr4::rt::open_device(&adapter, &desc, want4, fg_families) {
+                    Ok((d, q, plan)) => {
+                        fsr4_device = want4;
+                        fg_plan = plan;
+                        Some((d, q))
+                    }
+                    Err(e) => {
+                        log::warn!("device for AMD's runtime: {e}; opening it without");
+                        None
+                    }
                 }
+            } else {
+                None
             }
-        } else {
-            None
         };
         let (device, queue) = match opened {
             Some(dq) => dq,
             None => adapter.request_device(&wgpu::DeviceDescriptor { label: None, required_features, required_limits, memory_hints: MEMORY_HINTS, ..Default::default() }).await?,
         };
         let gpu_error: Arc<parking_lot::Mutex<Option<String>>> = Arc::new(parking_lot::Mutex::new(None));
+        // small cards get lighter textures and caches.
+        let budget = vram_of(&device).map(|v| v.1);
+        let low_vram = !integrated && budget.is_some_and(|b| b < LOW_VRAM);
+        if let Some(b) = budget {
+            log::info!("gpu memory budget {} MB{}", b >> 20, if low_vram { ", low: lighter textures and caches" } else { "" });
+        }
         let device_lost = Arc::new(std::sync::atomic::AtomicBool::new(false));
         {
             let err_slot = gpu_error.clone();
@@ -2007,7 +2582,41 @@ impl Renderer {
         let mut config = surface.get_default_config(&adapter, size.width.max(1), size.height.max(1)).ok_or_else(|| anyhow::anyhow!("surface unsupported"))?;
         let caps = surface.get_capabilities(&adapter);
         config.format = caps.formats.iter().copied().find(|f| !f.is_srgb()).unwrap_or(caps.formats[0]);
-        config.present_mode = if vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
+        #[cfg(target_os = "linux")]
+        let xr = if let (Some(boot), Some(fam)) = (xr_boot, xr_family) {
+            match boot.finish(&device, fam) {
+                Ok(xr) => Some(xr),
+                Err(e) => {
+                    let message = e.to_string();
+                    log::error!("VR session startup failed: {message}");
+                    xr_error = Some(message);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        #[cfg(windows)]
+        let xr = if vr_requested {
+            match crate::vr::OpenXrRuntime::new(&adapter, &device, config.format) {
+                Ok(xr) => Some(xr),
+                Err(e) => {
+                    let message = e.to_string();
+                    log::error!("VR startup failed: {message}");
+                    xr_error = Some(message);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        #[cfg(any(windows, target_os = "linux"))]
+        let xr_active_init = xr.is_some();
+        #[cfg(not(any(windows, target_os = "linux")))]
+        let xr_active_init = false;
+        crate::vr::set_active(xr_active_init);
+        // In VR mode, keep the desktop mirror un-vsynced so monitor refresh never throttles the headset.
+        config.present_mode = if vsync && !xr_active_init { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
         surface.configure(&device, &config);
         log::info!("surface {:?}, final passes {}", config.format, if direct_out(&config) { "straight to it" } else { "via a blit" });
 
@@ -2016,25 +2625,34 @@ impl Renderer {
         let module = |name: &str, src: &str| d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(format!("{common}\n{src}").into()) });
         let facade = include_str!("shaders/facade.wgsl");
         let sky = include_str!("shaders/sky.wgsl");
-        let obj_src = format!("{}\n{}\n{}\n{}\n{}\n{}", include_str!("shaders/plane.wgsl"), crate::aircraft::b747::deck::strings_wgsl(), include_str!("shaders/deck747.wgsl"), include_str!("shaders/pit18.wgsl"), include_str!("shaders/deck650.wgsl"), include_str!("shaders/deck380.wgsl"));
+        let obj_src = format!("{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}", include_str!("shaders/plane.wgsl"), crate::aircraft::b747::deck::strings_wgsl(), include_str!("shaders/deck747.wgsl"), include_str!("shaders/pit18.wgsl"), include_str!("shaders/deck650.wgsl"), include_str!("shaders/deck350.wgsl"), include_str!("shaders/skin320.wgsl"), include_str!("shaders/deck380.wgsl"), include_str!("shaders/skin380.wgsl"));
+        // Spawn a scoped shader/pipeline worker with a 16 MB stack: Rust's 2 MB
+        // default on Windows is tight for Naga / DXC / driver shader compilers.
+        fn spawn_shader<'scope, 'env, F, T>(s: &'scope std::thread::Scope<'scope, 'env>, name: &str, f: F) -> std::thread::ScopedJoinHandle<'scope, T>
+        where
+            F: FnOnce() -> T + Send + 'scope,
+            T: Send + 'scope,
+        {
+            std::thread::Builder::new().name(name.into()).stack_size(16 << 20).spawn_scoped(s, f).expect("spawn shader thread")
+        }
         // Compile shader modules in parallel across threads so startup does not block on one core.
         let (m_obj, (m_lut, m_atmlut, m_terrain, m_photo, m_build), (m_comp, m_cloud, m_post, m_psim, m_pdraw), (m_road, m_field, m_lights, m_tree, m_inst), (m_vol, m_ao, m_taa, m_precip, m_contrails, m_dres)) = std::thread::scope(|s| {
-            let t_obj = s.spawn(|| module("plane", &obj_src));
-            let t1 = s.spawn(|| (
+            let t_obj = spawn_shader(s, "shader plane", || module("plane", &obj_src));
+            let t1 = spawn_shader(s, "shader world", || (
                 module("lut", include_str!("shaders/lut.wgsl")),
                 module("atmlut", include_str!("shaders/atmlut.wgsl")),
                 module("terrain", include_str!("shaders/terrain.wgsl")),
                 module("photo", include_str!("shaders/photo.wgsl")),
                 module("buildings", &format!("{facade}\n{}", include_str!("shaders/buildings.wgsl"))),
             ));
-            let t2 = s.spawn(|| (
+            let t2 = spawn_shader(s, "shader sky", || (
                 module("composite", &crate::single_sample::for_samples(&format!("{sky}\n{}", include_str!("shaders/composite.wgsl")), msaa())),
                 module("clouds", &format!("{sky}\n{}", include_str!("shaders/clouds.wgsl"))),
                 module("post", include_str!("shaders/post.wgsl")),
                 module("psim", include_str!("shaders/particles_sim.wgsl")),
                 module("pdraw", include_str!("shaders/particles_draw.wgsl")),
             ));
-            let t3 = s.spawn(|| (
+            let t3 = spawn_shader(s, "shader misc", || (
                 module("roads", include_str!("shaders/roads.wgsl")),
                 module("airfield", include_str!("shaders/airfield.wgsl")),
                 module("lights", include_str!("shaders/lights.wgsl")),
@@ -2160,6 +2778,7 @@ impl Renderer {
             queue.submit([enc.finish()]);
         }
         let ocean = crate::ocean::OceanGpu::new(d, &queue);
+        let wake = crate::boatwake::WakeGpu::new(d);
         let shore = crate::shore::ShoreGpu::new(d, &queue, PHOTO_MASK_FMT);
         let wave = upload_mips(d, &queue, "wave", 256, wgpu::TextureFormat::Rgba8Unorm, 4, &crate::sources::mip_chain(wave_texture(), 256, 4));
         let ground_mats = GroundMats::new(d, &queue);
@@ -2194,10 +2813,12 @@ impl Renderer {
                 tex_entry(20, d2, false),
                 tex_entry(21, d2, false),
                 tex_entry(22, d2, false),
+                tex_entry(23, wgpu::TextureViewDimension::D2Array, false),
             ],
         });
         // Coverage of the photorealistic 3D tiles, seen from above (tiles3d.rs).
-        let photo_mask = view(&make_tex(d, "photo mask", PHOTO_MASK, PHOTO_MASK, 1, 1, PHOTO_MASK_FMT, rt));
+        // 1x1 until the first 3D tile shows up (`grow_photo_mask`): 128 MB at full size.
+        let photo_mask = view(&make_tex(d, "photo mask", 1, 1, 1, 1, PHOTO_MASK_FMT, rt));
         let light_cover = make_tex(d, "light cover", COVER_N as u32, COVER_N as u32, 1, 1, wgpu::TextureFormat::R8Unorm, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
         let light_cover_view = view(&light_cover);
         let glow_tex = make_tex(d, "city glow", crate::skyglow::N as u32, crate::skyglow::N as u32, 1, 1, wgpu::TextureFormat::Rgba16Float, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
@@ -2238,6 +2859,7 @@ impl Renderer {
                     tex_res(20, &gclouds_view),
                     tex_res(21, &snow_view),
                     tex_res(22, &snow_track_view),
+                    tex_res(23, &wake.view),
                 ],
             })
         };
@@ -2246,11 +2868,12 @@ impl Renderer {
         let bg0_src = Bg0Src {
             layout: l0.clone(), ub: globals_ub.clone(), trans: lut_trans.clone(), ms: lut_ms.clone(), sky: lut_sky.clone(), noise: noise.clone(), wave: wave.clone(),
             s_clamp: s_clamp.clone(), s_repeat: s_repeat.clone(), s_shadow: s_shadow.clone(), s_aniso: s_aniso.clone(), vol: vol_light.clone(), det_alb: det_alb.clone(), det_nrm: det_nrm.clone(),
-            s_detail: s_detail.clone(), mask: photo_mask.clone(), cs: cs_mix.clone(), ocean: ocean.view.clone(), shore: shore.view.clone(), glow: glow_view.clone(), gclouds: gclouds_view.clone(), snow: snow_view.clone(), snow_track: snow_track_view.clone(),
+            s_detail: s_detail.clone(), mask: photo_mask.clone(), cs: cs_mix.clone(), ocean: ocean.view.clone(), shore: shore.view.clone(), glow: glow_view.clone(), gclouds: gclouds_view.clone(), snow: snow_view.clone(), snow_track: snow_track_view.clone(), wake: wake.view.clone(),
+            black: black.clone(), dummy_depth: dummy_depth.clone(), dummy_vol: dummy_vol.clone(), no_cs: no_cs.clone(),
         };
         // Variant for passes that render into the LUTs / shadow map / smoke volume / photo mask / cloud shadow themselves.
         let bg0_pre = make_bg0(&black, &lut_trans, &lut_ms, &dummy_depth, &dummy_vol, &no_mask, &no_cs);
-        let bg0_shadow = make_bg0(&black, &lut_trans, &lut_ms, &dummy_depth, &dummy_vol, &photo_mask, &no_cs);
+        let bg0_shadow = bg0_src.make_shadow_pass(d);
         let bg0_boot = make_bg0(&black, &black, &black, &dummy_depth, &dummy_vol, &no_mask, &no_cs);
         let bg0_ms = make_bg0(&black, &lut_trans, &black, &dummy_depth, &dummy_vol, &no_mask, &no_cs);
 
@@ -2302,6 +2925,7 @@ impl Renderer {
         });
         let l_obj = layout("obj", &[ub_entry(0, true, std::mem::size_of::<ObjU>() as u64), tex_entry(1, wgpu::TextureViewDimension::D2Array, false), ub_entry(2, false, PAINT_UB), ub_entry(3, false, font_ub.size())]);
         let l_glass = layout("glass", &[tex_entry(1, d2, false), tex_entry(2, d2, true)]);
+        let l_scenery = layout("scenery", &[ub_entry(0, false, SC_MATS as u64 * 64), tex_entry(1, wgpu::TextureViewDimension::D2Array, false), tex_entry(2, wgpu::TextureViewDimension::D2Array, false)]);
         let ms_entry = |binding, depth| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -2486,14 +3110,13 @@ impl Renderer {
         const A_BOLT: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
 
         crate::progress::step("shaders");
-        let (
-            (p_cshadow_in, p_cshadow_out, p_cshadow_in_plain, p_cshadow_out_plain, p_cshadow_mix, (p_ap_build, p_sky_build, p_cloud_refl, p_cloud_refl_plain), (p_comp_cls, p_comp_sky, p_comp_opaque, p_comp_glass, p_comp_water, p_comp_edge, p_composite, p_composite_edge), p_cloud, p_cloud_plain, p_cloud_classify, p_cloud_plain_cls, p_cloud_storm_cls, p_cloud_rain, p_cloud_temporal, p_cloud_apply),
-            (p_terrain, p_terrain_far, p_terrain_water, p_terrain_tess, p_terrain_cells, p_terrain_photo, p_terrain_tess_photo, p_terrain_cells_photo, p_build, p_build_whole, p_build_shadow, p_photo, p_skin, p_photo_shadow, p_photo_shadow_fast, p_photo_mask, p_water_top, p_shore_cover),
-            (p_road, p_field, p_lights, p_lamp_top, p_rain, p_bolt, p_veil, p_contrails, p_tree, imp, p_tree_near, p_tree_shadow, p_tree_shadow_fixed, p_card, p_inst, p_inst_shadow),
-            (p_trans, p_ms, p_sky, p_gtao, p_ao_blur, p_taa, p_down, p_up, p_final, p_final_taa, p_blit, p_particles, p_psim, p_vol, p_dres),
-        ) = std::thread::scope(|s| {
-
-            let t_cloud = s.spawn(|| {
+        // AMD's Windows Vulkan driver (amdvlk64.dll) crashes with STATUS_ACCESS_VIOLATION
+        // (0xC0000005) during concurrent multi-threaded pipeline compilation on RDNA 4
+        // (RX 9060 XT / RX 9070, issue #130). Build pipelines sequentially there, or when
+        // FABLE_SERIAL_SHADERS=1 is set.
+        let serial_pipelines = (cfg!(windows) && info.vendor == 0x1002 && info.backend == wgpu::Backend::Vulkan)
+            || std::env::var("FABLE_SERIAL_SHADERS").is_ok_and(|v| v == "1");
+        let b_cloud = || {
                 let p_cshadow_in = full("cloud shadow", &pl0, &m_cloud, "fs_cshadow_in", CS_FMT, None);
                 let p_cshadow_out = full("cloud shadow", &pl0, &m_cloud, "fs_cshadow_out", CS_FMT, None);
                 let p_cshadow_in_plain = full("cloud shadow plain", &pl0, &m_cloud, "fs_cshadow_in_plain", CS_FMT, None);
@@ -2587,9 +3210,9 @@ impl Renderer {
                 let p_cloud_apply = full("cloud apply", &pl(&l_cloud_apply), &m_cloud, "fs_apply", HDR, Some(wgpu::BlendState { color: over, alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add } }));
                 crate::progress::step("shaders-part");
                 (p_cshadow_in, p_cshadow_out, p_cshadow_in_plain, p_cshadow_out_plain, p_cshadow_mix, (p_ap_build, p_sky_build, p_cloud_refl, p_cloud_refl_plain), (p_comp_cls, p_comp_sky, p_comp_opaque, p_comp_glass, p_comp_water, p_comp_edge, p_composite, p_composite_edge), p_cloud, p_cloud_plain, p_cloud_classify, p_cloud_plain_cls, p_cloud_storm_cls, p_cloud_rain, p_cloud_temporal, p_cloud_apply)
-            });
+        };
 
-            let t_world = s.spawn(|| {
+        let b_world = || {
                 let p_terrain = geom("terrain", Some(&l_tile), &m_terrain, &[vb(40, false, &A_TERRAIN)], 15);
                 let p_terrain_far = geom("terrain far", Some(&l_tile), &m_terrain, &[vb(40, false, &A_TERRAIN)], 19);
                 let p_terrain_water = geom("terrain water", Some(&l_tile), &m_terrain, &[vb(40, false, &A_TERRAIN)], 20);
@@ -2635,15 +3258,15 @@ impl Renderer {
                     primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
                     depth_stencil: None,
                     multisample: Default::default(),
-                    fragment: Some(wgpu::FragmentState { module: &m_terrain, entry_point: Some("fs_cover"), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: PHOTO_MASK_FMT, blend: None, write_mask: wgpu::ColorWrites::RED })] }),
+                    fragment: Some(wgpu::FragmentState { module: &m_terrain, entry_point: Some("fs_cover"), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: PHOTO_MASK_FMT, blend: None, write_mask: wgpu::ColorWrites::RED | wgpu::ColorWrites::BLUE })] }),
                     multiview_mask: None,
                     cache: None,
                 });
                 crate::progress::step("shaders-part");
                 (p_terrain, p_terrain_far, p_terrain_water, p_terrain_tess, p_terrain_cells, p_terrain_photo, p_terrain_tess_photo, p_terrain_cells_photo, p_build, p_build_whole, p_build_shadow, p_photo, p_skin, p_photo_shadow, p_photo_shadow_fast, p_photo_mask, p_water_top, p_shore_cover)
-            });
+        };
 
-            let t_misc = s.spawn(|| {
+        let b_misc = || {
                 let p_road = geom("road", Some(&l_tileu), &m_road, &[vb(32, false, &A_ROAD)], 2);
                 let p_field = geom("airfield", Some(&l_tileu), &m_field, &[vb(56, false, &A_AIR)], 2);
                 let p_lights = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -2736,17 +3359,28 @@ impl Renderer {
                     cache: None,
                 });
                 let p_tree = geom("tree", Some(&l_tileu), &m_tree, &[vb(72, false, &A_TREEV), vb(36, true, &A_TREE)], 0);
-                let imp = crate::impostor::Impostors::new(d, &l0, &l_tileu, &m_tree, if integrated { crate::impostor::CELL_INTEGRATED } else { crate::impostor::CELL });
+                let imp = crate::impostor::Impostors::new(d, &l0, &l_tileu, &m_tree, if integrated || low_vram { crate::impostor::CELL_INTEGRATED } else { crate::impostor::CELL });
                 let p_tree_near = geom("trees near", Some(&l_tileu), &m_tree, &[vb(72, false, &A_TREEV), vb(36, true, &A_TREE)], 7);
                 let p_tree_shadow = geom("tree shadow", Some(&l_tileu), &m_tree, &[vb(72, false, &A_TREEV), vb(36, true, &A_TREE)], 21);
                 let p_tree_shadow_fixed = geom("tree shadow fixed", Some(&l_tileu), &m_tree, &[vb(72, false, &A_TREEV), vb(36, true, &A_TREE)], 22);
                 let p_card = geom("leaf cards", Some(&l_tileu), &m_tree, &[vb(72, false, &A_TREEV), vb(36, true, &A_TREE)], 3);
                 let p_inst = geom("inst", None, &m_inst, &[vb(40, false, &A_MESH), vb(80, true, &A_INST)], 0);
                 let p_inst_shadow = geom("inst shadow", None, &m_inst, &[vb(40, false, &A_MESH), vb(80, true, &A_INST)], 1);
+                // Scenery vertex: position, normal and tangent (signed bytes), uv (m), material.
+                const A_SCENERY: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Snorm8x4, 8 => Float32x2, 9 => Uint32];
+                let m_scenery = module("scenery", include_str!("shaders/scenery.wgsl"));
+                let p_scenery = geom("scenery", Some(&l_scenery), &m_scenery, &[vb(32, false, &A_SCENERY), vb(80, true, &A_INST)], 0);
+                // (mode 4: the shadow with its fragment stage, for the fence's cut-out wires)
+                let p_scenery_shadow = geom("scenery shadow", Some(&l_scenery), &m_scenery, &[vb(32, false, &A_SCENERY), vb(80, true, &A_INST)], 4);
+                // Power line wires (power.rs): an instance per span, its ribbon made in the vertex stage.
+                const A_WIRE: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4];
+                let m_wires = module("wires", include_str!("shaders/wires.wgsl"));
+                let p_wires = geom("wires", None, &m_wires, &[vb(48, true, &A_WIRE)], 0);
                 crate::progress::step("shaders-part");
-                (p_road, p_field, p_lights, p_lamp_top, p_rain, p_bolt, p_veil, p_contrails, p_tree, imp, p_tree_near, p_tree_shadow, p_tree_shadow_fixed, p_card, p_inst, p_inst_shadow)
-            });
+                (p_road, p_field, p_lights, p_lamp_top, p_rain, p_bolt, p_veil, p_contrails, p_tree, imp, p_tree_near, p_tree_shadow, p_tree_shadow_fixed, p_card, p_inst, p_inst_shadow, p_scenery, p_scenery_shadow, p_wires)
+        };
 
+        let b_post = || {
             let p_trans = full("trans", &pl0, &m_lut, "fs_trans", HDR, None);
             let p_ms = full("ms", &pl0, &m_lut, "fs_ms", HDR, None);
             let p_sky = full("sky", &pl0, &m_lut, "fs_sky", HDR, None);
@@ -2759,6 +3393,10 @@ impl Renderer {
             let p_final = full("final", &pl(&l_post), &m_post, "fs_final", out_format(&config), None);
             let p_final_taa = full("final taa", &pl(&l_post), &m_post, "fs_final_taa", out_format(&config), None);
             let p_blit = full("blit", &pl(&l_post), &m_post, if config.format.is_srgb() { "fs_blit_srgb" } else { "fs_blit" }, config.format, None);
+            #[cfg(any(windows, target_os = "linux"))]
+            let p_xr_blit = xr.as_ref().map(|x| full("xr blit", &pl(&l_post), &m_post, if x.format().is_srgb() { "fs_blit_srgb" } else { "fs_blit" }, x.format(), None));
+            #[cfg(not(any(windows, target_os = "linux")))]
+            let p_xr_blit: Option<wgpu::RenderPipeline> = None;
             let pm = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add };
             let p_particles = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("particles"),
@@ -2786,17 +3424,61 @@ impl Renderer {
                 cache: None,
             });
             crate::progress::step("shaders-part");
-            (
-                t_cloud.join().unwrap(),
-                t_world.join().unwrap(),
-                t_misc.join().unwrap(),
-                (p_trans, p_ms, p_sky, p_gtao, p_ao_blur, p_taa, p_down, p_up, p_final, p_final_taa, p_blit, p_particles, p_psim, p_vol, p_dres),
-            )
-        });
+            (p_trans, p_ms, p_sky, p_gtao, p_ao_blur, p_taa, p_down, p_up, p_final, p_final_taa, p_blit, p_xr_blit, p_particles, p_psim, p_vol, p_dres)
+        };
+        let (
+            (p_cshadow_in, p_cshadow_out, p_cshadow_in_plain, p_cshadow_out_plain, p_cshadow_mix, (p_ap_build, p_sky_build, p_cloud_refl, p_cloud_refl_plain), (p_comp_cls, p_comp_sky, p_comp_opaque, p_comp_glass, p_comp_water, p_comp_edge, p_composite, p_composite_edge), p_cloud, p_cloud_plain, p_cloud_classify, p_cloud_plain_cls, p_cloud_storm_cls, p_cloud_rain, p_cloud_temporal, p_cloud_apply),
+            (p_terrain, p_terrain_far, p_terrain_water, p_terrain_tess, p_terrain_cells, p_terrain_photo, p_terrain_tess_photo, p_terrain_cells_photo, p_build, p_build_whole, p_build_shadow, p_photo, p_skin, p_photo_shadow, p_photo_shadow_fast, p_photo_mask, p_water_top, p_shore_cover),
+            (p_road, p_field, p_lights, p_lamp_top, p_rain, p_bolt, p_veil, p_contrails, p_tree, imp, p_tree_near, p_tree_shadow, p_tree_shadow_fixed, p_card, p_inst, p_inst_shadow, p_scenery, p_scenery_shadow, p_wires),
+            (p_trans, p_ms, p_sky, p_gtao, p_ao_blur, p_taa, p_down, p_up, p_final, p_final_taa, p_blit, p_xr_blit, p_particles, p_psim, p_vol, p_dres),
+        ) = if serial_pipelines {
+            log::info!("compiling pipelines sequentially");
+            (b_cloud(), b_world(), b_misc(), b_post())
+        } else {
+            std::thread::scope(|s| {
+                let t_cloud = spawn_shader(s, "pipelines cloud", b_cloud);
+                let t_world = spawn_shader(s, "pipelines world", b_world);
+                let t_misc = spawn_shader(s, "pipelines misc", b_misc);
+                let post = b_post();
+                (t_cloud.join().unwrap(), t_world.join().unwrap(), t_misc.join().unwrap(), post)
+            })
+        };
+        // Smoke and steam plumes (smoke.rs): blended over the scene like the contrails.
+        let l_smoke = layout(
+            "smoke",
+            &[
+                wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::VERTEX, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<crate::smoke::GpuPlume>() as u64) }, count: None },
+                tex_entry(1, wgpu::TextureViewDimension::D3, false),
+                tex_entry(2, wgpu::TextureViewDimension::D3, false),
+            ],
+        );
+        let p_smoke = {
+            let m_smoke = module("smoke", include_str!("shaders/smoke.wgsl"));
+            let over = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add };
+            let keep = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
+            d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("smoke"),
+                layout: Some(&d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&l0), Some(&l_cloud_apply), Some(&l_smoke)], immediate_size: 0 })),
+                vertex: wgpu::VertexState { module: &m_smoke, entry_point: Some("vs_smoke"), compilation_options: Default::default(), buffers: &[] },
+                primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &m_smoke,
+                    entry_point: Some("fs_smoke"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState { format: HDR, blend: Some(wgpu::BlendState { color: over, alpha: keep }), write_mask: wgpu::ColorWrites::ALL })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
         crate::progress::step("shaders-done");
         let obj_gen_rx = {
             let (tx, rx) = crossbeam_channel::bounded(2);
             let (d, l0, l_obj, l_casc, l_glass, m) = (d.clone(), l0.clone(), l_obj.clone(), l_casc.clone(), l_glass.clone(), m_obj.clone());
+            // (the two that draw the aircraft, then its shadows and glass)
+            let mut job = CompileJob::queue(5);
             // (a roomy stack, as for `want_obj_kind`)
             let spawned = std::thread::Builder::new().name("obj pipelines".into()).stack_size(16 << 20).spawn(move || {
                 // After the kind flown has its own set (it draws the aircraft),
@@ -2809,7 +3491,8 @@ impl Renderer {
                 let t = std::time::Instant::now();
                 let draw = {
                     let _big = BIG_COMPILE.lock().unwrap_or_else(|e| e.into_inner());
-                    obj_generic_draw(&d, &l0, &l_obj, &l_casc, &m)
+                    job.begin();
+                    obj_generic_draw(&d, &l0, &l_obj, &l_casc, &m, &mut job)
                 };
                 log::info!("aircraft draw pipelines ready in {:.1} s", t.elapsed().as_secs_f64());
                 if tx.send(ObjGenMsg::Draw(draw.0, draw.1)).is_err() {
@@ -2822,7 +3505,8 @@ impl Renderer {
                 }
                 let rest = {
                     let _big = BIG_COMPILE.lock().unwrap_or_else(|e| e.into_inner());
-                    obj_generic_rest(&d, &l0, &l_obj, &l_casc, &l_glass, &m)
+                    job.begin();
+                    obj_generic_rest(&d, &l0, &l_obj, &l_casc, &l_glass, &m, &mut job)
                 };
                 log::info!("aircraft pipelines ready in {:.1} s", t.elapsed().as_secs_f64());
                 let _ = tx.send(ObjGenMsg::Rest(rest));
@@ -2865,6 +3549,9 @@ impl Renderer {
         let dynbuf = |label: &str, size: u64| d.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let (inst_buf, fall_buf) = (dynbuf("instances", MAX_INST as u64 * 80), dynbuf("loose trees", MAX_FALL as u64 * 36));
         let near_buf = dynbuf("near trees", MAX_NEAR as u64 * 36);
+        let scenery_buf = dynbuf("scenery instances", MAX_SCENERY as u64 * 80);
+        let people_buf = dynbuf("people instances", MAX_PEOPLE as u64 * 80);
+        let wires_buf = dynbuf("wire spans", MAX_WIRES as u64 * 48);
         let dyn_lights = dynbuf("aircraft lights", MAX_DYN_LIGHTS as u64 * 40);
         let bolt_buf = dynbuf("lightning", crate::storm::MAX_SEGS as u64 * 32);
         let contrail_nodes = d.create_buffer(&wgpu::BufferDescriptor {
@@ -2884,6 +3571,13 @@ impl Renderer {
             layout: &l_contrails,
             entries: &[buf_res(0, &contrail_nodes, 0), buf_res(1, &contrail_segs, 0)],
         });
+        let smoke_buf = d.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("smoke plumes"),
+            size: (crate::smoke::MAX_PLUMES * std::mem::size_of::<crate::smoke::GpuPlume>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bg_smoke = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("smoke"), layout: &l_smoke, entries: &[buf_res(0, &smoke_buf, 0), tex_res(1, &ap_l), tex_res(2, &ap_t)] });
         // (No paint until the aircraft is known: `set_paint`.)
         let paint = paint_texture(d, &queue, None);
         let paint_ub = d.create_buffer(&wgpu::BufferDescriptor { label: Some("paint"), size: PAINT_UB, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
@@ -2929,8 +3623,12 @@ impl Renderer {
         let egui = egui_wgpu::Renderer::new(d, out_format(&config), egui_wgpu::RendererOptions::default());
         let mut up = crate::upscale::Upscale::new(d, &pl(&l_post), &m_post, out_format(&config));
         up.fsr4_device = fsr4_device;
-        let targets = Self::make_targets(d, &config, (config.width, config.height), &l_dres, &l_ao, &l_hiz, &l_comp_cls, &l_comp_main, &l_comp_edge, &l_comp_globe, &ap_l, &ap_t, &cloud_refl, &l_cloud, &l_cloud_storm, &l_cloud_rain, &l_cloud_apply, &l_cloud_temporal, &l_post, &l_pdraw, &l_glass, &psim_ub, &pbuf, &black);
-        let fluid_t = fluid.draw_targets(d, &targets.depth, config.width, config.height);
+        #[cfg(any(windows, target_os = "linux"))]
+        let init_out = xr.as_ref().map(|x| (x.extent()[0], x.extent()[1])).unwrap_or((config.width, config.height));
+        #[cfg(not(any(windows, target_os = "linux")))]
+        let init_out = (config.width, config.height);
+        let targets = Self::make_targets(d, &config, init_out, init_out, &l_dres, &l_ao, &l_hiz, &l_comp_cls, &l_comp_main, &l_comp_edge, &l_comp_globe, &ap_l, &ap_t, &cloud_refl, &l_cloud, &l_cloud_storm, &l_cloud_rain, &l_cloud_apply, &l_cloud_temporal, &l_post, &l_pdraw, &l_glass, &psim_ub, &pbuf, &black);
+        let fluid_t = fluid.draw_targets(d, &targets.depth, init_out.0, init_out.1);
         // The transmittance and multi-scatter tables depend only on the planet
         // and the haze: bake them now, and again whenever the haze changes.
         let lut_bake = LutBake { p_trans, p_ms, bg_trans: bg0_boot, bg_ms: bg0_ms, trans: lut_trans, ms: lut_ms };
@@ -2946,21 +3644,372 @@ impl Renderer {
         if let Some(err) = gpu_error.lock().clone() {
             anyhow::bail!("GPU initialisation error: {err}");
         }
+        let m_vr_hand = module("vr_hand", include_str!("shaders/vr_hand.wgsl"));
+        let p_vr_hand = {
+            const A_ORB_V: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x3];
+            const A_ORB_I: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![1 => Float32x4, 2 => Float32x4];
+            let pl_vr = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("vr hand"),
+                bind_group_layouts: &[Some(&l0)],
+                immediate_size: 0,
+            });
+            d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("vr hand"),
+                layout: Some(&pl_vr),
+                vertex: wgpu::VertexState {
+                    module: &m_vr_hand,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[
+                        Some(wgpu::VertexBufferLayout { array_stride: 12, step_mode: wgpu::VertexStepMode::Vertex, attributes: &A_ORB_V }),
+                        Some(wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<crate::vr::VrOrb>() as u64, step_mode: wgpu::VertexStepMode::Instance, attributes: &A_ORB_I }),
+                    ],
+                },
+                primitive: wgpu::PrimitiveState { cull_mode: Some(wgpu::Face::Back), ..Default::default() },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::Greater),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &m_vr_hand,
+                    entry_point: Some("fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: HDR,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let (vr_orb_verts, vr_orb_idx) = unit_sphere_mesh(16, 24);
+        let vr_orb_vbuf = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("vr orb vbuf"),
+            contents: bytemuck::cast_slice(&vr_orb_verts),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let vr_orb_ibuf = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("vr orb ibuf"),
+            contents: bytemuck::cast_slice(&vr_orb_idx),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        let vr_orb_nidx = vr_orb_idx.len() as u32;
+        let vr_orb_inst = d.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vr orb instances"),
+            size: (8 * std::mem::size_of::<crate::vr::VrOrb>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        // 3D VR UI panel, laser beam, and target dot pipelines (LDR display space, after tonemap).
+        let l_vr_ui = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("vr ui"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let s_vr_ui = d.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("vr ui sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            ..Default::default()
+        });
+        let m_vr_ui = d.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("vr_ui"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/vr_ui.wgsl").into()),
+        });
+        let pl_vr_ui = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("vr ui"),
+            bind_group_layouts: &[Some(&l_vr_ui)],
+            immediate_size: 0,
+        });
+        let ui_fmt = out_format(&config);
+        let p_vr_ui_quad = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("vr ui quad"),
+            layout: Some(&pl_vr_ui),
+            vertex: wgpu::VertexState { module: &m_vr_ui, entry_point: Some("vs_quad"), compilation_options: Default::default(), buffers: &[] },
+            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &m_vr_ui,
+                entry_point: Some("fs_quad"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: ui_fmt,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        const A_VR_OV_I: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4];
+        let p_vr_beam = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("vr laser beam"),
+            layout: Some(&pl_vr_ui),
+            vertex: wgpu::VertexState {
+                module: &m_vr_ui,
+                entry_point: Some("vs_beam"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<crate::vr::VrLaserBeam>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &A_VR_OV_I,
+                })],
+            },
+            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &m_vr_ui,
+                entry_point: Some("fs_beam"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: ui_fmt,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let p_vr_dot = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("vr laser dot"),
+            layout: Some(&pl_vr_ui),
+            vertex: wgpu::VertexState {
+                module: &m_vr_ui,
+                entry_point: Some("vs_dot"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<crate::vr::VrLaserDot>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &A_VR_OV_I,
+                })],
+            },
+            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &m_vr_ui,
+                entry_point: Some("fs_dot"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: ui_fmt,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let vr_ov_ub = d.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vr ov uniform"),
+            size: std::mem::size_of::<VrOvUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let vr_beam_inst = d.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vr beam instances"),
+            size: (8 * std::mem::size_of::<crate::vr::VrLaserBeam>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let vr_dot_inst = d.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vr dot instances"),
+            size: (8 * std::mem::size_of::<crate::vr::VrLaserDot>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let vr_ui_size = [config.width.max(1), config.height.max(1)];
+        let (vr_ui_tex, vr_ui_view, bg_vr_ui) = Self::make_vr_ui_target(d, ui_fmt, vr_ui_size[0], vr_ui_size[1], &l_vr_ui, &vr_ov_ub, &s_vr_ui);
+        #[cfg(any(windows, target_os = "linux"))]
+        let xr_fmt = xr.as_ref().map(|x| x.format());
+        #[cfg(not(any(windows, target_os = "linux")))]
+        let xr_fmt: Option<wgpu::TextureFormat> = None;
+        let vrx = VrExtras::new(d, &pl(&l_post), &m_post, &pl_vr_ui, &m_vr_ui, ui_fmt, xr_fmt);
+
         Ok(Self {
             ground_mats,
-            casc_ub, bg_casc, bg_tileu, l_dres, l_ao, p_gtao, p_ao_blur, p_dres, p_road, p_field, p_lights, dyn_lights, p_rain, p_veil, p_bolt, bolt_buf, p_contrails, bg_contrails, contrail_nodes, contrail_segs, p_tree, p_tree_near, imp, p_tree_shadow, p_tree_shadow_fixed, p_card, near_buf, p_inst, p_inst_shadow, inst_buf, fall_buf, tree_lib: None, inst_lib: None,
+            casc_ub, bg_casc, bg_tileu, l_dres, l_ao, p_gtao, p_ao_blur, p_dres, p_road, p_field, p_lights, dyn_lights, p_vr_hand, vr_orb_vbuf, vr_orb_ibuf, vr_orb_nidx, vr_orb_inst,
+            l_vr_ui, s_vr_ui, p_vr_ui_quad, p_vr_beam, p_vr_dot, vr_ov_ub, vr_beam_inst, vr_dot_inst, vr_ui_tex, vr_ui_view, bg_vr_ui, vr_ui_size, vrx,
+            #[cfg(any(windows, target_os = "linux"))]
+            vr_ov_eye: None,
+            #[cfg(any(windows, target_os = "linux"))]
+            vr_globe_eye: None,
+            p_rain, p_veil, p_bolt, bolt_buf, p_contrails, bg_contrails, contrail_nodes, contrail_segs, p_smoke, bg_smoke, smoke_buf, p_tree, p_tree_near, imp, p_tree_shadow, p_tree_shadow_fixed, p_card, near_buf, p_inst, p_inst_shadow, inst_buf, fall_buf, tree_lib: None, inst_lib: None,
+            p_scenery, p_scenery_shadow, l_scenery, scenery_buf, scenery_lib: None, bg_scenery: None,
+            people_buf, people_lib: None, bg_people: None, p_wires, wires_buf,
             gpu_timer: crate::gputime::GpuTimer::new(&device, &queue),
             frame_clock: crate::gputime::FrameClock::new(&device, &queue),
             globals_ub, bg0, bg0_pre, bg0_shadow, lut_sky, shadow, shadow_res: SHADOW_RES, bg0_src, scale: 1.0, ao: true, cloud_step: 1.0, l_tile, l_build, l_comp_cls, l_comp_main, l_comp_edge, l_comp_globe, l_hiz, ap_l, ap_t, cloud_refl, bg_atmlut, bg_comp_sky, p_hiz_build, p_ap_build, p_sky_build, p_cloud_refl, p_cloud_refl_plain, l_cloud, l_cloud_storm, l_cloud_rain, l_cloud_apply, l_cloud_temporal, l_post, l_pdraw, l_glass,
-            tile_ub, l_photo, photo_ub, p_photo, p_photo_mask, p_photo_shadow, p_photo_shadow_fast, l_skin, p_skin, skin_slots, p_water_top, p_lamp_top, photo_mask, photo_mask_dirty: true, light_cover, light_cover_view, glow_tex, gclouds_tex, snow_tex, snow_track_tex, build_ub, obj_ub, bg_obj, l_obj, paint_ub, font_ub, tile_ibuf, tile_nidx: ix.len() as u32,
+            tile_ub, l_photo, photo_ub, p_photo, p_photo_mask, p_photo_shadow, p_photo_shadow_fast, l_skin, p_skin, skin_slots, p_water_top, p_lamp_top, photo_mask, photo_mask_dirty: true, photo_mask_big: false, shadow_all: shadow_all.clone(), light_cover, light_cover_view, glow_tex, gclouds_tex, snow_tex, snow_track_tex, build_ub, obj_ub, bg_obj, l_obj, paint_ub, font_ub, tile_ibuf, tile_nidx: ix.len() as u32,
             p_sky, p_terrain, p_terrain_far, p_terrain_water, p_terrain_tess, p_terrain_cells, p_terrain_photo, p_terrain_tess_photo, p_terrain_cells_photo, tess_ibuf, tess_idx, tess_buf, tess_cap, cell_ibuf, p_build, p_build_whole, p_build_shadow, obj_gen: None, obj_gen_rx: Some(obj_gen_rx), wait_objs: false, obj_wait: None, obj_src, pl_obj, obj_fast: None, obj_fast_rx: None, p_comp_cls, p_comp_sky, p_comp_opaque, p_comp_glass, p_comp_water, p_comp_edge, p_composite, p_composite_edge, p_cloud, p_cloud_plain, p_cloud_classify, p_cloud_plain_cls, p_cloud_storm_cls, p_cloud_rain, p_cloud_apply, p_cloud_temporal, p_particles, p_taa, p_psim, p_down, p_up, p_final, p_final_taa, p_blit,
-            psim_ub, pbuf, bg_psim, phead: 0, p_vol, bg_vol_a, bg_vol_b, vol_acc, fluid, fluid_t, ocean, shore, p_shore_cover, smoke_until: 0.0, parts_until: 0.0, now: 0.0, black, targets, cloud_flip: 0, cloud_hist_ok: false, clouds: true, cloud_shadows: true, vendor: info.vendor, cshadow, lut_bake, lut_haze: 1.0, taa_flip: 0, taa_hist_ok: false, up, gpu: info.clone(), meshes: Vec::new(), egui, instance, window, gpu_error, device_lost, surface, config, queue, device, stats: [0.0; 4], headless: false, integrated,
+            psim_ub, pbuf, bg_psim, phead: 0, p_vol, bg_vol_a, bg_vol_b, vol_acc, fluid, fluid_t, ocean, wake, shore, p_shore_cover, smoke_until: 0.0, parts_until: 0.0, now: 0.0, black, targets, cloud_flip: 0, cloud_hist_ok: false, clouds: true, cloud_shadows: true, vendor: info.vendor, cshadow, lut_bake, lut_haze: 1.0, taa_flip: 0, taa_hist_ok: false, up, gpu: info.clone(), meshes: Vec::new(), egui, instance, window, gpu_error, device_lost, surface, config,
+            #[cfg(any(windows, target_os = "linux"))] xr,
+            #[cfg(any(windows, target_os = "linux"))] xr_error,
+            #[cfg(any(windows, target_os = "linux"))] xr_eye: None,
+            p_xr_blit,
+            #[cfg(any(windows, target_os = "linux"))] xr_cs: [[0.0; 4]; 2 * CS_MAP],
+            queue, device, stats: [0.0; 4], headless: false, occluded: false, scripted: false, integrated, low_vram, fg: None, fg_plan, fg_err: None, out_of_memory: Default::default(),
         })
     }
 
     /// Takes the latest uncaptured GPU or device-lost error message, if any.
     pub fn take_gpu_error(&self) -> Option<String> {
         self.gpu_error.lock().take()
+    }
+
+    pub fn vr_status(&self) -> Option<String> {
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            if let Some(error) = &self.xr_error { return Some(format!("OpenXR unavailable: {error}")); }
+            if let Some(xr) = &self.xr { return Some(xr.status_text()); }
+            return None;
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        { Some("OpenXR headset VR is supported on Linux (Vulkan) and Windows (D3D12)".to_string()) }
+    }
+
+    pub fn xr_active(&self) -> bool {
+        #[cfg(any(windows, target_os = "linux"))]
+        { self.xr.as_ref().is_some_and(|x| !x.is_exiting()) }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        { false }
+    }
+
+    /// Waits for the headset's next frame (see `OpenXrRuntime::wait`): the
+    /// seconds to step the simulation by so it matches the headset's display
+    /// times, or `None` without a running VR session.
+    pub fn xr_wait(&mut self) -> Option<f64> {
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            let xr = self.xr.as_mut()?;
+            match xr.wait() {
+                Ok(dt) => dt,
+                Err(e) => {
+                    log::error!("OpenXR frame wait failed: {e}");
+                    self.xr_error = Some(e.to_string());
+                    None
+                }
+            }
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        { None }
+    }
+
+    /// Settings › VR, as far as drawing and the headset go.
+    pub fn set_vr_prefs(&mut self, p: &crate::vr::VrPrefs) {
+        self.vrx.menu_layer = p.menu_layer;
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some(xr) = self.xr.as_mut() {
+            xr.set_prefs(p.depth_layer, p.refresh_hz, p.haptics);
+        }
+    }
+
+    /// The refresh rates the headset can be set to (empty: the runtime decides).
+    pub fn xr_refresh_rates(&self) -> Vec<f32> {
+        #[cfg(any(windows, target_os = "linux"))]
+        { self.xr.as_ref().map(|x| x.refresh_rates().to_vec()).unwrap_or_default() }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        { Vec::new() }
+    }
+
+    /// The headset's frame time in seconds, while a VR session runs.
+    pub fn xr_period(&self) -> Option<f64> {
+        #[cfg(any(windows, target_os = "linux"))]
+        { self.xr.as_ref().and_then(|x| x.period()) }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        { None }
+    }
+
+    /// Whether the runtime takes each eye's depth.
+    pub fn xr_has_depth_layer(&self) -> bool {
+        #[cfg(any(windows, target_os = "linux"))]
+        { self.xr.as_ref().is_some_and(|x| x.has_depth_layer()) }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        { false }
+    }
+
+    /// The headset is worn and no system menu covers the game.
+    pub fn xr_focused(&self) -> bool {
+        #[cfg(any(windows, target_os = "linux"))]
+        { self.xr.as_ref().is_some_and(|x| x.focused()) }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        { false }
+    }
+
+    pub fn xr_head_pose(&self) -> Option<(glam::Vec3, glam::Quat)> {
+        #[cfg(any(windows, target_os = "linux"))]
+        { self.xr.as_ref()?.head_pose() }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        { None }
+    }
+
+    pub fn xr_hands(&self) -> [crate::vr::XrHandState; 2] {
+        #[cfg(any(windows, target_os = "linux"))]
+        { self.xr.as_ref().map(|x| x.hands()).unwrap_or_default() }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        { [crate::vr::XrHandState::default(); 2] }
+    }
+
+    pub fn xr_apply_haptic(&self, hand: usize, amplitude: f32, frequency: f32, duration_ns: i64) {
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some(xr) = &self.xr {
+            xr.apply_haptic(hand, amplitude, frequency, duration_ns);
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        { let _ = (hand, amplitude, frequency, duration_ns); }
+    }
+
+    pub fn xr_stop_haptic(&self, hand: usize) {
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some(xr) = &self.xr {
+            xr.stop_haptic(hand);
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        { let _ = hand; }
+    }
+
+    pub fn recenter_vr(&mut self) {
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some(xr) = self.xr.as_mut() {
+            xr.recenter();
+        }
+    }
+
+    fn target_out_size(&self) -> (u32, u32) {
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some(xr) = &self.xr {
+            let e = xr.extent();
+            return (e[0].max(1), e[1].max(1));
+        }
+        (self.config.width.max(1), self.config.height.max(1))
     }
 
     /// True if the GPU device was lost.
@@ -2970,15 +4019,14 @@ impl Renderer {
 
     #[allow(clippy::too_many_arguments)]
     fn make_targets(
-        d: &wgpu::Device, config: &wgpu::SurfaceConfiguration, (w, h): (u32, u32), l_dres: &wgpu::BindGroupLayout, l_ao: &wgpu::BindGroupLayout, l_hiz: &wgpu::BindGroupLayout,
+        d: &wgpu::Device, config: &wgpu::SurfaceConfiguration, (ow, oh): (u32, u32), (w, h): (u32, u32), l_dres: &wgpu::BindGroupLayout, l_ao: &wgpu::BindGroupLayout, l_hiz: &wgpu::BindGroupLayout,
         l_comp_cls: &wgpu::BindGroupLayout, l_comp_main: &wgpu::BindGroupLayout, l_comp_edge: &wgpu::BindGroupLayout, l_comp_globe: &wgpu::BindGroupLayout,
         ap_l: &wgpu::TextureView, ap_t: &wgpu::TextureView, cloud_refl: &wgpu::TextureView,
         l_cloud: &wgpu::BindGroupLayout, l_cloud_storm: &wgpu::BindGroupLayout, l_cloud_rain: &wgpu::BindGroupLayout, l_cloud_apply: &wgpu::BindGroupLayout, l_cloud_temporal: &wgpu::BindGroupLayout,
         l_post: &wgpu::BindGroupLayout, l_pdraw: &wgpu::BindGroupLayout, l_glass: &wgpu::BindGroupLayout, psim_ub: &wgpu::Buffer, pbuf: &wgpu::Buffer, black: &wgpu::TextureView,
     ) -> Targets {
         // Everything is drawn at the render resolution (w, h); the tonemap
-        // scales it to the window's, where the UI goes on top.
-        let (ow, oh) = (config.width, config.height);
+        // scales it to the output target (ow, oh) (window or OpenXR eye).
         let rt = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
         let ms = |label: &str, f| view(&make_tex_ms(d, label, w, h, 1, 1, f, rt, msaa()));
         let amb = view(&make_tex(d, "amb", w, h, 1, 1, AMB, rt));
@@ -3053,23 +4101,77 @@ impl Renderer {
         }
     }
 
+    fn make_vr_ui_target(
+        d: &wgpu::Device,
+        fmt: wgpu::TextureFormat,
+        w: u32,
+        h: u32,
+        layout: &wgpu::BindGroupLayout,
+        ub: &wgpu::Buffer,
+        sampler: &wgpu::Sampler,
+    ) -> (wgpu::Texture, wgpu::TextureView, wgpu::BindGroup) {
+        let tex = d.create_texture(&wgpu::TextureDescriptor {
+            label: Some("vr ui offscreen"),
+            size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: fmt,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&Default::default());
+        let bg = d.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("vr ui bg"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: ub.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(sampler) },
+            ],
+        });
+        (tex, view, bg)
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    fn ensure_vr_ui_target(&mut self, w: u32, h: u32) {
+        let w = w.max(1);
+        let h = h.max(1);
+        if self.vr_ui_size == [w, h] {
+            return;
+        }
+        let fmt = out_format(&self.config);
+        let (tex, view, bg) = Self::make_vr_ui_target(&self.device, fmt, w, h, &self.l_vr_ui, &self.vr_ov_ub, &self.s_vr_ui);
+        self.vr_ui_tex = tex;
+        self.vr_ui_view = view;
+        self.bg_vr_ui = bg;
+        self.vr_ui_size = [w, h];
+    }
+
     pub fn resize(&mut self, w: u32, h: u32) {
         if w == 0 || h == 0 || (w == self.config.width && h == self.config.height) {
             return;
         }
         self.config.width = w;
         self.config.height = h;
-        self.surface.configure(&self.device, &self.config);
-        self.cshadow.ok = false;
-        self.remake_targets();
+        if self.fg.is_none() {
+            self.surface.configure(&self.device, &self.config);
+        }
+        // When an OpenXR headset owns the render targets, resizing the desktop
+        // mirror window does not change per-eye render dimensions.
+        if !self.xr_active() {
+            self.cshadow.ok = false;
+            self.remake_targets();
+        }
     }
 
-    /// The size everything is drawn at before the tonemap: the window's
-    /// scaled by the render resolution setting.
+    /// The size everything is drawn at before the tonemap: the output target's
+    /// (window or OpenXR eye) scaled by the render resolution setting.
     pub fn render_size(&self) -> (u32, u32) {
         let max = self.device.limits().max_texture_dimension_2d;
         let s = |v: u32| ((v as f32 * self.scale).round() as u32).clamp(1, max);
-        (s(self.config.width), s(self.config.height))
+        let (ow, oh) = self.target_out_size();
+        (s(ow), s(oh))
     }
 
     /// Side of the part of its shadow map layer the aircraft's shadow uses.
@@ -3080,8 +4182,9 @@ impl Renderer {
     fn remake_targets(&mut self) {
         self.cloud_hist_ok = false;
         self.taa_hist_ok = false;
+        let out = self.target_out_size();
         let (w, h) = self.render_size();
-        self.targets = Self::make_targets(&self.device, &self.config, (w, h), &self.l_dres, &self.l_ao, &self.l_hiz, &self.l_comp_cls, &self.l_comp_main, &self.l_comp_edge, &self.l_comp_globe, &self.ap_l, &self.ap_t, &self.cloud_refl, &self.l_cloud, &self.l_cloud_storm, &self.l_cloud_rain, &self.l_cloud_apply, &self.l_cloud_temporal, &self.l_post, &self.l_pdraw, &self.l_glass, &self.psim_ub, &self.pbuf, &self.black);
+        self.targets = Self::make_targets(&self.device, &self.config, out, (w, h), &self.l_dres, &self.l_ao, &self.l_hiz, &self.l_comp_cls, &self.l_comp_main, &self.l_comp_edge, &self.l_comp_globe, &self.ap_l, &self.ap_t, &self.cloud_refl, &self.l_cloud, &self.l_cloud_storm, &self.l_cloud_rain, &self.l_cloud_apply, &self.l_cloud_temporal, &self.l_post, &self.l_pdraw, &self.l_glass, &self.psim_ub, &self.pbuf, &self.black);
         self.fluid_t = self.fluid.draw_targets(&self.device, &self.targets.depth, w, h);
         self.rebuild_upscale();
     }
@@ -3091,7 +4194,7 @@ impl Renderer {
         let t = &self.targets;
         let i = crate::upscale::Inputs {
             render: (t.hdr_tex.width(), t.hdr_tex.height()),
-            display: (self.config.width, self.config.height),
+            display: self.target_out_size(),
             hdr: &t.hdr,
             taa: [&t.taa[0], &t.taa[1]],
             depth: &t.depth,
@@ -3148,20 +4251,108 @@ impl Renderer {
     /// A new sun shadow map of this side (texels).
     pub fn set_shadow_res(&mut self, res: u32) {
         let res = res.clamp(256, self.device.limits().max_texture_dimension_2d);
+        // ultra's map alone is about 600 mb.
+        let res = if self.low_vram { res.min(LOW_VRAM_SHADOW) } else { res };
         if res != self.shadow_res {
             let (all, layers) = make_shadow(&self.device, res);
             self.bg0 = self.bg0_src.make(&self.device, &all);
+            self.shadow_all = all;
             self.shadow = layers;
             self.shadow_res = res;
         }
     }
 
+    /// Allocates the photo mask at full size and makes the bind groups that read it again.
+    fn grow_photo_mask(&mut self) {
+        let rt = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+        self.photo_mask = view(&make_tex(&self.device, "photo mask", PHOTO_MASK, PHOTO_MASK, 1, 1, PHOTO_MASK_FMT, rt));
+        self.bg0_src.mask = self.photo_mask.clone();
+        self.bg0 = self.bg0_src.make(&self.device, &self.shadow_all);
+        self.bg0_shadow = self.bg0_src.make_shadow_pass(&self.device);
+        self.photo_mask_big = true;
+        self.photo_mask_dirty = true;
+    }
+
     pub fn set_vsync(&mut self, on: bool) {
-        let mode = if on { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
+        let mode = if on && !self.xr_active() { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
         if self.config.present_mode != mode {
             self.config.present_mode = mode;
-            self.surface.configure(&self.device, &self.config);
+            self.configure_out();
         }
+    }
+
+    /// remakes whatever shows the frames for the window's size and vsync: amd's
+    /// swapchain while frame generation runs, wgpu's surface otherwise.
+    fn configure_out(&mut self) {
+        let vsync = self.config.present_mode == wgpu::PresentMode::AutoVsync;
+        match self.fg.as_mut().map(|fg| fg.resize(&self.device, (self.config.width, self.config.height), out_format(&self.config), vsync)) {
+            Some(Err(e)) => self.fg_fail(e),
+            Some(Ok(())) => {}
+            None => self.surface.configure(&self.device, &self.config),
+        }
+    }
+
+    /// turns amd's frame generation on or off (graphics settings).
+    pub fn set_framegen(&mut self, on: bool) {
+        if on == self.fg.is_some() || self.headless {
+            if !on {
+                self.fg_err = None;
+            }
+            return;
+        }
+        if !on {
+            self.fg = None;
+            self.fg_err = None;
+            self.surface.configure(&self.device, &self.config);
+            self.up.want_motion = false;
+            self.rebuild_upscale();
+            return;
+        }
+        let Some(plan) = self.fg_plan else {
+            self.fg_err = Some(if crate::framegen::state() == crate::fsr4::State::Installed {
+                if self.gpu.backend != wgpu::Backend::Vulkan { format!("the game is drawing with {:?}; frame generation needs Vulkan", self.gpu.backend) } else { "restart the game to set the GPU up for it".into() }
+            } else {
+                "AMD's runtime is not downloaded".into()
+            });
+            return;
+        };
+        // a fresh surface holds no swapchain of wgpu's, so amd's can be made on it.
+        let _ = self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+        match self.instance.create_surface(self.window.clone()) {
+            Ok(sf) => self.surface = sf,
+            Err(e) => {
+                self.fg_err = Some(e.to_string());
+                return;
+            }
+        }
+        let vsync = self.config.present_mode == wgpu::PresentMode::AutoVsync;
+        match crate::framegen::FrameGen::new(&self.device, &self.surface, &plan, (self.config.width, self.config.height), out_format(&self.config), vsync) {
+            Ok(fg) => {
+                self.fg = Some(fg);
+                self.fg_err = None;
+                self.up.want_motion = true;
+                self.rebuild_upscale();
+            }
+            Err(e) => {
+                log::warn!("AMD frame generation: {e}");
+                self.fg_err = Some(e);
+                self.surface.configure(&self.device, &self.config);
+            }
+        }
+    }
+
+    /// frame generation failed mid-flight: back to wgpu's own swapchain.
+    fn fg_fail(&mut self, e: String) {
+        log::warn!("AMD frame generation stopped: {e}");
+        self.fg = None;
+        self.fg_err = Some(e);
+        let _ = self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+        if let Ok(sf) = self.instance.create_surface(self.window.clone()) {
+            self.surface = sf;
+        }
+        self.surface.configure(&self.device, &self.config);
+        self.up.want_motion = false;
+        self.rebuild_upscale();
     }
 
     /// A new cloud map for the start screen's globe (globeclouds.rs: W x H bytes).
@@ -3178,9 +4369,73 @@ impl Renderer {
         );
     }
 
-    pub fn upload_tile(&self, t: &crate::sources::TileData) -> TileGpu {
+    /// runs a streaming upload in error scopes: none when the gpu had no room for it
+    /// (a full 4 GB card on high settings), instead of a panic on the invalid buffer.
+    fn guarded<T>(&self, what: &str, f: impl FnOnce() -> T) -> Option<T> {
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let val = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let t = f();
+        let v = pollster::block_on(val.pop());
+        let o = pollster::block_on(oom.pop());
+        match o.or(v) {
+            Some(e) => {
+                log::warn!("gpu memory full, {what} dropped: {e}");
+                self.out_of_memory.store(true, std::sync::atomic::Ordering::Relaxed);
+                None
+            }
+            None => Some(t),
+        }
+    }
+
+    /// the gpu memory this process uses and the budget the os gives it, in bytes
+    /// (VK_EXT_memory_budget, device local heaps). none off vulkan or without it.
+    pub fn vram(&self) -> Option<(u64, u64)> {
+        vram_of(&self.device)
+    }
+
+    /// gpu memory by resource label, biggest first, for FABLE_VRAM_REPORT=1.
+    pub fn vram_report(&self) -> Option<String> {
+        let rep = self.device.generate_allocator_report()?;
+        let mut by: std::collections::HashMap<String, (u64, u32)> = std::collections::HashMap::new();
+        for a in &rep.allocations {
+            let k: String = if a.name.is_empty() { "(unlabelled)".into() } else { a.name.chars().map(|c| if c.is_ascii_digit() { '#' } else { c }).collect() };
+            let e = by.entry(k).or_default();
+            e.0 += a.size;
+            e.1 += 1;
+        }
+        let mut v: Vec<_> = by.into_iter().collect();
+        v.sort_by(|a, b| b.1.0.cmp(&a.1.0));
+        let top: Vec<String> = v.iter().take(25).map(|(k, (s, n))| format!("{k} {} MB x{n}", s >> 20)).collect();
+        Some(format!("allocated {} MB in {} blocks of {} MB reserved: {}", rep.total_allocated_bytes >> 20, rep.blocks.len(), rep.total_reserved_bytes >> 20, top.join(", ")))
+    }
+
+    /// whether an upload failed for want of gpu memory since the last call.
+    pub fn take_out_of_memory(&self) -> bool {
+        self.out_of_memory.swap(false, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// a buffer holding `data`, written through the queue so a failed allocation cannot panic.
+    fn buffer_with(&self, label: Option<&str>, data: &[u8], usage: wgpu::BufferUsages) -> wgpu::Buffer {
+        let b = self.device.create_buffer(&wgpu::BufferDescriptor { label, size: (data.len().max(64) as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT), usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        if !data.is_empty() {
+            let n = data.len() / 4 * 4;
+            self.queue.write_buffer(&b, 0, &data[..n]);
+            if n < data.len() {
+                let mut tail = [0u8; 4];
+                tail[..data.len() - n].copy_from_slice(&data[n..]);
+                self.queue.write_buffer(&b, n as u64, &tail);
+            }
+        }
+        b
+    }
+
+    pub fn upload_tile(&self, t: &crate::sources::TileData) -> Option<TileGpu> {
+        self.guarded("terrain tile", || self.upload_tile_inner(t))
+    }
+
+    fn upload_tile_inner(&self, t: &crate::sources::TileData) -> TileGpu {
         let d = &self.device;
-        let vbuf = d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&t.verts), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE });
+        let vbuf = self.buffer_with(Some("terrain verts"), bytemuck::cast_slice(&t.verts), wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE);
         let img = upload_mips(d, &self.queue, "imagery", t.img_size, wgpu::TextureFormat::Rgba8UnormSrgb, 4, &t.imagery);
         let mask = upload_mips(d, &self.queue, "mask", crate::sources::MASK as u32, wgpu::TextureFormat::Rgba8Unorm, 4, &t.mask);
         let lights = upload_mips(d, &self.queue, "lights", crate::sources::MASK as u32, wgpu::TextureFormat::R8Unorm, 1, &t.lights);
@@ -3191,7 +4446,7 @@ impl Renderer {
             if p[0] > 0 { wet = true; }
             if p[0] <= 127 { all_water = false; }
         }
-        TileGpu { vbuf, bind, radius: t.radius as f32, wet, all_water }
+        TileGpu { vbuf, bind, bytes: tile_bytes(t), radius: t.radius as f32, wet, all_water }
     }
 
     /// Create a building tile's GPU objects. The geometry buffers start out
@@ -3202,10 +4457,14 @@ impl Renderer {
     /// frame with `fill_buffer`, matching `BuildGpu::targets` to
     /// `building_payload`.
     /// A photorealistic 3D tile: its mesh and its texture (with its mips).
-    pub fn upload_photo(&self, m: &crate::tiles3d::MeshData) -> PhotoGpu {
+    pub fn upload_photo(&self, m: &crate::tiles3d::MeshData) -> Option<PhotoGpu> {
+        self.guarded("3d tile", || self.upload_photo_inner(m))
+    }
+
+    fn upload_photo_inner(&self, m: &crate::tiles3d::MeshData) -> PhotoGpu {
         let d = &self.device;
-        let vbuf = d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("photo"), contents: bytemuck::cast_slice(&m.verts), usage: wgpu::BufferUsages::VERTEX });
-        let ibuf = d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("photo idx"), contents: bytemuck::cast_slice(&m.idx), usage: wgpu::BufferUsages::INDEX });
+        let vbuf = self.buffer_with(Some("photo"), bytemuck::cast_slice(&m.verts), wgpu::BufferUsages::VERTEX);
+        let ibuf = self.buffer_with(Some("photo idx"), bytemuck::cast_slice(&m.idx), wgpu::BufferUsages::INDEX);
         let (w, h) = (m.mips[0].0, m.mips[0].1);
         let t = make_tex(d, "photo", w, h, 1, m.mips.len() as u32, wgpu::TextureFormat::Rgba8UnormSrgb, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
         for (i, (mw, mh, px)) in m.mips.iter().enumerate() {
@@ -3235,21 +4494,28 @@ impl Renderer {
         self.queue.write_buffer(&s.vbuf, (first * std::mem::size_of::<SkinVertex>()) as u64, bytemuck::cast_slice(verts));
     }
 
-    pub fn upload_buildings(&self, b: &crate::buildings::BuildingData) -> BuildGpu {
+    pub fn upload_buildings(&self, b: &crate::buildings::BuildingData) -> Option<BuildGpu> {
+        self.guarded("building tile", || self.upload_buildings_inner(b))
+    }
+
+    fn upload_buildings_inner(&self, b: &crate::buildings::BuildingData) -> BuildGpu {
         let d = &self.device;
-        let buf = |data: &[u8], usage| d.create_buffer(&wgpu::BufferDescriptor { label: None, size: (data.len().max(64) as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT), usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        let vbuf = buf(bytemuck::cast_slice(&b.verts), wgpu::BufferUsages::VERTEX);
-        let ibuf = buf(bytemuck::cast_slice(&b.indices), wgpu::BufferUsages::INDEX);
+        let buf = |data: &[u8], usage, label| d.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: (data.len().max(64) as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT), usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let vbuf = buf(bytemuck::cast_slice(&b.verts), wgpu::BufferUsages::VERTEX, "building verts");
+        let ibuf = buf(bytemuck::cast_slice(&b.indices), wgpu::BufferUsages::INDEX, "building idx");
         let atlas = upload_mips(d, &self.queue, "atlas", b.atlas_size, wgpu::TextureFormat::Rgba8UnormSrgb, 4, &b.atlas);
         let bind = d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.l_build, entries: &[buf_res(0, &self.build_ub, 64), tex_res(1, &atlas)] });
-        let road = (!b.road_idx.is_empty()).then(|| (buf(bytemuck::cast_slice(&b.road_verts), wgpu::BufferUsages::VERTEX), buf(bytemuck::cast_slice(&b.road_idx), wgpu::BufferUsages::INDEX), b.road_idx.len() as u32));
-        let trees = (!b.trees.is_empty()).then(|| buf(bytemuck::cast_slice(&b.trees), wgpu::BufferUsages::VERTEX));
+        let road = (!b.road_idx.is_empty()).then(|| (buf(bytemuck::cast_slice(&b.road_verts), wgpu::BufferUsages::VERTEX, "road verts"), buf(bytemuck::cast_slice(&b.road_idx), wgpu::BufferUsages::INDEX, "road idx"), b.road_idx.len() as u32));
+        let trees = (!b.trees.is_empty()).then(|| buf(bytemuck::cast_slice(&b.trees), wgpu::BufferUsages::VERTEX, "tile trees"));
         BuildGpu { vbuf, ibuf, n_main: b.n_main, n_det: b.n_det, n_far: b.n_far, cell_end: b.cell_end.clone(), cell_bound: b.cell_bound.clone(), bind, road, trees }
     }
 
-    pub fn upload_field(&self, m: &crate::airfield::FieldMesh) -> FieldGpu {
-        let d = &self.device;
-        let init = |data: &[u8], usage| d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("airfield"), contents: if data.is_empty() { &[0u8; 64] } else { data }, usage });
+    pub fn upload_field(&self, m: &crate::airfield::FieldMesh) -> Option<FieldGpu> {
+        self.guarded("airfield", || self.upload_field_inner(m))
+    }
+
+    fn upload_field_inner(&self, m: &crate::airfield::FieldMesh) -> FieldGpu {
+        let init = |data: &[u8], usage| self.buffer_with(Some("airfield"), data, usage);
         FieldGpu {
             vbuf: init(bytemuck::cast_slice(&m.verts), wgpu::BufferUsages::VERTEX),
             ibuf: init(bytemuck::cast_slice(&m.idx), wgpu::BufferUsages::INDEX),
@@ -3276,8 +4542,8 @@ impl Renderer {
         }
         let d = &self.device;
         MeshLib {
-            vbuf: d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&v), usage: wgpu::BufferUsages::VERTEX }),
-            ibuf: d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&i), usage: wgpu::BufferUsages::INDEX }),
+            vbuf: d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("mesh lib verts"), contents: bytemuck::cast_slice(&v), usage: wgpu::BufferUsages::VERTEX }),
+            ibuf: d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("mesh lib idx"), contents: bytemuck::cast_slice(&i), usage: wgpu::BufferUsages::INDEX }),
             ranges,
         }
     }
@@ -3293,6 +4559,64 @@ impl Renderer {
     /// Models for instanced solids (cars, rubble, rocks).
     pub fn set_inst_meshes(&mut self, meshes: &[(Vec<MeshVertex>, Vec<u32>)]) {
         self.inst_lib = Some(self.mesh_lib(meshes));
+    }
+
+    /// The hand-made airport scenery (scenery.rs): every pack's meshes in one
+    /// library (in pack order, as `Pack::mesh_base` counts them), their
+    /// materials and texture layers.
+    pub fn set_scenery(&mut self, packs: &[crate::scenery::Pack]) {
+        if let Some((lib, bg)) = self.scenery_set(&packs.iter().collect::<Vec<_>>()) {
+            (self.scenery_lib, self.bg_scenery) = (Some(lib), Some(bg));
+        }
+    }
+
+    /// The people in the balloon baskets (balloons.rs): a pack of their own,
+    /// drawn as the scenery is, with its own (larger) pictures.
+    pub fn set_people(&mut self, pack: &crate::scenery::Pack) {
+        if let Some((lib, bg)) = self.scenery_set(&[pack]) {
+            (self.people_lib, self.bg_people) = (Some(lib), Some(bg));
+        }
+    }
+
+    fn scenery_set(&self, packs: &[&crate::scenery::Pack]) -> Option<(MeshLib, wgpu::BindGroup)> {
+        let mut meshes = Vec::new();
+        let mut mats: Vec<crate::scenery::SceneryMat> = Vec::new();
+        let size = packs.iter().map(|p| p.tex_size).max().unwrap_or(1).max(1);
+        let (mut base, mut nrm): (Vec<Vec<u8>>, Vec<Vec<u8>>) = (Vec::new(), Vec::new());
+        for p in packs {
+            let (mat0, layer0) = (mats.len() as u32, base.len() as f32);
+            for (b, n) in &p.layers {
+                let fit = |px: &Vec<u8>| if p.tex_size == size { px.clone() } else { image::imageops::resize(&image::RgbaImage::from_raw(p.tex_size, p.tex_size, px.clone()).unwrap(), size, size, image::imageops::FilterType::Triangle).into_raw() };
+                base.push(fit(b));
+                nrm.push(fit(n));
+            }
+            mats.extend(p.mats.iter().map(|m| {
+                let mut m = *m;
+                if m.p[3] >= 0.0 {
+                    m.p[3] += layer0;
+                }
+                m
+            }));
+            for m in &p.meshes {
+                let verts = m.verts.iter().map(|v| crate::scenery::SceneryVertex { mat: v.mat + mat0, ..*v }).collect::<Vec<_>>();
+                meshes.push((verts, m.idx.clone()));
+            }
+        }
+        if meshes.is_empty() {
+            return None;
+        }
+        assert!(mats.len() <= SC_MATS, "scenery: {} materials, the shader holds {SC_MATS}", mats.len());
+        if base.is_empty() {
+            base.push(vec![255; (size * size * 4) as usize]);
+            nrm.push([128u8, 128, 200, 0].repeat((size * size) as usize));
+        }
+        mats.resize(SC_MATS, crate::scenery::SceneryMat::zeroed());
+        let d = &self.device;
+        let ub = d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("scenery materials"), contents: bytemuck::cast_slice(&mats), usage: wgpu::BufferUsages::UNIFORM });
+        let tb = layer_texture(d, &self.queue, "scenery base", size, &base, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let tn = layer_texture(d, &self.queue, "scenery normal", size, &nrm, wgpu::TextureFormat::Rgba8Unorm);
+        let bg = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("scenery"), layout: &self.l_scenery, entries: &[buf_res(0, &ub, SC_MATS as u64 * 64), tex_res(1, &tb), tex_res(2, &tn)] });
+        Some((self.mesh_lib(&meshes), bg))
     }
 
     /// The paint of the aircraft being flown (none: `None`): only its pictures are on the GPU.
@@ -3351,16 +4675,24 @@ impl Renderer {
         use std::sync::atomic::Ordering::Relaxed;
         let _ = FAST_STATE.compare_exchange(0, 1, Relaxed, Relaxed);
         FAST_STEPS.store(0, Relaxed);
+        // (cut, solid and the prepass; a failed spawn drops it, uncounting them)
+        let mut job = CompileJob::queue(3);
         let spawned = std::thread::Builder::new().name("obj shader".into()).stack_size(16 << 20).spawn(move || {
             let t = std::time::Instant::now();
             let f = {
                 let _big = BIG_COMPILE.lock().unwrap_or_else(|e| e.into_inner());
+                job.begin();
                 let m = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("plane fast"), source: wgpu::ShaderSource::Wgsl(specialise(&src, kind).into()) });
-                let cut = obj_pipeline(&d, &pl, &m, true);
+                let cut = obj_pipeline(&d, &pl, &m, ObjPass::Cut);
+                job.step();
                 FAST_STEPS.store(1, Relaxed);
-                let solid = obj_pipeline(&d, &pl, &m, false);
+                let solid = obj_pipeline(&d, &pl, &m, ObjPass::Solid);
+                job.step();
                 FAST_STEPS.store(2, Relaxed);
-                ObjFast { kind, cut, solid }
+                // (a trivial fragment shader: quick next to the two above)
+                let pre = obj_pipeline(&d, &pl, &m, ObjPass::Pre);
+                job.step();
+                ObjFast { kind, cut, solid, pre }
             };
             FAST_STATE.store(2, Relaxed);
             log::info!("aircraft shader for kind {kind} ready in {:.1} s", t.elapsed().as_secs_f64());
@@ -3392,14 +4724,86 @@ impl Renderer {
     pub fn aircraft_prep(&self) -> Option<AircraftPrep> {
         self.obj_wait.map(|w| w.1)
     }
+    /// The aircraft shaders being compiled in the background (cold driver
+    /// cache: they can stall frames meanwhile), from when the first takes the
+    /// compile lock until every one queued is built. None otherwise.
+    pub fn shader_progress(&self) -> Option<ShaderProgress> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let since = (*COMPILE_SINCE.lock().unwrap_or_else(|e| e.into_inner()))?;
+        let left = COMPILE_LEFT.load(SeqCst);
+        if left == 0 {
+            return None;
+        }
+        let done = COMPILE_DONE.load(SeqCst);
+        Some(ShaderProgress { done, total: done + left, secs: since.elapsed().as_secs_f64() })
+    }
+    /// Which glass objects are on screen, and the pixels the copy of the scene
+    /// behind them needs (x0, y0, x1, y1). The whole frame when a window wraps
+    /// round the camera (the cockpit) or rain on it bends far views into its drops.
+    fn glass_cover(&self, f: &Frame, n: usize, w: u32, h: u32) -> (Vec<bool>, [u32; 4]) {
+        let vp = glam::Mat4::from_cols_array_2d(&f.g.view_proj);
+        let mut on = vec![false; n];
+        let (mut lo, mut hi) = (glam::Vec2::splat(f32::MAX), glam::Vec2::splat(f32::MIN));
+        let mut whole = f.g.start[1] > 0.0 || f.g.start[2] > 0.002;
+        for (i, o) in f.objs.iter().take(n).enumerate() {
+            let Some(m) = self.meshes.get(o.mesh).filter(|m| o.glass && m.n_idx > 0) else { continue };
+            let mvp = vp * o.model;
+            let (mut a, mut b, mut behind) = (glam::Vec2::splat(f32::MAX), glam::Vec2::splat(f32::MIN), false);
+            for k in 0..8 {
+                let c = glam::Vec3::new(if k & 1 == 0 { m.lo.x } else { m.hi.x }, if k & 2 == 0 { m.lo.y } else { m.hi.y }, if k & 4 == 0 { m.lo.z } else { m.hi.z });
+                let q = mvp * c.extend(1.0);
+                if q.w <= 1e-3 {
+                    behind = true;
+                    break;
+                }
+                let p = glam::Vec2::new(q.x, q.y) / q.w;
+                a = a.min(p);
+                b = b.max(p);
+            }
+            if behind {
+                on[i] = true;
+                whole = true;
+                continue;
+            }
+            if b.x < -1.0 || a.x > 1.0 || b.y < -1.0 || a.y > 1.0 {
+                continue;
+            }
+            on[i] = true;
+            lo = lo.min(a);
+            hi = hi.max(b);
+        }
+        if whole || lo.x > hi.x {
+            return (on, [0, 0, w, h]);
+        }
+        // room for what the glass bends in from beside it.
+        let pad = 0.04 * w.max(h) as f32 + 8.0;
+        let px = |x: f32, top: u32| (x.clamp(0.0, top as f32)) as u32;
+        let x0 = px((lo.x * 0.5 + 0.5) * w as f32 - pad, w);
+        let x1 = px((hi.x * 0.5 + 0.5) * w as f32 + pad + 1.0, w);
+        let y0 = px((0.5 - hi.y * 0.5) * h as f32 - pad, h);
+        let y1 = px((0.5 - lo.y * 0.5) * h as f32 + pad + 1.0, h);
+        if x1 <= x0 || y1 <= y0 {
+            return (vec![false; n], [0, 0, w, h]);
+        }
+        (on, [x0, y0, x1, y1])
+    }
+
     fn mesh_gpu(&self, verts: &[PartVertex], idx: &[u32], bind: Option<std::sync::Arc<wgpu::BindGroup>>) -> MeshGpu {
         // an empty piece, a hinge others hang from, still gets a buffer.
         let pad = [PartVertex::zeroed()];
         let verts = if verts.is_empty() { &pad[..] } else { verts };
         let (idx, n_main) = split_instruments(verts, idx);
-        let vbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(verts), usage: wgpu::BufferUsages::VERTEX });
-        let ibuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(if idx.is_empty() { &[0u32][..] } else { &idx }), usage: wgpu::BufferUsages::INDEX });
-        MeshGpu { vbuf, ibuf, n_idx: idx.len() as u32, n_main, bind }
+        let vbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("part verts"), contents: bytemuck::cast_slice(verts), usage: wgpu::BufferUsages::VERTEX });
+        let ibuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("part idx"), contents: bytemuck::cast_slice(if idx.is_empty() { &[0u32][..] } else { &idx }), usage: wgpu::BufferUsages::INDEX });
+        let (mut lo, mut hi) = (glam::Vec3::splat(f32::MAX), glam::Vec3::splat(f32::MIN));
+        for v in verts.iter().map(|v| glam::Vec3::from(v.pos)).filter(|p| p.is_finite()) {
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+        if lo.x > hi.x {
+            (lo, hi) = (glam::Vec3::ZERO, glam::Vec3::ZERO);
+        }
+        MeshGpu { vbuf, ibuf, n_idx: idx.len() as u32, n_main, bind, lo, hi }
     }
 
     /// Append particles to the ring buffer (oldest are overwritten).
@@ -3435,6 +4839,222 @@ impl Renderer {
     }
 
     pub fn render(&mut self, mut f: Frame) {
+        #[cfg(any(windows, target_os = "linux"))]
+        if self.xr.is_some() {
+            let begin = self.xr.as_mut().and_then(|xr| match xr.poll_begin() {
+                Ok(frame) => frame,
+                Err(e) => {
+                    self.xr_error = Some(e.to_string());
+                    log::error!("OpenXR frame failed: {e}");
+                    let _ = xr.finish();
+                    None
+                }
+            });
+            if let Some(xr_frame) = begin {
+                let mut ui = f.egui.take();
+                let vr_globe = std::mem::take(&mut f.vr_globe);
+                let mut drew_vr = false;
+                self.vrx.layer_now = false;
+                if xr_frame.should_render && xr_frame.views.len() == 2 {
+                    self.vrx.vignette = f.vr_vignette;
+                    // Upload egui texture deltas once, and rasterize egui into the VR UI
+                    // offscreen texture once per frame whenever a 3D VR menu panel is shown.
+                    if let Some((_, delta, _)) = &mut ui {
+                        for (id, ds) in delta.set.drain() {
+                            for d in &ds {
+                                self.egui.update_texture(&self.device, &self.queue, id, d);
+                            }
+                        }
+                    }
+                    if f.vr_overlay.panel.is_some() {
+                        if let Some((jobs, _, ppp)) = &ui {
+                            self.ensure_vr_ui_target(self.config.width, self.config.height);
+                            let sd = egui_wgpu::ScreenDescriptor {
+                                size_in_pixels: self.vr_ui_size,
+                                pixels_per_point: *ppp,
+                            };
+                            let mut enc = self.device.create_command_encoder(&Default::default());
+                            self.egui.update_buffers(&self.device, &self.queue, &mut enc, jobs, &sd);
+                            {
+                                let mut rp = enc
+                                    .begin_render_pass(&pass_desc(&[Some(color_att(&self.vr_ui_view, true))], None))
+                                    .forget_lifetime();
+                                self.egui.render(&mut rp, jobs, &sd);
+                            }
+                            // Settings › VR › Sharp menus: the menu goes to the headset as its own
+                            // layer, sampled once by the compositor instead of drawn into each eye.
+                            if self.vrx.menu_layer {
+                                if let (Some(rel), Some(pipe)) = (f.vr_overlay.panel_rel, self.vrx.p_xr_blit_a.as_ref()) {
+                                    let size = self.vr_ui_size;
+                                    if let Some(view) = self.xr.as_mut().and_then(|xr| xr.ui_target(&self.device, size)) {
+                                        let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                                            label: Some("vr menu layer"),
+                                            layout: &self.l_post,
+                                            entries: &[
+                                                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&self.vr_ui_view) },
+                                                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.black) },
+                                                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.targets.depth) },
+                                            ],
+                                        });
+                                        {
+                                            let mut rp = enc.begin_render_pass(&pass_desc(&[Some(color_att(&view, true))], None));
+                                            rp.set_pipeline(pipe);
+                                            rp.set_bind_group(0, &self.bg0, &[]);
+                                            rp.set_bind_group(1, &bg, &[]);
+                                            rp.draw(0..3, 0..1);
+                                        }
+                                        let (right, up) = (rel.right.normalize_or(glam::Vec3::X), rel.up.normalize_or(glam::Vec3::Y));
+                                        let rot = glam::Quat::from_mat3(&glam::Mat3::from_cols(right, up, right.cross(up).normalize_or(glam::Vec3::Z)));
+                                        if let Some(xr) = self.xr.as_mut() {
+                                            xr.set_ui_quad(rel.center, rot, rel.half_w * 2.0, rel.half_h * 2.0);
+                                        }
+                                        self.vrx.layer_now = true;
+                                    }
+                                }
+                            }
+                            self.queue.submit([enc.finish()]);
+                        }
+                    }
+                    let base = f.xr_base.unwrap_or(crate::vr::XrViewBase {
+                        cockpit_rot: glam::Quat::IDENTITY,
+                        head_pos: glam::Vec3::ZERO,
+                    });
+                    let near = f.g.misc[0].max(0.01);
+                    let (out_w, out_h) = self.target_out_size();
+                    let render_h = self.render_size().1.max(1) as f32;
+                    for eye in 0..2 {
+                        let mut eye_frame = f.clone();
+                        eye_frame.egui = None;
+                        eye_frame.shot = None;
+                        let v = &xr_frame.views[eye];
+                        let eye_pos = glam::Vec3::new(v.pose.position.x, v.pose.position.y, v.pose.position.z);
+                        let eye_rot = glam::Quat::from_xyzw(v.pose.orientation.x, v.pose.orientation.y, v.pose.orientation.z, v.pose.orientation.w);
+                        let (vp, inv_vp) = crate::vr::eye_matrices(base, eye_pos, eye_rot, v.fov, near);
+                        let (ov_vp, _) = crate::vr::eye_matrices(base, eye_pos, eye_rot, v.fov, 0.05);
+                        let eye_world = base.cockpit_rot * (eye_pos - base.head_pos);
+                        self.vr_ov_eye = Some((ov_vp.to_cols_array_2d(), [eye_world.x, eye_world.y, eye_world.z, 1.0]));
+                        self.vrx.fov_tan = [v.fov.angle_left.tan(), v.fov.angle_right.tan(), v.fov.angle_down.tan(), v.fov.angle_up.tan()];
+                        self.vr_globe_eye = (!vr_globe.is_empty()).then(|| (vr_globe.project_for_eye(vp, out_w, out_h), vr_globe.pixels_per_point));
+                        eye_frame.g.view_proj = vp.to_cols_array_2d();
+                        eye_frame.g.inv_view_proj = inv_vp.to_cols_array_2d();
+                        eye_frame.g.misc[3] = (v.fov.angle_up.tan() - v.fov.angle_down.tan()).abs().max(1e-3) / render_h;
+                        eye_frame.g.taa[0] = 0.0;
+                        eye_frame.g.taa[1] = 0.0;
+                        eye_frame.g.taa[2] = 0.0;
+                        eye_frame.g.cam_delta[3] = 0.0;
+                        self.xr_eye = Some(eye);
+                        self.render_one(eye_frame);
+                    }
+                    self.vr_ov_eye = None;
+                    self.vr_globe_eye = None;
+                    drew_vr = true;
+                }
+                self.xr_eye = None;
+                if let Some(xr) = self.xr.as_mut() {
+                    if let Err(e) = xr.finish() {
+                        self.xr_error = Some(e.to_string());
+                        log::error!("OpenXR frame end failed: {e}");
+                    }
+                }
+                if drew_vr {
+                    self.present_xr_mirror(ui);
+                    return;
+                }
+                f.vr_globe = vr_globe;
+                f.egui = ui;
+            }
+        }
+        self.render_one(f);
+    }
+
+    /// Presents a live desktop mirror of the VR view with crisp 1:1 egui menus
+    /// on the monitor (un-vsynced so it never limits the headset refresh rate).
+    #[cfg(any(windows, target_os = "linux"))]
+    fn present_xr_mirror(&mut self, mut egui_in: Option<(Vec<egui::ClippedPrimitive>, egui::TexturesDelta, f32)>) {
+        if let Some((_, delta, _)) = &mut egui_in {
+            for (id, ds) in delta.set.drain() {
+                for d in &ds {
+                    self.egui.update_texture(&self.device, &self.queue, id, d);
+                }
+            }
+        }
+        // (a hidden window: nothing to show, and a present could wait for it forever)
+        if self.headless || self.is_device_lost() || self.occluded {
+            if let Some((_, delta, _)) = &mut egui_in {
+                for id in delta.free.drain() {
+                    self.egui.free_texture(&id);
+                }
+            }
+            return;
+        }
+        let frame = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => Some(t),
+            wgpu::CurrentSurfaceTexture::Outdated => {
+                self.surface.configure(&self.device, &self.config);
+                None
+            }
+            wgpu::CurrentSurfaceTexture::Lost => {
+                if let Ok(s) = self.instance.create_surface(self.window.clone()) {
+                    self.surface = s;
+                }
+                self.surface.configure(&self.device, &self.config);
+                None
+            }
+            _ => None,
+        };
+        let Some(frame) = frame else {
+            if let Some((_, delta, _)) = &mut egui_in {
+                for id in delta.free.drain() {
+                    self.egui.free_texture(&id);
+                }
+            }
+            return;
+        };
+        let sview = frame.texture.create_view(&Default::default());
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        {
+            let mut rp = enc.begin_render_pass(&pass_desc(&[Some(color_att(&sview, true))], None));
+            rp.set_pipeline(&self.p_blit);
+            rp.set_bind_group(0, &self.bg0, &[]);
+            rp.set_bind_group(1, &self.targets.bg_blit, &[]);
+            rp.draw(0..3, 0..1);
+        }
+        let egui_jobs = if direct_out(&self.config) {
+            egui_in.map(|(jobs, delta, ppp)| {
+                let sd = egui_wgpu::ScreenDescriptor { size_in_pixels: [self.config.width, self.config.height], pixels_per_point: ppp };
+                self.egui.update_buffers(&self.device, &self.queue, &mut enc, &jobs, &sd);
+                (jobs, delta, sd)
+            })
+        } else {
+            if let Some((_, mut delta, _)) = egui_in {
+                for id in delta.free.drain() {
+                    self.egui.free_texture(&id);
+                }
+            }
+            None
+        };
+        if let Some((jobs, _, sd)) = &egui_jobs {
+            let mut rp = enc.begin_render_pass(&pass_desc(&[Some(color_att(&sview, false))], None)).forget_lifetime();
+            self.egui.render(&mut rp, jobs, sd);
+        }
+        self.queue.submit([enc.finish()]);
+        self.queue.present(frame);
+        if let Some((_, mut delta, _)) = egui_jobs {
+            for id in delta.free.drain() {
+                self.egui.free_texture(&id);
+            }
+        }
+    }
+
+    fn render_one(&mut self, mut f: Frame) {
+        #[cfg(any(windows, target_os = "linux"))]
+        let in_xr = self.xr_eye.is_some();
+        #[cfg(not(any(windows, target_os = "linux")))]
+        let in_xr = false;
+        #[cfg(any(windows, target_os = "linux"))]
+        let second_eye = self.xr_eye == Some(1);
+        #[cfg(not(any(windows, target_os = "linux")))]
+        let second_eye = false;
         if self.up.stale {
             // (AMD's runtime failed last frame: FSR 3.1 takes over)
             self.rebuild_upscale();
@@ -3453,10 +5073,26 @@ impl Renderer {
                 }
             }
         }
+        if self.fg.as_ref().is_some_and(|fg| fg.stale || fg.size() != (self.config.width, self.config.height)) {
+            self.configure_out();
+        }
+        // a hidden window gets no frame callbacks, so a vsynced present would wait forever (wayland).
+        // (a headset's eyes do not go through the window: a minimised mirror must not blank them)
+        if self.occluded && !self.headless && !self.scripted && !in_xr {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            if let Some((_, delta, _)) = &mut f.egui {
+                for id in delta.free.drain() {
+                    self.egui.free_texture(&id);
+                }
+            }
+            return;
+        }
+        let fg_on = self.fg.is_some();
         let t_acq = std::time::Instant::now();
         // Headless: everything is drawn but nothing is shown, so no frame of the
         // window's is needed (and a hidden or locked screen does not stop it).
-        let frame = if self.headless {
+        // (amd's swapchain hands out its image at the end, in `FrameGen::present`)
+        let frame = if self.headless || in_xr || fg_on {
             None
         } else {
             match self.surface.get_current_texture() {
@@ -3481,7 +5117,7 @@ impl Renderer {
                 }
             }
         };
-        if frame.is_none() && !self.headless {
+        if frame.is_none() && !self.headless && !in_xr && !fg_on {
             if let Some((_, delta, _)) = &mut f.egui {
                 for id in delta.free.drain() {
                     self.egui.free_texture(&id);
@@ -3492,6 +5128,9 @@ impl Renderer {
         let t_enc = std::time::Instant::now();
         self.stats[1] += (t_enc - t_acq).as_secs_f64();
         crate::gputime::cpu("render.acquire_frame");
+        if !f.photo.is_empty() && !self.photo_mask_big {
+            self.grow_photo_mask();
+        }
         // (asked for first: a screenshot waiting below for the generic set
         // would otherwise hold it back until the 15 s are up)
         let kind = f.objs.iter().find(|o| !o.glass).map(|o| o.glow[1].round().max(0.0) as u32);
@@ -3516,49 +5155,75 @@ impl Renderer {
             }
         }
         self.update_obj_wait(kind);
-        let sview = frame.as_ref().map(|f| f.texture.create_view(&Default::default()));
+        let surface_view = frame.as_ref().map(|f| f.texture.create_view(&Default::default()));
+        #[cfg(any(windows, target_os = "linux"))]
+        let xr_view = self.xr_eye.and_then(|eye| self.xr.as_ref()?.target(eye).cloned());
+        #[cfg(any(windows, target_os = "linux"))]
+        let sview: Option<&wgpu::TextureView> = xr_view.as_ref().or(surface_view.as_ref());
+        #[cfg(not(any(windows, target_os = "linux")))]
+        let sview: Option<&wgpu::TextureView> = surface_view.as_ref();
         let q = &self.queue;
-        self.cloud_flip ^= 1;
-        if !self.cloud_hist_ok {
+        if !second_eye {
+            self.cloud_flip ^= 1;
+        }
+        if !self.cloud_hist_ok || in_xr {
             f.g.cam_delta[3] = 0.0;
         }
-        self.cloud_hist_ok = true;
+        self.cloud_hist_ok = !in_xr;
         // Anti-aliasing blends into last frame's result, if there is one and
         // the camera has not jumped since.
-        let taa = f.g.taa[2] > 0.5;
-        if !self.taa_hist_ok || f.g.cam_delta[3] < 0.5 {
+        let taa = !in_xr && f.g.taa[2] > 0.5;
+        if !self.taa_hist_ok || f.g.cam_delta[3] < 0.5 || in_xr {
             f.g.taa[2] = 0.0;
         }
         self.taa_hist_ok = taa;
-        self.taa_flip ^= 1;
-        // A clock jump (new flight) makes the bookkeeping meaningless.
-        if f.g.time[0] < self.now - 1.0 {
-            self.smoke_until = 0.0;
-            self.parts_until += f.g.time[0] - self.now;
-        } else if !f.sim_steps {
-            // (paused: the particles do not age, so neither does their deadline)
-            self.parts_until += (f.g.time[0] - self.now).max(0.0);
+        if !second_eye {
+            self.taa_flip ^= 1;
         }
-        self.now = f.g.time[0];
+        // A clock jump (new flight) makes the bookkeeping meaningless.
+        if !second_eye {
+            if f.g.time[0] < self.now - 1.0 {
+                self.smoke_until = 0.0;
+                self.parts_until += f.g.time[0] - self.now;
+            } else if !f.sim_steps {
+                // (paused: the particles do not age, so neither does their deadline)
+                self.parts_until += (f.g.time[0] - self.now).max(0.0);
+            }
+            self.now = f.g.time[0];
+        }
         let parts = self.now < self.parts_until;
         let smoke = self.now < self.smoke_until || f.fluid.is_some();
         f.g.vol_u[3] = if smoke { 1.0 } else { 0.0 };
-        self.ground_mats.poll(&self.device, q);
+        if !second_eye {
+            self.ground_mats.poll(&self.device, q);
+        }
         f.g.det = self.ground_mats.params;
         f.g.det_mean = self.ground_mats.means;
         f.g.det_hmean = self.ground_mats.hmeans;
-        f.g.quality = [self.cloud_step, self.scale, 1.0 / self.config.width.max(1) as f32, 1.0 / self.config.height.max(1) as f32];
+        let (ow, oh) = self.target_out_size();
+        f.g.quality = [self.cloud_step, self.scale, 1.0 / ow.max(1) as f32, 1.0 / oh.max(1) as f32];
         // Cloud shadows off (or no clouds): lookups find none (common.wgsl
         // `cloud_sun`), and the map is redrawn whole once they are back on.
         let cs_on = self.clouds && self.cloud_shadows;
-        let cs_full = if cs_on {
-            self.cshadow.prepare(&mut f.g)
+        let cs_full = if second_eye {
+            #[cfg(any(windows, target_os = "linux"))]
+            { f.g.cs = self.xr_cs; }
+            false
+        } else if cs_on {
+            let full = self.cshadow.prepare(&mut f.g);
+            #[cfg(any(windows, target_os = "linux"))]
+            { self.xr_cs = f.g.cs; }
+            full
         } else {
             self.cshadow.ok = false;
             f.g.cs[4][3] = 0.0;
+            #[cfg(any(windows, target_os = "linux"))]
+            { self.xr_cs = f.g.cs; }
             false
         };
-        q.write_buffer(&self.cshadow.mix_ub, 0, &self.cshadow.mix_bytes());
+        if !second_eye {
+            q.write_buffer(&self.cshadow.mix_ub, 0, &self.cshadow.mix_bytes());
+        }
         let horizon = (2.0 * crate::geo::R * (f.g.up[3].max(500.0) as f64)).sqrt() as f32;
         f.g.lite[2] = (horizon * 1.4).clamp(100_000.0, 500_000.0);
         let n_tiles = f.tiles.len().min(MAX_TILES as usize);
@@ -3615,39 +5280,41 @@ impl Renderer {
         if !f.tess.cells.is_empty() {
             q.write_buffer(&self.tess_buf, 0, bytemuck::cast_slice(&f.tess.cells));
         }
-        if let Some(px) = &f.glow {
-            let n = crate::skyglow::N as u32;
-            q.write_texture(
-                wgpu::TexelCopyTextureInfo { texture: &self.glow_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                bytemuck::cast_slice(px),
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n * 8), rows_per_image: Some(n) },
-                wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
-            );
-        }
-        if let Some(px) = &f.snow {
-            let n = crate::snowmap::N as u32;
-            q.write_texture(
-                wgpu::TexelCopyTextureInfo { texture: &self.snow_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                px,
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n * 2), rows_per_image: Some(n) },
-                wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
-            );
-        }
-        for u in &f.snow_tracks {
-            q.write_texture(
-                wgpu::TexelCopyTextureInfo { texture: &self.snow_track_tex, mip_level: 0, origin: wgpu::Origin3d { x: u.x, y: u.y, z: 0 }, aspect: wgpu::TextureAspect::All },
-                &u.data,
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(u.w * 2), rows_per_image: Some(u.h) },
-                wgpu::Extent3d { width: u.w, height: u.h, depth_or_array_layers: 1 },
-            );
-        }
-        if f.cover.len() == COVER_N * COVER_N {
-            q.write_texture(
-                wgpu::TexelCopyTextureInfo { texture: &self.light_cover, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                &f.cover,
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(COVER_N as u32), rows_per_image: Some(COVER_N as u32) },
-                wgpu::Extent3d { width: COVER_N as u32, height: COVER_N as u32, depth_or_array_layers: 1 },
-            );
+        if !second_eye {
+            if let Some(px) = &f.glow {
+                let n = crate::skyglow::N as u32;
+                q.write_texture(
+                    wgpu::TexelCopyTextureInfo { texture: &self.glow_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                    bytemuck::cast_slice(px),
+                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n * 8), rows_per_image: Some(n) },
+                    wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
+                );
+            }
+            if let Some(px) = &f.snow {
+                let n = crate::snowmap::N as u32;
+                q.write_texture(
+                    wgpu::TexelCopyTextureInfo { texture: &self.snow_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                    px,
+                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n * 2), rows_per_image: Some(n) },
+                    wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
+                );
+            }
+            for u in &f.snow_tracks {
+                q.write_texture(
+                    wgpu::TexelCopyTextureInfo { texture: &self.snow_track_tex, mip_level: 0, origin: wgpu::Origin3d { x: u.x, y: u.y, z: 0 }, aspect: wgpu::TextureAspect::All },
+                    &u.data,
+                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(u.w * 2), rows_per_image: Some(u.h) },
+                    wgpu::Extent3d { width: u.w, height: u.h, depth_or_array_layers: 1 },
+                );
+            }
+            if f.cover.len() == COVER_N * COVER_N {
+                q.write_texture(
+                    wgpu::TexelCopyTextureInfo { texture: &self.light_cover, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                    &f.cover,
+                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(COVER_N as u32), rows_per_image: Some(COVER_N as u32) },
+                    wgpu::Extent3d { width: COVER_N as u32, height: COVER_N as u32, depth_or_array_layers: 1 },
+                );
+            }
         }
         // One extra slot after the tiles for loose trees: they are already
         // camera-relative, and offset.w = 1 keeps them to the model they were given.
@@ -3671,9 +5338,17 @@ impl Renderer {
             q.write_buffer(&self.contrail_nodes, 0, bytemuck::cast_slice(&f.contrails.nodes[..n_cnode]));
             q.write_buffer(&self.contrail_segs, 0, bytemuck::cast_slice(&f.contrails.segs[..n_cseg]));
         }
+        let n_smoke = f.smoke.plumes.len().min(crate::smoke::MAX_PLUMES);
+        if n_smoke > 0 {
+            q.write_buffer(&self.smoke_buf, 0, bytemuck::cast_slice(&f.smoke.plumes[..n_smoke]));
+        }
         let n_dyn = f.lights.len().min(MAX_DYN_LIGHTS);
         if n_dyn > 0 {
             q.write_buffer(&self.dyn_lights, 0, bytemuck::cast_slice(&f.lights[..n_dyn]));
+        }
+        let n_vr_orbs = f.vr_orbs.len().min(8);
+        if n_vr_orbs > 0 {
+            q.write_buffer(&self.vr_orb_inst, 0, bytemuck::cast_slice(&f.vr_orbs[..n_vr_orbs]));
         }
         blob[n_builds * 256 + 12..n_builds * 256 + 16].copy_from_slice(&1f32.to_ne_bytes());
         q.write_buffer(&self.build_ub, 0, &blob);
@@ -3723,6 +5398,34 @@ impl Renderer {
             q.write_buffer(&self.inst_buf, 0, bytemuck::cast_slice(&data));
             inst_ranges = ranges;
         }
+        let mut scenery_ranges = Vec::new();
+        if let Some(lib) = &self.scenery_lib {
+            let d2 = |i: &Inst| i.m[0][3] * i.m[0][3] + i.m[1][3] * i.m[1][3] + i.m[2][3] * i.m[2][3];
+            f.scenery.sort_by(|a, b| d2(&a.1).total_cmp(&d2(&b.1)));
+            let n = f.scenery.len().min(MAX_SCENERY);
+            let (order, ranges) = group(lib.ranges.len(), &mut f.scenery.iter().take(n).map(|i| i.0));
+            let mut data = vec![Inst::zeroed(); n];
+            for (k, (_, inst)) in f.scenery.iter().take(n).enumerate() {
+                data[order[k] as usize] = *inst;
+            }
+            q.write_buffer(&self.scenery_buf, 0, bytemuck::cast_slice(&data));
+            scenery_ranges = ranges;
+        }
+        let mut people_ranges = Vec::new();
+        if let Some(lib) = &self.people_lib {
+            let n = f.people.len().min(MAX_PEOPLE);
+            let (order, ranges) = group(lib.ranges.len(), &mut f.people.iter().take(n).map(|i| i.0));
+            let mut data = vec![Inst::zeroed(); n];
+            for (k, (_, inst)) in f.people.iter().take(n).enumerate() {
+                data[order[k] as usize] = *inst;
+            }
+            q.write_buffer(&self.people_buf, 0, bytemuck::cast_slice(&data));
+            people_ranges = ranges;
+        }
+        let n_wires = f.wires.len().min(MAX_WIRES) as u32;
+        if n_wires > 0 {
+            q.write_buffer(&self.wires_buf, 0, bytemuck::cast_slice(&f.wires[..n_wires as usize]));
+        }
         let mut fall_ranges = Vec::new();
         if let Some(lib) = &self.tree_lib {
             let n = f.fall.len().min(MAX_FALL);
@@ -3750,10 +5453,12 @@ impl Renderer {
         self.fluid.poll();
         let t = &self.targets;
         let mut enc = self.device.create_command_encoder(&Default::default());
-        if let Some(c) = self.frame_clock.as_mut() {
-            c.begin(&mut enc);
+        if !second_eye {
+            if let Some(c) = self.frame_clock.as_mut() {
+                c.begin(&mut enc);
+            }
         }
-        let mut gt = self.gpu_timer.take();
+        let mut gt = if second_eye { None } else { self.gpu_timer.take() };
         let gtr = gt.as_ref();
         let mut mark = |enc: &mut wgpu::CommandEncoder, l: &'static str| {
             if let Some(g) = gtr {
@@ -3767,61 +5472,67 @@ impl Renderer {
             }
         };
         mark(&mut enc, "start");
-        match &f.fluid {
-            Some(ff) => self.fluid.compute(q, &mut enc, ff),
-            None => self.fluid.live = false,
-        }
-        mark(&mut enc, "fire.sim");
-        // the wave fft only runs while some water is drawn.
-        if let Some(o) = &f.ocean {
-            self.ocean.compute(q, &mut enc, o);
-        }
-        mark(&mut enc, "ocean.fft");
-        if f.g.weather[3] != self.lut_haze {
-            self.lut_haze = f.g.weather[3];
-            self.lut_bake.draw(&mut enc);
-        }
-        mark(&mut enc, "sky.lut_bake");
-        if f.sim_steps && parts {
-            let mut cp = enc.begin_compute_pass(&Default::default());
-            cp.set_pipeline(&self.p_psim);
-            cp.set_bind_group(0, &self.bg0, &[]);
-            cp.set_bind_group(1, &self.bg_psim, &[]);
-            cp.dispatch_workgroups(MAX_PARTICLES / 64, 1, 1);
-        }
-        mark(&mut enc, "particles.sim");
-        if smoke {
-            // Smoke volume: splat, smooth, then light it (see vol.wgsl).
-            enc.clear_buffer(&self.vol_acc, 0, None);
-            if self.fluid.live {
-                self.fluid.splat_coarse(&mut enc);
+        let plain_wx = f.g.storm[3] <= 0.0 && f.g.nimbo[0][3] <= 0.0;
+        if !second_eye {
+            match &f.fluid {
+                Some(ff) => self.fluid.compute(q, &mut enc, ff),
+                None => self.fluid.live = false,
             }
-            let mut cp = enc.begin_compute_pass(&Default::default());
-            cp.set_bind_group(0, &self.bg0_pre, &[]);
-            let g = [VOL_N[0] / 4, VOL_N[1] / 4, VOL_N[2] / 4];
-            for (k, p) in self.p_vol.iter().enumerate() {
-                cp.set_pipeline(p);
-                cp.set_bind_group(1, if k == 4 { &self.bg_vol_b } else { &self.bg_vol_a }, &[]);
-                if k == 0 {
-                    cp.dispatch_workgroups(MAX_PARTICLES / 64, 1, 1);
-                } else {
-                    cp.dispatch_workgroups(g[0], g[1], g[2]);
+            mark(&mut enc, "fire.sim");
+            // the wave fft only runs while some water is drawn.
+            if let Some(o) = &f.ocean {
+                self.ocean.compute(q, &mut enc, o);
+            }
+            mark(&mut enc, "ocean.fft");
+            if let Some(w) = f.wake {
+                self.wake.draw(q, &mut enc, w);
+            }
+            mark(&mut enc, "boat.wakes");
+            if f.g.weather[3] != self.lut_haze {
+                self.lut_haze = f.g.weather[3];
+                self.lut_bake.draw(&mut enc);
+            }
+            mark(&mut enc, "sky.lut_bake");
+            if f.sim_steps && parts {
+                let mut cp = enc.begin_compute_pass(&Default::default());
+                cp.set_pipeline(&self.p_psim);
+                cp.set_bind_group(0, &self.bg0, &[]);
+                cp.set_bind_group(1, &self.bg_psim, &[]);
+                cp.dispatch_workgroups(MAX_PARTICLES / 64, 1, 1);
+            }
+            mark(&mut enc, "particles.sim");
+            if smoke {
+                // Smoke volume: splat, smooth, then light it (see vol.wgsl).
+                enc.clear_buffer(&self.vol_acc, 0, None);
+                if self.fluid.live {
+                    self.fluid.splat_coarse(&mut enc);
+                }
+                let mut cp = enc.begin_compute_pass(&Default::default());
+                cp.set_bind_group(0, &self.bg0_pre, &[]);
+                let g = [VOL_N[0] / 4, VOL_N[1] / 4, VOL_N[2] / 4];
+                for (k, p) in self.p_vol.iter().enumerate() {
+                    cp.set_pipeline(p);
+                    cp.set_bind_group(1, if k == 4 { &self.bg_vol_b } else { &self.bg_vol_a }, &[]);
+                    if k == 0 {
+                        cp.dispatch_workgroups(MAX_PARTICLES / 64, 1, 1);
+                    } else {
+                        cp.dispatch_workgroups(g[0], g[1], g[2]);
+                    }
                 }
             }
+            mark(&mut enc, "smoke.volume");
+            if cs_on {
+                self.cshadow.draw(&mut enc, &self.bg0_pre, cs_full, plain_wx);
+            }
+            mark(&mut enc, "clouds.shadow_map");
+            {
+                let mut rp = enc.begin_render_pass(&pass_desc(&[Some(color_att(&self.lut_sky, true))], None));
+                rp.set_pipeline(&self.p_sky);
+                rp.set_bind_group(0, &self.bg0_pre, &[]);
+                rp.draw(0..3, 0..1);
+            }
+            mark(&mut enc, "sky.lut");
         }
-        mark(&mut enc, "smoke.volume");
-        let plain_wx = f.g.storm[3] <= 0.0 && f.g.nimbo[0][3] <= 0.0;
-        if cs_on {
-            self.cshadow.draw(&mut enc, &self.bg0_pre, cs_full, plain_wx);
-        }
-        mark(&mut enc, "clouds.shadow_map");
-        {
-            let mut rp = enc.begin_render_pass(&pass_desc(&[Some(color_att(&self.lut_sky, true))], None));
-            rp.set_pipeline(&self.p_sky);
-            rp.set_bind_group(0, &self.bg0_pre, &[]);
-            rp.draw(0..3, 0..1);
-        }
-        mark(&mut enc, "sky.lut");
         // Stage names for the draws `solids` makes: the main view, then each cascade.
         const SOLID_LABELS: [[&str; 5]; CASCADES + 1] = [
             ["view.buildings", "view.trees", "view.tree_cards+impostors", "view.cars+props", "view.aircraft"],
@@ -4106,9 +5817,64 @@ impl Renderer {
                 }
                 rmark(rp, lab[3]);
             }
+            if let (Some(lib), Some(bg)) = (self.scenery_lib.as_ref().filter(|_| part & 2 != 0), self.bg_scenery.as_ref()) {
+                rp.set_pipeline(if shadow { &self.p_scenery_shadow } else { &self.p_scenery });
+                rp.set_bind_group(1, bg, &[]);
+                rp.set_vertex_buffer(0, lib.vbuf.slice(..));
+                rp.set_vertex_buffer(1, self.scenery_buf.slice(..));
+                rp.set_index_buffer(lib.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                for (k, r) in scenery_ranges.iter().enumerate() {
+                    if r.1 > r.0 {
+                        let (first, count, base) = lib.ranges[k];
+                        rp.draw_indexed(first..first + count, base, r.0..r.1);
+                    }
+                }
+            }
+            if let (Some(lib), Some(bg)) = (self.people_lib.as_ref().filter(|_| part & 2 != 0 && !people_ranges.is_empty()), self.bg_people.as_ref()) {
+                rp.set_pipeline(if shadow { &self.p_scenery_shadow } else { &self.p_scenery });
+                rp.set_bind_group(1, bg, &[]);
+                rp.set_vertex_buffer(0, lib.vbuf.slice(..));
+                rp.set_vertex_buffer(1, self.people_buf.slice(..));
+                rp.set_index_buffer(lib.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                for (k, r) in people_ranges.iter().enumerate() {
+                    if r.1 > r.0 {
+                        let (first, count, base) = lib.ranges[k];
+                        rp.draw_indexed(first..first + count, base, r.0..r.1);
+                    }
+                }
+            }
+            // (No shadows for wires: a few centimetres across.)
+            if part & 2 != 0 && !shadow && n_wires > 0 {
+                rp.set_pipeline(&self.p_wires);
+                rp.set_vertex_buffer(0, self.wires_buf.slice(..));
+                rp.draw(0..16 * 6, 0..n_wires);
+            }
+            let fast = self.obj_fast.as_ref().filter(|_| !shadow);
+            // Depth prepass of the whole pieces the specialised shader draws
+            // (`ObjPass`): their shading below then runs once per visible pixel.
+            // The instruments and other kinds (generic pipelines) go without.
+            if let Some(fp) = fast.filter(|_| part & 1 != 0) {
+                let mut set = false;
+                for (i, o) in f.objs.iter().take(n_objs).enumerate() {
+                    let m = &self.meshes[o.mesh];
+                    if o.glass || o.cut || m.n_main == 0 || fp.kind != o.glow[1].round() as u32 {
+                        continue;
+                    }
+                    if !set {
+                        rp.set_pipeline(&fp.pre);
+                        set = true;
+                    }
+                    rp.set_bind_group(1, m.bind.as_deref().unwrap_or(&self.bg_obj), &[(i as u64 * OBJ_STRIDE) as u32]);
+                    rp.set_vertex_buffer(0, m.vbuf.slice(..));
+                    rp.set_index_buffer(m.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                    rp.draw_indexed(0..m.n_main, 0, 0..1);
+                }
+                if set {
+                    rmark(rp, "view.aircraft_prepass");
+                }
+            }
             // pipeline set last: 0 generic solid, 1 generic cut, 2 fast solid, 3 fast cut.
             let mut cur: Option<u8> = None;
-            let fast = self.obj_fast.as_ref().filter(|_| !shadow);
             // (until the generic pipelines are built, only what the fast ones draw)
             let generic = self.obj_gen.as_ref();
             let rest = generic.and_then(|g| g.rest.as_ref());
@@ -4162,6 +5928,8 @@ impl Renderer {
         };
         // (first: the cascades leave out our scenery the mesh stands over)
         // Where the 3D tiles are, seen from above: our own scenery gives way there.
+        // Shared across both VR eyes: only build masks and shadows once per frame.
+        if !second_eye {
         if n_photo > 0 || self.photo_mask_dirty {
             let clear = wgpu::RenderPassColorAttachment { view: &self.photo_mask, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.0, g: -1e4, b: 0.0, a: -1e4 }), store: wgpu::StoreOp::Store } };
             let mut rp = enc.begin_render_pass(&pass_desc(&[Some(clear)], None));
@@ -4231,6 +5999,9 @@ impl Renderer {
         }
         mark(&mut enc, "shore.field");
         for c in 0..CASCADES {
+            if f.casc_skip & (1 << c) != 0 {
+                continue;
+            }
             let mut rp = enc.begin_render_pass(&pass_desc(&[], Some(depth_att(&self.shadow[c], 1.0))));
             if f.g.csm[3] > 0.0 {
                 rp.set_bind_group(0, &self.bg0_shadow, &[]);
@@ -4319,6 +6090,7 @@ impl Renderer {
             }
         }
         mark(&mut enc, "shadow.aircraft_fine");
+        }
         {
             // The composite reads original samples at water/foreground boundaries.
             let att = |v, r| wgpu::RenderPassColorAttachment { view: v, depth_slice: None, resolve_target: (msaa() > 1).then_some(r), ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store } };
@@ -4659,6 +6431,23 @@ impl Renderer {
             rp.draw(0..6, 0..n_cseg as u32);
         }
         mark(&mut enc, "contrails");
+        if n_smoke > 0 {
+            let mut rp = enc.begin_render_pass(&pass_desc(&[Some(color_att(&t.hdr, false))], None));
+            rp.set_bind_group(0, &self.bg0, &[]);
+            rp.set_bind_group(1, &t.bg_cloud_apply[cf], &[]);
+            rp.set_bind_group(2, &self.bg_smoke, &[]);
+            rp.set_pipeline(&self.p_smoke);
+            // Each level of detail draws its own number of puffs a plume (smoke.rs `DrawData`).
+            let mut first = 0u32;
+            for (k, n) in f.smoke.groups.iter().enumerate() {
+                let end = (first + n).min(n_smoke as u32);
+                if end > first {
+                    rp.draw(0..6 * crate::smoke::PUFFS / crate::smoke::STRIDES[k], first..end);
+                }
+                first = end;
+            }
+        }
+        mark(&mut enc, "smoke");
         if parts {
             let mut rp = enc.begin_render_pass(&pass_desc(&[Some(color_att(&t.hdr, false))], None));
             rp.set_bind_group(0, &self.bg0, &[]);
@@ -4709,18 +6498,24 @@ impl Renderer {
             }
         }
         mark(&mut enc, "rain+lightning");
-        if let (true, Some(generic)) = (f.objs.iter().take(n_objs).any(|o| o.glass), self.obj_gen.as_ref().and_then(|g| g.rest.as_ref())) {
+        // the windows on screen, and the part of the frame they cover.
+        let (w, h) = (t.hdr_tex.width(), t.hdr_tex.height());
+        let (glass_on, glass_box) = self.glass_cover(&f, n_objs, w, h);
+        if let (true, Some(generic)) = (glass_on.iter().any(|&on| on), self.obj_gen.as_ref().and_then(|g| g.rest.as_ref())) {
             // The windows bend what is seen through them, so they read the
             // scene from a copy. The depth stays read-only: it is sampled too.
-            let (w, h) = (t.hdr_tex.width(), t.hdr_tex.height());
-            enc.copy_texture_to_texture(t.hdr_tex.as_image_copy(), t.scene_tex.as_image_copy(), wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
+            let [x0, y0, x1, y1] = glass_box;
+            fn at(tex: &wgpu::Texture, x: u32, y: u32) -> wgpu::TexelCopyTextureInfo<'_> {
+                wgpu::TexelCopyTextureInfo { texture: tex, mip_level: 0, origin: wgpu::Origin3d { x, y, z: 0 }, aspect: wgpu::TextureAspect::All }
+            }
+            enc.copy_texture_to_texture(at(&t.hdr_tex, x0, y0), at(&t.scene_tex, x0, y0), wgpu::Extent3d { width: x1 - x0, height: y1 - y0, depth_or_array_layers: 1 });
             let ds = wgpu::RenderPassDepthStencilAttachment { view: &t.depth, depth_ops: None, stencil_ops: None };
             let mut rp = enc.begin_render_pass(&pass_desc(&[Some(color_att(&t.hdr, false))], Some(ds)));
             rp.set_bind_group(0, &self.bg0, &[]);
             rp.set_bind_group(2, &t.bg_glass, &[]);
             rp.set_pipeline(&generic.glass);
             for (i, o) in f.objs.iter().take(n_objs).enumerate() {
-                if !o.glass {
+                if !o.glass || !glass_on[i] {
                     continue;
                 }
                 let m = &self.meshes[o.mesh];
@@ -4734,9 +6529,20 @@ impl Renderer {
             }
         }
         mark(&mut enc, "glass");
+        if n_vr_orbs > 0 {
+            let ds = wgpu::RenderPassDepthStencilAttachment { view: &t.depth, depth_ops: None, stencil_ops: None };
+            let mut rp = enc.begin_render_pass(&pass_desc(&[Some(color_att(&t.hdr, false))], Some(ds)));
+            rp.set_pipeline(&self.p_vr_hand);
+            rp.set_bind_group(0, &self.bg0, &[]);
+            rp.set_vertex_buffer(0, self.vr_orb_vbuf.slice(..));
+            rp.set_vertex_buffer(1, self.vr_orb_inst.slice(..));
+            rp.set_index_buffer(self.vr_orb_ibuf.slice(..), wgpu::IndexFormat::Uint16);
+            rp.draw_indexed(0..self.vr_orb_nidx, 0, 0..n_vr_orbs as u32);
+        }
+        mark(&mut enc, "vr_hands");
         // The finished frame: `hdr` itself, or blended into the frames before
         // it (temporal AA), or upscaled from it by FSR 3.1 (upscale.rs).
-        let mode = self.up.active();
+        let mode = if in_xr && self.up.active().temporal() { crate::graphics::Upscaler::Bilinear } else { self.up.active() };
         let mut fsr_parity = None;
         let src = if mode.temporal() && self.up.t.is_some() {
             // (the temporal upscaler takes the temporal AA's place)
@@ -4778,7 +6584,43 @@ impl Renderer {
             self.up.hist_ok = false;
             0
         };
+        // frame generation reads the motion vectors even where nothing upscales.
+        if fg_on && !(mode.temporal() && self.up.t.is_some()) {
+            if let Some(ut) = &self.up.t {
+                full(&mut enc, &ut.motion, true, &self.up.p_motion, &ut.bg_motion);
+            }
+        }
         mark(&mut enc, "aa+upscale");
+        let mut fg_err = None;
+        if let (Some(fg), Some(ut)) = (self.fg.as_mut(), self.up.t.as_ref()) {
+            // amd's prepare pass records into a command buffer of its own, after this one.
+            enc.transition_resources(std::iter::empty(), [&t.depth_tex, &ut.motion_tex].into_iter().map(|texture| wgpu::TextureTransition { texture, selector: None, state: wgpu::TextureUses::RESOURCE }));
+            let done = std::mem::replace(&mut enc, self.device.create_command_encoder(&Default::default()));
+            q.submit([done.finish()]);
+            let (rw, rh) = (t.hdr_tex.width(), t.hdr_tex.height());
+            let inv = glam::Mat4::from_cols_array_2d(&f.g.inv_view_proj);
+            let at = |x: f32, y: f32| {
+                let p = inv * glam::Vec4::new(x, y, 1.0, 1.0);
+                p.truncate() / p.w
+            };
+            let c = at(0.0, 0.0);
+            let fwd = c.normalize_or_zero();
+            let right = (at(1.0, 0.0) - c).normalize_or_zero();
+            let up = (at(0.0, 1.0) - c).normalize_or_zero();
+            let prep = crate::framegen::Prep {
+                render: (rw, rh),
+                jitter: [f.g.taa[0] * rw as f32, f.g.taa[1] * rh as f32],
+                dt: f.g.time[1],
+                reset: f.g.cam_delta[3] < 0.5,
+                near: f.g.misc[0],
+                // (G.misc.w is 2 tan(fov / 2) / height)
+                fov_y: 2.0 * (f.g.misc[3] * rh as f32 * 0.5).atan(),
+                basis: [right.to_array(), up.to_array(), fwd.to_array()],
+            };
+            if let Err(e) = fg.prepare(&self.device, q, &t.depth_tex, &ut.motion_tex, &prep) {
+                fg_err = Some(e);
+            }
+        }
         for i in 0..BLOOM_MIPS as usize {
             full(&mut enc, &t.bloom[i], true, &self.p_down, if i == 0 { &t.bg_down0[src] } else { &t.bg_down[i - 1] });
         }
@@ -4788,8 +6630,10 @@ impl Renderer {
         mark(&mut enc, "bloom");
         // The tonemap, UI and title go straight into the window's frame when
         // it takes them as they are; `ldr` and a copy to the window otherwise,
-        // and for screenshots, which read `ldr` back.
-        let direct = sview.as_ref().filter(|_| f.shot.is_none() && direct_out(&self.config));
+        // and for screenshots (which read `ldr` back) and OpenXR (where `t.ldr`
+        // is sized to the headset eye extent, not the desktop window).
+        let xr_standby = !in_xr && self.xr_active();
+        let direct = sview.filter(|_| !in_xr && !xr_standby && f.shot.is_none() && direct_out(&self.config));
         let out = direct.unwrap_or(&t.ldr);
         let fsr3_final = if mode == crate::graphics::Upscaler::Fsr4 { self.up.fsr4.as_ref().and_then(|f| f.bg_final.as_ref()) } else { fsr_parity.and_then(|p| self.up.fsr3.as_ref()?.bg_final(p)) };
         match (&self.up.t, fsr3_final) {
@@ -4802,20 +6646,163 @@ impl Renderer {
         }
 
         mark(&mut enc, "tonemap");
-        let egui_jobs = f.egui.map(|(jobs, delta, ppp)| {
-            let sd = egui_wgpu::ScreenDescriptor { size_in_pixels: [self.config.width, self.config.height], pixels_per_point: ppp };
-            self.egui.update_buffers(&self.device, &self.queue, &mut enc, &jobs, &sd);
-            (jobs, delta, sd)
-        });
-        if let Some((jobs, _, sd)) = &egui_jobs {
-            let mut rp = enc.begin_render_pass(&pass_desc(&[Some(color_att(out, false))], None)).forget_lifetime();
+        // Stereoscopic 3D-anchored globe labels projected with each eye's exact view_proj
+        // onto `t.ldr` BEFORE the floating 3D VR UI panels so menus cleanly occlude them.
+        #[cfg(any(windows, target_os = "linux"))]
+        if in_xr {
+            if let Some((globe_jobs, globe_ppp)) = self.vr_globe_eye.take() {
+                if !globe_jobs.is_empty() {
+                    let (ow, oh) = self.target_out_size();
+                    let sd = egui_wgpu::ScreenDescriptor {
+                        size_in_pixels: [ow, oh],
+                        pixels_per_point: globe_ppp.max(0.5),
+                    };
+                    self.egui.update_buffers(&self.device, &self.queue, &mut enc, &globe_jobs, &sd);
+                    {
+                        let mut rp = enc.begin_render_pass(&pass_desc(&[Some(color_att(out, false))], None)).forget_lifetime();
+                        self.egui.render(&mut rp, &globe_jobs, &sd);
+                    }
+                    mark(&mut enc, "vr_globe_labels");
+                }
+            }
+        }
+        // Stereoscopic 3D VR UI panel, laser beams, and target dots drawn onto
+        // `t.ldr` (display-encoded LDR space, short near plane) before the OpenXR blit.
+        #[cfg(any(windows, target_os = "linux"))]
+        if in_xr {
+            if let Some((ov_vp, ov_eye)) = self.vr_ov_eye {
+                let has_panel = f.vr_overlay.panel.is_some();
+                let n_beams = f.vr_overlay.beams.len().min(8);
+                let n_dots = f.vr_overlay.dots.len().min(8);
+                let vignette = self.vrx.vignette;
+                if has_panel || n_beams > 0 || n_dots > 0 || vignette > 0.003 {
+                    let (qc, qr, qu) = if let Some(p) = f.vr_overlay.panel {
+                        (
+                            [p.center.x, p.center.y, p.center.z, p.half_w],
+                            [p.right.x, p.right.y, p.right.z, p.half_h],
+                            [p.up.x, p.up.y, p.up.z, f.vr_overlay.time],
+                        )
+                    } else {
+                        ([0.0; 4], [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, f.vr_overlay.time])
+                    };
+                    let ov = VrOvUniform { view_proj: ov_vp, eye_pos: ov_eye, quad_c: qc, quad_r: qr, quad_u: qu, fov_tan: self.vrx.fov_tan, vig: [vignette, 0.0, 0.0, 0.0] };
+                    q.write_buffer(&self.vr_ov_ub, 0, bytemuck::bytes_of(&ov));
+                    if n_beams > 0 {
+                        q.write_buffer(&self.vr_beam_inst, 0, bytemuck::cast_slice(&f.vr_overlay.beams[..n_beams]));
+                    }
+                    if n_dots > 0 {
+                        q.write_buffer(&self.vr_dot_inst, 0, bytemuck::cast_slice(&f.vr_overlay.dots[..n_dots]));
+                    }
+                    let mut rp = enc.begin_render_pass(&pass_desc(&[Some(color_att(out, false))], None));
+                    rp.set_bind_group(0, &self.bg_vr_ui, &[]);
+                    if has_panel {
+                        rp.set_pipeline(if self.vrx.layer_now { &self.vrx.p_ui_hole } else { &self.p_vr_ui_quad });
+                        rp.draw(0..6, 0..1);
+                    }
+                    if n_beams > 0 {
+                        rp.set_pipeline(&self.p_vr_beam);
+                        rp.set_vertex_buffer(0, self.vr_beam_inst.slice(..));
+                        rp.draw(0..6, 0..n_beams as u32);
+                    }
+                    if n_dots > 0 {
+                        rp.set_pipeline(&self.p_vr_dot);
+                        rp.set_vertex_buffer(0, self.vr_dot_inst.slice(..));
+                        rp.draw(0..6, 0..n_dots as u32);
+                    }
+                    if vignette > 0.003 {
+                        rp.set_pipeline(&self.vrx.p_vignette);
+                        rp.draw(0..3, 0..1);
+                    }
+                }
+                mark(&mut enc, "vr_ui_overlay");
+            }
+        }
+        // In XR standby (headset connected, waiting for session READY / visible),
+        // blit the XR-sized `t.ldr` to the desktop window first, then draw egui
+        // at desktop window dimensions on top so menus stay crisp and uncropped.
+        let mut blitted_standby = false;
+        if xr_standby {
+            if let Some(sv) = sview {
+                full(&mut enc, sv, true, &self.p_blit, &t.bg_blit);
+                blitted_standby = true;
+                mark(&mut enc, "blit");
+            }
+        }
+        let ui_target = if blitted_standby && direct_out(&self.config) {
+            sview.unwrap_or(out)
+        } else {
+            out
+        };
+        let egui_jobs = if blitted_standby && !direct_out(&self.config) {
+            if let Some((_, mut delta, _)) = f.egui {
+                for id in delta.free.drain() {
+                    self.egui.free_texture(&id);
+                }
+            }
+            None
+        } else {
+            let globe_standby = if !in_xr && !f.vr_globe.is_empty() {
+                let vp = glam::Mat4::from_cols_array_2d(&f.g.view_proj);
+                f.vr_globe.project_for_eye(vp, self.config.width, self.config.height)
+            } else {
+                Vec::new()
+            };
+            f.egui.map(|(mut jobs, delta, ppp)| {
+                if !globe_standby.is_empty() {
+                    let mut merged = globe_standby;
+                    merged.append(&mut jobs);
+                    jobs = merged;
+                }
+                let sd = egui_wgpu::ScreenDescriptor { size_in_pixels: [self.config.width, self.config.height], pixels_per_point: ppp };
+                self.egui.update_buffers(&self.device, &self.queue, &mut enc, &jobs, &sd);
+                (jobs, delta, sd)
+            })
+        };
+        if let Some(fg) = &self.fg {
+            let mut rp = enc.begin_render_pass(&pass_desc(&[Some(color_att(&fg.ui_view, true))], None)).forget_lifetime();
+            if let Some((jobs, _, sd)) = &egui_jobs {
+                self.egui.render(&mut rp, jobs, sd);
+            }
+        } else if let Some((jobs, _, sd)) = &egui_jobs {
+            let mut rp = enc.begin_render_pass(&pass_desc(&[Some(color_att(ui_target, false))], None)).forget_lifetime();
             self.egui.render(&mut rp, jobs, sd);
         }
         mark(&mut enc, "ui");
-        if let Some(sview) = sview.as_ref().filter(|_| direct.is_none()) {
-            full(&mut enc, sview, true, &self.p_blit, &t.bg_blit);
+        if let Some(sview) = sview.filter(|_| direct.is_none() && !blitted_standby) {
+            #[cfg(any(windows, target_os = "linux"))]
+            let blit_pipe = if in_xr {
+                // (with the menu on its own layer, the hole the scene leaves for it must reach the headset)
+                let keep_alpha = if self.vrx.layer_now { self.vrx.p_xr_blit_a.as_ref() } else { None };
+                keep_alpha.or(self.p_xr_blit.as_ref()).unwrap_or(&self.p_blit)
+            } else {
+                &self.p_blit
+            };
+            #[cfg(not(any(windows, target_os = "linux")))]
+            let blit_pipe = &self.p_blit;
+            full(&mut enc, sview, true, blit_pipe, &t.bg_blit);
             mark(&mut enc, "blit");
         }
+        // The eye's depth for the runtime's positional reprojection (Settings › VR).
+        #[cfg(any(windows, target_os = "linux"))]
+        let xr_depth_eye = if in_xr {
+            let depth_view = self.xr_eye.and_then(|eye| Some((eye, self.xr.as_ref()?.depth_target(eye)?.clone())));
+            match (depth_view, self.vrx.p_xr_depth.as_ref()) {
+                (Some((eye, dv)), Some(pipe)) => {
+                    let ds = wgpu::RenderPassDepthStencilAttachment { view: &dv, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }), stencil_ops: None };
+                    let mut rp = enc.begin_render_pass(&pass_desc(&[], Some(ds)));
+                    rp.set_pipeline(pipe);
+                    rp.set_bind_group(0, &self.bg0, &[]);
+                    rp.set_bind_group(1, &t.bg_blit, &[]);
+                    rp.draw(0..3, 0..1);
+                    drop(rp);
+                    mark(&mut enc, "xr_depth");
+                    Some(eye)
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
         let bgra = out_format(&self.config) == wgpu::TextureFormat::Bgra8Unorm;
         let still = f.g.detail[3] < -0.5;
         let shot = f.shot.map(|path| {
@@ -4835,28 +6822,55 @@ impl Renderer {
         if let Some(g) = gt.as_mut() {
             g.resolve(&mut enc);
         }
-        if let Some(c) = self.frame_clock.as_mut() {
-            c.end(&mut enc);
+        if !second_eye {
+            if let Some(c) = self.frame_clock.as_mut() {
+                c.end(&mut enc);
+            }
+        }
+        if let Some(fg) = &self.fg {
+            // where amd's copy and composition expect them.
+            enc.transition_resources(std::iter::empty(), [(&t.ldr_tex, wgpu::TextureUses::COPY_SRC), (&fg.ui, wgpu::TextureUses::RESOURCE)].into_iter().map(|(texture, state)| wgpu::TextureTransition { texture, selector: None, state }));
         }
         self.queue.submit([enc.finish()]);
-        if let Some(c) = self.frame_clock.as_mut() {
-            c.after_submit();
+        #[cfg(any(windows, target_os = "linux"))]
+        if let (Some(eye), Some(xr)) = (xr_depth_eye, self.xr.as_mut()) {
+            xr.depth_written(eye, f.g.misc[0].max(0.01));
+        }
+        if !second_eye {
+            if let Some(c) = self.frame_clock.as_mut() {
+                c.after_submit();
+            }
         }
         crate::gputime::cpu("render.submit");
         if let Some(g) = gt.as_mut() {
             g.collect(&self.device);
         }
         crate::gputime::cpu("render.profiler_gpu_wait");
-        self.gpu_timer = gt;
-        self.fluid.after_submit();
+        if !second_eye {
+            self.gpu_timer = gt;
+            self.fluid.after_submit();
+        }
+        let fg_fmt = out_format(&self.config);
         match frame {
             Some(frame) => self.queue.present(frame),
-            // Nothing paces a frame that is not shown: wait for the GPU to finish it.
-            None => {
+            None if fg_err.is_none() && self.fg.is_some() => {
+                let fg = self.fg.as_mut().expect("frame generation");
+                fg.register_ui(fg_fmt);
+                if let Err(e) = fg.present(&self.targets.ldr_tex) {
+                    fg_err = Some(e);
+                }
+            }
+            // In VR, OpenXR synchronizes on the same GPU queue via xrReleaseSwapchainImage / xrEndFrame;
+            // only wait in headless mode (where nothing else paces the frame).
+            None if !in_xr => {
                 let _ = self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
             }
+            None => {}
         }
         self.stats[3] += t_sub.elapsed().as_secs_f64();
+        if let Some(e) = fg_err {
+            self.fg_fail(e);
+        }
         if let Some((_, mut delta, _)) = egui_jobs {
             for id in delta.free.drain() {
                 self.egui.free_texture(&id);
@@ -4887,6 +6901,23 @@ impl Renderer {
     }
 }
 
+/// Largest device-local memory heap in bytes (Vulkan only; None elsewhere).
+fn vram_bytes(adapter: &wgpu::Adapter) -> Option<u64> {
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        // safety: only reads the physical device's memory properties
+        let a = unsafe { adapter.as_hal::<wgpu::hal::api::Vulkan>() }?;
+        let props = unsafe { a.shared_instance().raw_instance().get_physical_device_memory_properties(a.raw_physical_device()) };
+        let heaps = &props.memory_heaps[..props.memory_heap_count as usize];
+        heaps.iter().filter(|h| h.flags.contains(ash::vk::MemoryHeapFlags::DEVICE_LOCAL)).map(|h| h.size).max()
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = adapter;
+        None
+    }
+}
+
 /// The format the tonemap, UI and title are drawn in: the window's own when it
 /// is plain 8-bit unorm (the same bytes either way, so they can be drawn
 /// straight into it), RGBA8 otherwise, which `fs_blit`/`fs_blit_srgb` convert.
@@ -4899,6 +6930,35 @@ fn out_format(config: &wgpu::SurfaceConfiguration) -> wgpu::TextureFormat {
 /// Whether the final passes can draw into the window's frame without the blit.
 fn direct_out(config: &wgpu::SurfaceConfiguration) -> bool {
     out_format(config) == config.format && config.usage.contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+}
+
+/// Generates a smooth outward-facing unit sphere mesh (CCW triangles) for VR hand orbs.
+fn unit_sphere_mesh(rings: u16, segs: u16) -> (Vec<[f32; 3]>, Vec<u16>) {
+    let mut verts = Vec::with_capacity(((rings + 1) * (segs + 1)) as usize);
+    let mut idx = Vec::with_capacity((rings * segs * 6) as usize);
+    for r in 0..=rings {
+        let v = r as f32 / rings as f32;
+        let phi = v * std::f32::consts::PI;
+        let (sp, cp) = phi.sin_cos();
+        for s in 0..=segs {
+            let u = s as f32 / segs as f32;
+            let theta = u * std::f32::consts::TAU;
+            let (st, ct) = theta.sin_cos();
+            verts.push([sp * ct, cp, sp * st]);
+        }
+    }
+    let stride = segs + 1;
+    for r in 0..rings {
+        for s in 0..segs {
+            let a = r * stride + s;
+            let b = a + stride;
+            let c = b + 1;
+            let d = a + 1;
+            // Counter-clockwise winding viewed from outside (+Y north pole, theta CCW around -Y -> swap for outward +normal).
+            idx.extend_from_slice(&[a, c, b, a, d, c]);
+        }
+    }
+    (verts, idx)
 }
 
 fn color_att(view: &wgpu::TextureView, clear: bool) -> wgpu::RenderPassColorAttachment<'_> {
@@ -4918,6 +6978,12 @@ fn pass_desc<'a>(colors: &'a [Option<wgpu::RenderPassColorAttachment<'a>>], dept
 
 impl Drop for Renderer {
     fn drop(&mut self) {
+        // amd's swapchain goes before the device it was made on.
+        self.fg = None;
+        let _ = self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+        #[cfg(any(windows, target_os = "linux"))]
+        { self.xr = None; }
+        crate::vr::set_active(false);
         self.fluid.shutdown(&self.device);
     }
 }

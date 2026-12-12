@@ -223,14 +223,21 @@ fn photo_windows(P: vec3f, N: vec3f, upn: vec3f, tag: u32, albedo: vec3f) -> vec
   let occ = hash2(blk + 0.37);
   let hw = hash3(vec3f(id, face));
   let h2 = hash3(vec3f(id.yx * 1.7, face + 3.0));
-  var litp = 0.32 * mix(0.1, 1.7, occ * occ);
-  var on = step(1.0 - litp, hw);
+  // The hour of the day as facade.wgsl's buildings keep it (life_home and
+  // life_office in common.wgsl), each block its own.
+  let dh = (hash2(blk + 5.17) - 0.5) * 1.5;
+  let home = life_home(dh);
+  let pe = 0.32 * mix(0.1, 1.7, occ * occ) * home.x;
+  let pm = clamp(0.32 * mix(0.3, 1.4, occ) * home.y, 0.0, 1.0);
+  var litp = pe + pm - pe * pm;
+  var on = max(life_switch(pe, hw), life_switch(pm, hash3(vec3f(id * 2.93, face + 5.0))));
   var bright = 0.4 + 0.9 * h2;
   var lc = mix(vec3f(1.0, 0.6, 0.28), vec3f(1.0, 0.82, 0.6), smoothstep(0.3, 0.75, hash3(vec3f(id * 2.31, face))));
   var far_c = vec3f(1.0, 0.72, 0.42);
   if (tall) {
-    litp = 0.2 * mix(0.1, 2.2, occ * occ);
-    on = step(1.0 - litp, hash3(vec3f(id.y * 3.1, face, occ * 17.0))) * step(0.1, hw);
+    let work = life_office(dh);
+    litp = clamp(0.2 * mix(0.1, 2.2, occ * occ) * work.x + work.y * mix(0.75, 1.05, occ), 0.0, 0.98);
+    on = life_switch(litp, hash3(vec3f(id.y * 3.1, face, occ * 17.0))) * step(0.1, hw);
     bright *= 0.6;
     lc = mix(vec3f(0.82, 0.9, 1.0), vec3f(1.0, 0.85, 0.65), step(0.72, h2));
     far_c = mix(vec3f(0.76, 0.88, 1.0), vec3f(1.0, 0.84, 0.62), step(0.68, hash3(vec3f(floor(id.y * 0.5) * 4.7, face, occ * 13.0))));
@@ -240,7 +247,7 @@ fn photo_windows(P: vec3f, N: vec3f, upn: vec3f, tag: u32, albedo: vec3f) -> vec
   let aa = clamp(1.0 - max(fw.x, fw.y) * 1.7, 0.0, 1.0);
   let near = lc * on * bright * glass * dark;
   let baa = clamp(1.0 - fw.y / 2.0 * 1.3, 0.0, 1.0);
-  let bband = step(1.0 - litp * 1.05, hash3(vec3f(floor(id.y * 0.5) * 4.3, face, occ * 19.0)));
+  let bband = life_switch(min(litp * 1.05, 1.0), hash3(vec3f(floor(id.y * 0.5) * 4.3, face, occ * 19.0)));
   let far_w = select(litp * 0.22, mix(litp * 0.10, bband * 0.36, baa), tall);
   let far = far_c * far_w * winfrac * select(0.32, 0.22, tall);
   // (as bright as our own facades' rooms, facade.wgsl)

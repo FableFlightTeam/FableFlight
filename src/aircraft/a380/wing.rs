@@ -911,7 +911,9 @@ mod tests {
         p.flaps = flaps;
         p.slats = slats;
         p.spoilers = spoil;
+        // (the stick, and the surfaces as the flight control system would set them for it)
         p.stick = glam::DVec3::new(0.0, 0.0, ail);
+        p.surf = p.stick;
         p.pose(&m.pieces)
     }
     fn piece(m: &Model, name: &str) -> usize {

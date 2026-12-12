@@ -31,9 +31,14 @@ pub const M_LOADER: u32 = M_PAPI + 9;
 pub const M_PUSHBACK: u32 = M_PAPI + 10;
 pub const M_STAIRS: u32 = M_PAPI + 11;
 pub const M_CONE: u32 = M_PAPI + 12;
-#[allow(dead_code)] // the table's last slot.
+#[allow(dead_code)]
 pub const M_SIGN: u32 = M_PAPI + 13;
-pub const COUNT: usize = 3 * N_TYPES + 14;
+/// A catering high-loader: the truck, and its box (lifted to the door sill when placed).
+pub const M_CATER: u32 = M_PAPI + 14;
+pub const M_CATER_BOX: u32 = M_PAPI + 15;
+/// A follow-me and operations van.
+pub const M_VAN: u32 = M_PAPI + 16;
+pub const COUNT: usize = 3 * N_TYPES + 17;
 
 /// What the traffic needs to know about each type of aircraft.
 #[derive(Copy, Clone)]
@@ -59,14 +64,16 @@ pub struct Type {
     pub tail: Vec3,
     /// eye-height of the landing lights, and how far apart
     pub lamp: Vec3,
+    /// a typical weight in the air, kg (about a landing weight): what sets the strength of its wake
+    pub mass: f32,
 }
 
 pub const TYPES: [Type; N_TYPES] = [
-    Type { name: "light single", len: 8.3, span: 11.0, rf: 0.62, nose: 2.3, door: 0.4, cy: 1.45, sill: 0.9, v_app: 33.0, v_rot: 29.0, accel: 1.9, tip: Vec3::new(5.5, 2.25, 0.3), tail: Vec3::new(0.0, 2.7, 5.7), lamp: Vec3::new(2.6, 2.2, -0.2) },
-    Type { name: "business jet", len: 15.2, span: 15.9, rf: 0.86, nose: 6.6, door: 4.2, cy: 1.75, sill: 1.1, v_app: 58.0, v_rot: 56.0, accel: 2.6, tip: Vec3::new(7.95, 1.9, 1.9), tail: Vec3::new(0.0, 4.5, 8.0), lamp: Vec3::new(1.2, 1.2, -1.0) },
-    Type { name: "regional jet", len: 32.5, span: 23.2, rf: 1.35, nose: 15.0, door: 12.2, cy: 2.5, sill: 1.6, v_app: 68.0, v_rot: 68.0, accel: 2.3, tip: Vec3::new(11.6, 2.6, 4.2), tail: Vec3::new(0.0, 7.5, 16.6), lamp: Vec3::new(1.9, 1.8, -2.0) },
-    Type { name: "narrow-body", len: 37.6, span: 35.8, rf: 1.98, nose: 16.4, door: 12.6, cy: 3.5, sill: 3.4, v_app: 72.0, v_rot: 75.0, accel: 2.2, tip: Vec3::new(17.9, 4.6, 5.6), tail: Vec3::new(0.0, 11.8, 20.4), lamp: Vec3::new(3.2, 2.9, -2.5) },
-    Type { name: "wide-body", len: 63.7, span: 60.9, rf: 3.1, nose: 27.5, door: 21.5, cy: 5.3, sill: 4.9, v_app: 76.0, v_rot: 82.0, accel: 1.9, tip: Vec3::new(30.4, 7.4, 11.0), tail: Vec3::new(0.0, 18.5, 35.0), lamp: Vec3::new(5.0, 4.4, -4.0) },
+    Type { name: "light single", len: 8.3, span: 11.0, rf: 0.62, nose: 2.3, door: 0.4, cy: 1.45, sill: 0.9, v_app: 33.0, v_rot: 29.0, accel: 1.9, tip: Vec3::new(5.5, 2.25, 0.3), tail: Vec3::new(0.0, 2.7, 5.7), lamp: Vec3::new(2.6, 2.2, -0.2), mass: 1000.0 },
+    Type { name: "business jet", len: 15.2, span: 15.9, rf: 0.86, nose: 6.6, door: 4.2, cy: 1.75, sill: 1.1, v_app: 58.0, v_rot: 56.0, accel: 2.6, tip: Vec3::new(7.95, 1.9, 1.9), tail: Vec3::new(0.0, 4.5, 8.0), lamp: Vec3::new(1.2, 1.2, -1.0), mass: 15000.0 },
+    Type { name: "regional jet", len: 32.5, span: 23.2, rf: 1.35, nose: 15.0, door: 12.2, cy: 2.5, sill: 1.6, v_app: 68.0, v_rot: 68.0, accel: 2.3, tip: Vec3::new(11.6, 2.6, 4.2), tail: Vec3::new(0.0, 7.5, 16.6), lamp: Vec3::new(1.9, 1.8, -2.0), mass: 33000.0 },
+    Type { name: "narrow-body", len: 37.6, span: 35.8, rf: 1.98, nose: 16.4, door: 12.6, cy: 3.5, sill: 3.4, v_app: 72.0, v_rot: 75.0, accel: 2.2, tip: Vec3::new(17.9, 4.6, 5.6), tail: Vec3::new(0.0, 11.8, 20.4), lamp: Vec3::new(3.2, 2.9, -2.5), mass: 62000.0 },
+    Type { name: "wide-body", len: 63.7, span: 60.9, rf: 3.1, nose: 27.5, door: 21.5, cy: 5.3, sill: 4.9, v_app: 76.0, v_rot: 82.0, accel: 1.9, tip: Vec3::new(30.4, 7.4, 11.0), tail: Vec3::new(0.0, 18.5, 35.0), lamp: Vec3::new(5.0, 4.4, -4.0), mass: 230000.0 },
 ];
 
 type Mesh = (Vec<MeshVertex>, Vec<u32>);
@@ -530,6 +537,76 @@ fn vehicles() -> Vec<Mesh> {
     vec![tug.done(), cart.done(), fuel.done(), loader.done(), push.done(), stairs.done(), cone.done(), sign.done()]
 }
 
+/// The ramp's moving vehicles (ramp.rs) that the stands' own equipment
+/// lacks. Real scale: a catering high-loader of the Doll / Mallaghan kind,
+/// 9.2 m long and 2.5 m wide, its box 6 m long riding on the chassis behind
+/// the cab and scissored up to a wide-body's door sill (about 5.5 m); a
+/// follow-me van the size of a long-wheelbase panel van (5.3 x 1.95 x 2.0 m)
+/// in yellow and black checks with its roof sign and beacon bar.
+fn ramp_vehicles() -> Vec<Mesh> {
+    let tyre = |m: &mut MB, x: f32, z: f32, r: f32| m.wheel(Vec3::new(x, r, z), r, 0.28);
+    // Catering truck: chassis, cab at the front (-Z), the scissor frame folded on the bed.
+    let mut cat = MB::default();
+    cat.cuboid(Vec3::new(-1.15, 0.45, -4.6), Vec3::new(1.15, 1.05, 4.6), [0.16, 0.16, 0.17], TRIM);
+    cat.cuboid(Vec3::new(-1.22, 0.75, -4.6), Vec3::new(1.22, 2.45, -2.75), WHITE, PAINT);
+    cat.cuboid(Vec3::new(-1.1, 1.55, -4.63), Vec3::new(1.1, 2.3, -4.6), DARK, GLASS);
+    for x in [-1.25f32, 1.22] {
+        cat.cuboid(Vec3::new(x, 1.55, -4.4), Vec3::new(x + 0.03, 2.25, -3.3), DARK, GLASS);
+    }
+    // Front platform rails over the cab, folded.
+    cat.cuboid(Vec3::new(-1.1, 2.45, -4.4), Vec3::new(1.1, 2.52, -2.75), METAL, TRIM);
+    // Scissor arms (folded flat between bed and box).
+    for x in [-0.95f32, 0.95] {
+        cat.beam(Vec3::new(x, 1.1, -2.4), Vec3::new(x, 1.3, 4.2), 0.12, 0.12, METAL, TRIM);
+    }
+    for (x, z) in [(-1.05, -3.6), (1.05, -3.6), (-1.05, 2.6), (1.05, 2.6), (-1.05, 3.7), (1.05, 3.7)] {
+        tyre(&mut cat, x, z, 0.45);
+    }
+    // The box: floor at y = 0, white with a dark roller door at the front
+    // and the fold-out platform with its rails.
+    let mut boxm = MB::default();
+    boxm.cuboid(Vec3::new(-1.25, 0.0, -2.6), Vec3::new(1.25, 2.45, 3.5), WHITE, PAINT);
+    boxm.cuboid(Vec3::new(-0.8, 0.15, -2.63), Vec3::new(0.8, 2.1, -2.6), [0.3, 0.31, 0.33], TRIM);
+    boxm.cuboid(Vec3::new(-1.1, -0.06, -4.3), Vec3::new(1.1, 0.04, -2.6), METAL, TRIM);
+    for x in [-1.08f32, 1.04] {
+        boxm.cuboid(Vec3::new(x, 0.04, -4.3), Vec3::new(x + 0.04, 1.05, -2.6), [0.85, 0.62, 0.04], TRIM);
+    }
+    boxm.cuboid(Vec3::new(-1.26, 2.1, -2.62), Vec3::new(1.26, 2.3, 3.52), [0.85, 0.62, 0.04], TRIM);
+    // Follow-me van: body in the tint (yellow), a band of checks, glass, the roof sign.
+    let mut van = MB::default();
+    let yel = [0.86, 0.66, 0.05];
+    van.cuboid(Vec3::new(-0.97, 0.35, -2.65), Vec3::new(0.97, 1.95, 2.65), yel, TRIM);
+    // Sloping bonnet and windscreen.
+    van.cuboid(Vec3::new(-0.97, 0.35, -2.95), Vec3::new(0.97, 1.05, -2.65), yel, TRIM);
+    van.cuboid(Vec3::new(-0.9, 1.2, -2.67), Vec3::new(0.9, 1.85, -2.65), DARK, GLASS);
+    for x in [-0.99f32, 0.97] {
+        van.cuboid(Vec3::new(x, 1.25, -2.4), Vec3::new(x + 0.02, 1.8, -1.2), DARK, GLASS);
+        // Checks: two rows of black squares along each side.
+        for k in 0..9 {
+            let z0 = -2.5 + k as f32 * 0.55;
+            for (row, y0) in [(0usize, 0.62f32), (1, 0.9)] {
+                if (k + row) % 2 == 0 {
+                    van.cuboid(Vec3::new(x - 0.005, y0, z0), Vec3::new(x + 0.025, y0 + 0.28, z0 + 0.55), DARK, TRIM);
+                }
+            }
+        }
+    }
+    for k in 0..4 {
+        let x0 = -0.97 + k as f32 * 0.485;
+        if k % 2 == 0 {
+            van.cuboid(Vec3::new(x0, 0.62, 2.65), Vec3::new(x0 + 0.485, 0.9, 2.67), DARK, TRIM);
+        }
+    }
+    // Roof: the sign box (FOLLOW ME, read from behind) and the beacon bar.
+    van.cuboid(Vec3::new(-0.75, 1.95, 0.6), Vec3::new(0.75, 2.4, 0.75), DARK, TRIM);
+    van.cuboid(Vec3::new(-0.7, 2.0, 0.76), Vec3::new(0.7, 2.35, 0.78), [0.95, 0.85, 0.3], TRIM);
+    van.cuboid(Vec3::new(-0.6, 1.95, -1.3), Vec3::new(0.6, 2.1, -1.05), [0.9, 0.5, 0.05], TRIM);
+    for (x, z) in [(-0.86, -1.85), (0.86, -1.85), (-0.86, 1.75), (0.86, 1.75)] {
+        tyre(&mut van, x, z, 0.35);
+    }
+    vec![cat.done(), boxm.done(), van.done()]
+}
+
 /// Every airport model, in the order of the `M_*` constants.
 pub fn build() -> Vec<Mesh> {
     let specs = [
@@ -548,6 +625,7 @@ pub fn build() -> Vec<Mesh> {
     out.extend(bridge());
     out.push(mast());
     out.extend(vehicles());
+    out.extend(ramp_vehicles());
     debug_assert_eq!(out.len(), COUNT);
     let _ = (PI, Vec2::ZERO);
     out

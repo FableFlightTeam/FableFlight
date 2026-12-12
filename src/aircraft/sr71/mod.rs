@@ -276,18 +276,59 @@ const fn main_leg(x: f64, name: &'static str, kick: f64) -> Leg {
         nf_max: 5.0e6,
         steer: 0.0,
         brakes: true,
-        side_k: 4.5e5,
-        side_mu: 0.8,
-        roll_k: 6.0e3,
+        mu: 0.8,
         roll_mu: 0.02,
-        brake_k: 1.5e5,
         // (small wheels and a lot of energy to lose: the brakes are good for a quarter of a g or so, the parachute for the rest)
         brake_mu: 0.3,
         fold_vn: 3.5,
         fold_kick: DVec3::new(0.3, 0.0, kick),
         name,
+        // about 415 psi, nitrogen-filled (boltflight.com, unsourced: an estimate); three tyres a leg
+        tyre: Tyre { wheels: 3, pressure: 2860.0, caster: 0.0, oleo: true, antiskid: true },
     }
 }
+
+/// The surface-element rig (aero.rs). Sources and estimates:
+///
+/// - the wing from this model's own planform (`wing_sect`), with its
+///   outboard leading edge's conical camber as a degree and a half of
+///   camber (estimate); the chines' lift and their nose-up moment as
+///   fuselage coefficients, and the wing's 52° leading edge's vortex lift,
+///   are estimates (the chines carry their lift well ahead of the CG: what
+///   was built to keep the centre of lift from running aft past the speed
+///   of sound, so that it trims at Mach 3 with a few degrees of elevon);
+/// - the two all-moving fins canted 15° inboard, and the elevons (inboard,
+///   in the flap span, and outboard), from this model's geometry; their
+///   areas and travel are estimates for the type (fins about 6.5 m² each,
+///   ±20°; elevons 20° up / 15° down in pitch, ±6° in roll);
+/// - the CG moved aft with the Mach number by the fuel sequencing, from
+///   about 17% of the chord subsonic to 25% at Mach 3.2 (estimate);
+/// - its stability augmentation in all three axes, as dampers, and sideslip
+///   fed to the rudders, which its marginal fins need at Mach 3; the stick's
+///   authority geared down with the dynamic pressure in all three axes, the
+///   pitch the hardest, to a fifth at most (its elevons lift as they pitch
+///   it: at 400 kt a full push is two g more at once, before the nose has
+///   moved; 2.5 g by the book is not much stick); and its automatic pitch
+///   warning's pusher, past 12° of angle of attack; all estimated gains.
+pub static RIG: crate::aero::Rig = crate::aero::Rig {
+    wing_foil: crate::aero::Foil2d { cl_a: 6.0, a0: -0.026, cl_max: 1.0, cd0: 0.004, cm0: 0.0 },
+    wing_strips: 14,
+    oswald: 0.75,
+    elevons: true,
+    flap: crate::aero::Ctrl { span: [1.8, 5.02], chord: 0.1, travel: [0.0, 0.0] },
+    aileron_chord_m: 1.3,
+    aileron_travel: [0.1047, 0.1047],
+    elevator: crate::aero::Ctrl { span: [0.0, 0.0], chord: 0.0, travel: [0.3491, 0.2618] },
+    trim: [0.0873, 0.1745],
+    fin: crate::aero::Planform { root: DVec3::new(4.12, 0.66, st(-8.9)), tip: DVec3::new(3.40, 3.34, st(-10.3)), chord: [3.2, 1.5], incidence: [0.0, 0.0] },
+    rudder: crate::aero::Ctrl { span: [0.0, 3.0], chord: 1.0, travel: [0.3491, 0.3491] },
+    fuse: crate::aero::Fuse { cm_a: 0.2, cn_b: -0.03, cl_b: 0.0, cy_b: -0.3, cl_a: 0.3 },
+    vortex: 2.5,
+    vortex_burst: 0.49,
+    fcs: crate::aero::Fcs { damp: [1.5, 1.0, 3.0], damp_auth: 0.3, gear_q: 8000.0, gear_pitch: 1.15, yaw_beta: 2.0, pusher: 0.2094, ..crate::aero::Fcs::NONE },
+    cg_mach: &[(0.0, 0.167), (0.9, 0.167), (2.0, 0.235), (3.2, 0.25)],
+    ..crate::aero::Rig::BASE
+};
 
 pub static SPEC: Spec = Spec {
     id: 7,
@@ -370,15 +411,13 @@ pub static SPEC: Spec = Spec {
             nf_max: 2.4e6,
             steer: 1.0,
             brakes: false,
-            side_k: 2.0e5,
-            side_mu: 0.8,
-            roll_k: 3.0e3,
+            mu: 0.8,
             roll_mu: 0.02,
-            brake_k: 0.0,
             brake_mu: 0.0,
             fold_vn: 3.0,
             fold_kick: DVec3::new(-0.2, 0.0, 0.0),
             name: "NOSE GEAR",
+            tyre: Tyre { wheels: 2, pressure: 2860.0, caster: 0.0, oleo: true, antiskid: true },
         },
         main_leg(-2.55, "LEFT MAIN GEAR", 0.2),
         main_leg(2.55, "RIGHT MAIN GEAR", -0.2),
@@ -433,6 +472,7 @@ pub static SPEC: Spec = Spec {
     slats_at: 0,
     lever: None,
     gear_rate: 1.0 / 6.0,
+    electric_actuators: false,
     // 500 kt indicated (it climbs at 450), Mach 3.3.
     vne: 500.0 * KT,
     mmo: 3.3,
@@ -449,14 +489,16 @@ pub static SPEC: Spec = Spec {
     // military power, 25,500 lbf (113.4 kN) in afterburner (Space). (The
     // 34,000 lbf often quoted, and the book's thrust over weight of 0.44, are
     // the bare engine's: the installed figures are what give the book's
-    // take-off run and rate of climb.) The faster it goes the more of its
+    // take-off run and rate of climb.) The lapse is an afterburning
+    // turbojet's (Mattingly's): a little more thrust with the ram at Mach
+    // 0.5 than standing, three quarters more by Mach 1.3. The faster it goes the more of its
     // afterburning thrust is the ram air through the inlets and round the
     // engine: the lapse gives it a quarter more thrust than drag at Mach 3.2
     // and 80,000 ft in full afterburner, and `inlet_mach` holds it there (it
     // settles near Mach 3.2 to 3.25, under its limit). Without the
     // afterburners there is none of that (`dry_mach`): military power will
     // not keep it supersonic, and at Mach 3 it is next to nothing.
-    engine: Engine::Fan(Fan { n: 2, thrust: 80_070.0, idle: 0.65, idle_thrust: 0.05, n1_rpm: 7_400.0, spool_up: 0.6, spool_down: 0.5, reverse: 0.0, reverser_time: 1.0, boost: 1.4167, mach_lapse: [0.25, 0.6064], nozzle_z: 12.4 - CG }),
+    engine: Engine::Fan(Fan { n: 2, thrust: 80_070.0, idle: 0.65, idle_thrust: 0.05, n1_rpm: 7_400.0, spool_up: 0.6, spool_down: 0.5, reverse: 0.0, reverser_time: 1.0, boost: 1.4167, mach_lapse: [0.15, 0.5752], nozzle_z: 12.4 - CG }),
     // Estimates: a big, heavy delta flown through stability augmentation,
     // slow to answer in pitch and roll, with little stick to pull g with.
     handling: Handling {
@@ -486,10 +528,13 @@ pub static SPEC: Spec = Spec {
         stall_drop: 0.6,
         stall_yaw: 1.2,
     },
+    rig: Some(&RIG),
     cruise: 200.0,
     approach: (90.0, 0),
     cam_dist: 46.0,
     shadow_r: 19.0,
+    rotor: None,
+    floats: false,
     sound: Sound::Turbojet,
 };
 

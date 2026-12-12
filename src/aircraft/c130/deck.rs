@@ -36,8 +36,9 @@
 //!   wheel steering wheel on the pilot's and aft of it the ramp and door
 //!   switch (see "Simplified"); a riveted trim panel along each wall above
 //!   the console with the map case, the oxygen hose and mask.
-//! - The two control columns with their U-shaped wheels, rudder pedals with
-//!   toe brakes, the pilots' seats with harnesses, behind them the flight
+//! - The two control columns with their "ram's horn" wheels (`columns`:
+//!   grey frame, black scalloped horns, switch caps; see docs/cockpit-audits/
+//!   c130.md), rudder pedals with toe brakes, the pilots' seats with harnesses, behind them the flight
 //!   engineer's raised seat, the navigator's station on the right (table,
 //!   radio rack, swivel seat), the crew bunk on the left, the aft bulkhead.
 //! - Lining (cream insulation blankets over the interior-green structure),
@@ -72,7 +73,7 @@
 //!
 //! # Instruments
 //!
-//! Drawn in plane.wgsl (`gauge`, ids in `gauge_id`) from main.rs
+//! Drawn in plane.wgsl (`gauge`, ids in `gauge_id`) from game/scene.rs
 //! `instruments` (the jet readings). The four T56s are the simulator's one
 //! `Engine::Fan` (n = 4), so the four columns read alike. Mapping (plane.wgsl
 //! `c130_eng`): % RPM = 100 x the simulated propeller speed: 72% at ground
@@ -81,7 +82,7 @@
 //! 100% (the real engine holds 100% in flight and changes blade angle: not
 //! simulated, see flight.rs); torque = 700 + 18,900 x the power setting above idle (in-lb, to 19,600 at
 //! full power; slightly negative while the starter motors it); TIT from
-//! main.rs (560 C at idle to 1,010 C at full power, the flight-model agent's
+//! game/scene.rs (560 C at idle to 1,010 C at full power, the flight-model agent's
 //! estimate); fuel flow is the engine's burn (one quarter of the total);
 //! oil pressures follow the engine speed; oil temperature is the outside air
 //! until it runs, then 75 C (the warm-up is not simulated); oil quantity
@@ -139,7 +140,8 @@
 //! on the loadmaster's panel in the cargo compartment, not on the flight
 //! deck: the switch here is a stand-in. Decorative: the fire handles and
 //! agent discharge, every overhead panel but the battery and start switches,
-//! the autopilot controller (the keys work it), the synchrophaser, TD
+//! the autopilot controller (the keys work it), the control wheels' AP
+//! disconnect button (`ap_disc`, the pilot's) and interphone rocker, the synchrophaser, TD
 //! valves, aileron and rudder trim knobs, radios, nav station, the second
 //! pair of rudder pedals' brakes, the nose wheel steering wheel (it turns
 //! with the steering but is not a mouse target: there is no steering
@@ -147,8 +149,6 @@
 //!
 //! # Known departures from the real flight deck
 //!
-//! - The overhead panel sits further aft than on the real aircraft, where it
-//!   starts just behind the windshield (it is placed by `dims::OVHD_*`).
 //! - The chin windows are mostly below the deck floor here (`dims::WINDOWS`
 //!   puts them low): from inside only their top edge shows, at the floor.
 //! - 16 window openings (8 a side, `dims::WINDOWS`) stand for the real 23;
@@ -217,7 +217,6 @@ const SEAT_BACK: Mat = mt(mat::FABRIC, 0.028, 0.028, 0.03).pat(pat::SEAT);
 const SEAT_FRAME: Mat = mt(mat::SATIN, 0.20, 0.21, 0.21);
 const HARNESS: Mat = mt(mat::FABRIC, 0.22, 0.22, 0.17).pat(pat::WEBBING);
 const YOKE_MAT: Mat = mt(mat::PLASTIC, 0.022, 0.022, 0.024);
-const COLUMN_MAT: Mat = mt(mat::SATIN, 0.045, 0.048, 0.05);
 const YELLOW: Mat = mt(mat::PAINT, 0.62, 0.44, 0.03);
 const RED: Mat = mt(mat::PAINT, 0.45, 0.03, 0.02);
 const WOOD: Mat = mt(mat::SATIN, 0.38, 0.22, 0.09);
@@ -580,7 +579,10 @@ impl Chart {
                 let du = g((i + 1).min(nz - 1), j).unwrap_or(pc) - g(i.saturating_sub(1), j).unwrap_or(pc);
                 let dv = g(i, (j + 1).min(ns - 1)).unwrap_or(pc) - g(i, j.saturating_sub(1)).unwrap_or(pc);
                 let mut n = du.cross(dv).normalize_or_zero();
-                if n.dot(Vec3::new(-pc.x, FLOOR + 0.9 - pc.y, 0.0)) < 0.0 {
+                // (the way in: toward the middle of the deck at the pilots'
+                // station, which also holds where the ceiling slopes steeply
+                // down to the windshield's foot ahead of it)
+                if n.dot(Vec3::new(0.0, FLOOR + 0.6, EYE.z) - pc) < 0.0 {
                     n = -n;
                 }
                 let k = c.k(i, j);
@@ -1044,9 +1046,9 @@ fn window_frames(m: &mut Mesh) {
 }
 
 /// The sun visors (tinted plastic), stowed flat under the ceiling over each
-/// pilot just aft of the brow windows, on the rod they swing down on.
+/// pilot, on the rod they swing down on.
 fn sun_visors(m: &mut Mesh) {
-    let zv = bz(WINDOWS[2].pts[1][0] + WIN_R + 0.16);
+    let zv = EYE.z + 0.05;
     for sx in [-1.0f32, 1.0] {
         let p = inside(Vec3::new(sx * 0.53, deck_ceiling(zv) - 0.035, zv), 0.03);
         m.rbox(&mt(mat::PLASTIC, 0.035, 0.05, 0.04), p, Vec3::new(0.10, 0.003, 0.09), 0.003, Quat::IDENTITY);
@@ -1227,7 +1229,7 @@ fn side_panel(m: &mut Mesh, f: &Face, sx: f32) {
     let yb = FLOOR + 0.60;
     let z_o = PANEL_Z + 0.20;
     let top_in = PANEL_TOP_Y - 0.02;
-    let top_out = by(2.87);
+    let top_out = PANEL_TOP_Y - 0.19;
     let pt = |a: f32, b: f32| -> Vec3 {
         let yi = yb + (top_in - yb) * b;
         let yo = yb + (top_out - yb) * b;
@@ -1330,7 +1332,7 @@ fn glareshield(m: &mut Mesh, f: &Face) {
 /// engine stack and the gear handle are seen over it. (`dims::PED_TOP_Y` is
 /// the envelope's allowance; the pedestal is built lower than it.)
 fn q_pivot_y() -> f32 {
-    by(2.47)
+    FLOOR + 0.42
 }
 const Q_R: f32 = 0.125;
 const Q_ANG: f32 = 0.78;
@@ -1401,6 +1403,19 @@ fn pedestal(m: &mut Mesh, b: &mut Builder) {
             let ang = (a - 0.5) * 2.0 * (Q_ANG - 0.06);
             (Vec3::new(x + (c - 0.5) * 0.007, yq + ang.cos() * (Q_R + 0.0006), zq + ang.sin() * (Q_R + 0.0006)), [a, c], 0.0)
         });
+    }
+    // The condition levers' comb: curved grey fins standing out of the arc
+    // between their slots (the photographs' ribbed right half), so each
+    // lever runs in its own channel.
+    let fin = mt(mat::PLASTIC, 0.20, 0.205, 0.21).pat(pat::PANEL);
+    let ring = |r: f32, a0: f32, a1: f32, n: usize| -> Vec<Vec2> { (0..=n).map(|k| { let a = a0 + (a1 - a0) * k as f32 / n as f32; Vec2::new(a.sin() * r, a.cos() * r) }).collect() };
+    // (None between levers 2 and 3: the gate legends are printed there.)
+    for k in [0usize, 1, 3, 4] {
+        let xf = COND_LEVER_X[0] - 0.020 + k as f32 * (COND_LEVER_X[1] - COND_LEVER_X[0]);
+        let a = Q_ANG - 0.03;
+        let mut outline = ring(Q_R + 0.026, -a + 0.05, a - 0.05, 18);
+        outline.extend(ring(Q_R - 0.004, a, -a, 18));
+        m.slab(&fin, &outline, &[], Vec3::new(xf - 0.003, yq, zq), Vec3::Z, Vec3::Y, 0.006);
     }
     // The divider between the two halves, the gate legends on the arc.
     m.rbox(&BLACK_PANEL, Vec3::new(0.0, yq + Q_R - 0.022, zq), Vec3::new(0.008, 0.02, Q_R * 0.6), 0.004, Quat::IDENTITY);
@@ -1544,15 +1559,21 @@ fn overhead(m: &mut Mesh, b: &mut Builder) {
     guarded(m, &g.sub(0.0, 0.0, 0.004), 0.0, v0 + 0.055, true);
     let clear = mt(mat::GLASS, 0.5, 0.48, 0.45);
     let _ = clear;
+    // Each T-handle (as in the Belgian CH-11's photograph): a translucent
+    // grip, a red warning lamp inside it, on a steel shank out of a black
+    // housing, its engine's number in white on the housing's aft face.
     for k in 0..5 {
         let u = [-0.30f32, -0.17, 0.12, 0.25, 0.36][k];
         let c = g.at_h(u, v0 + 0.03, 0.0);
-        m.tube(&CHROME, &[c, c - Vec3::Y * 0.035], &|_| 0.004, 8, true);
+        m.rbox(&BLACK_PANEL, c - Vec3::Y * 0.006, Vec3::new(0.030, 0.006, 0.016), 0.003, Quat::IDENTITY);
+        m.tube(&CHROME, &[c - Vec3::Y * 0.01, c - Vec3::Y * 0.034], &|_| 0.0045, 10, true);
         let hc = c - Vec3::Y * 0.042;
-        m.rbox(&mt(mat::PLASTIC, 0.55, 0.52, 0.48), hc, Vec3::new(0.045, 0.009, 0.012), 0.008, Quat::IDENTITY);
-        m.rbox(&mt(mat::PLASTIC, 0.40, 0.04, 0.03), hc + Vec3::new(0.0, -0.002, 0.0), Vec3::new(0.025, 0.006, 0.008), 0.004, Quat::IDENTITY);
-        let hf = Face::new(hc + Vec3::new(0.0, -0.0092, 0.0), Vec3::X, Vec3::Z);
-        word(m, &hf, 0.0, 0.0, 0.007, ["1", "2", "3", "4", "GTC"][k], Vec3::new(0.55, 0.52, 0.48));
+        let grip: Vec<Vec3> = [-0.040f32, -0.036, 0.036, 0.040].iter().map(|&dx| hc + Vec3::new(dx, 0.0, 0.0)).collect();
+        m.tube(&mt(mat::PLASTIC, 0.62, 0.60, 0.56), &grip, &|t| if t < 0.05 || t > 0.95 { 0.0085 } else { 0.0095 }, 14, true);
+        m.lathe(&mt(mat::PLASTIC, 0.55, 0.53, 0.50), hc + Vec3::Y * 0.004, Vec3::Y, &[[0.011, 0.0], [0.0085, 0.006], [0.0, 0.006]], 12, false);
+        m.rbox(&mt(mat::PLASTIC, 0.40, 0.04, 0.03), hc + Vec3::new(0.0, -0.004, 0.0), Vec3::new(0.022, 0.0062, 0.0062), 0.004, Quat::IDENTITY);
+        let pf = Face::new(c + Vec3::new(0.0, -0.006, 0.0165), Vec3::X, Vec3::Y);
+        word(m, &pf.sub(0.0, 0.0, 0.0006), 0.0, 0.0, 0.0072, ["1", "2", "3", "4", "GTC"][k], black());
     }
 
     // Columns: electrical (left), engine start / fuel (middle), anti-ice and air conditioning (right).
@@ -1723,14 +1744,16 @@ fn side_consoles(m: &mut Mesh, b: &mut Builder) {
     let u = ax.any_orthonormal_vector();
     let v = ax.cross(u);
     let rim: Vec<Vec3> = (0..=32).map(|k| { let a = k as f32 / 32.0 * TAU; tc + ax * 0.03 + (u * a.cos() + v * a.sin()) * 0.068 }).collect();
-    w.tube(&YOKE_MAT, &rim, &|_| 0.008, 8, false);
+    w.tube(&YOKE_MAT.pat(pat::KNURL), &rim, &|_| 0.008, 10, false);
     for k in 0..3 {
         let a = k as f32 / 3.0 * TAU;
         w.tube(&YOKE_MAT, &[tc + ax * 0.01, tc + ax * 0.03 + (u * a.cos() + v * a.sin()) * 0.064], &|_| 0.005, 6, true);
     }
     w.lathe(&YOKE_MAT, tc, ax, &[[0.018, 0.0], [0.018, 0.03], [0.0, 0.032]], 12, false);
     let knobp = tc + ax * 0.03 + u * 0.068;
-    w.tube(&CHROME, &[knobp, knobp + ax * 0.035], &|_| 0.006, 8, true);
+    // The spinner knob on the rim (free to turn on its pin).
+    w.tube(&CHROME, &[knobp, knobp + ax * 0.012], &|_| 0.004, 8, true);
+    w.lathe(&YOKE_MAT, knobp + ax * 0.010, ax, &[[0.0085, 0.0], [0.0095, 0.006], [0.0095, 0.022], [0.0075, 0.028], [0.0, 0.029]], 12, true);
     b.add("nose wheel steering", G_ENGINE, w, Anim::hinge(Drive::new(Input::Steer, -2.0)), tc, ax, None);
     word(m, &Face::new(tc + Vec3::new(0.06, -0.044, -0.09), Vec3::X, Vec3::NEG_Z), 0.0, 0.0, 0.005, "NOSE", black());
     // The ramp and aft door switch's plate (the switch itself is in `levers`).
@@ -1764,7 +1787,7 @@ fn aft_deck(m: &mut Mesh) {
     let xt = xw - 0.55;
     m.rbox(&WOOD, Vec3::new((xt + xw) * 0.5, yt, zc), Vec3::new((xw - xt) * 0.5, 0.012, (nz1 - nz0) * 0.5), 0.006, Quat::IDENTITY);
     m.rbox(&CHROME, Vec3::new(xt + 0.01, yt - 0.02, zc), Vec3::new(0.008, 0.012, (nz1 - nz0) * 0.5), 0.004, Quat::IDENTITY);
-    let rack = Face::new(Vec3::new(deck_half_w(zc, yt + 0.62) - 0.17, yt + 0.36, zc), Vec3::new(0.0, 0.0, 1.0), Vec3::Y);
+    let rack = Face::new(Vec3::new(deck_half_w(zc - 0.40, yt + 0.62) - 0.17, yt + 0.36, zc), Vec3::new(0.0, 0.0, 1.0), Vec3::Y);
     let rack = if rack.n().x > 0.0 { Face::new(rack.o, -rack.ax, rack.ay) } else { rack };
     m.rbox(&mt(mat::SATIN, 0.20, 0.22, 0.22), rack.at_h(0.0, 0.0, -0.08), Vec3::new(0.40, 0.26, 0.08), 0.01, rack.rot());
     for r in 0..3 {
@@ -1784,7 +1807,8 @@ fn aft_deck(m: &mut Mesh) {
     // The crew bunk along the left wall, aft, its curtain rail.
     let (bz0, bz1) = (DECK_AFT_Z - 1.90, DECK_AFT_Z - 0.06);
     let yb = FLOOR + 0.48;
-    let xwb = -(deck_half_w(bz0, FLOOR + 0.01).min(deck_half_w(bz1, FLOOR + 0.01)) - 0.02);
+    // (the wall at its narrowest from the floor up to the cushion's top)
+    let xwb = -([bz0, bz1].iter().flat_map(|&z| [0.01f32, 0.3, 0.62].map(|dy| deck_half_w(z, FLOOR + dy))).fold(f32::MAX, f32::min) - 0.02);
     let xi = xwb + 0.66;
     m.rbox(&SEAT_FRAME, Vec3::new((xwb + xi) * 0.5, (FLOOR + yb) * 0.5, (bz0 + bz1) * 0.5), Vec3::new((xi - xwb) * 0.5, (yb - FLOOR) * 0.5, (bz1 - bz0) * 0.5), 0.01, Quat::IDENTITY);
     m.rbox(&mt(mat::FABRIC, 0.10, 0.12, 0.08).pat(pat::SEAT), Vec3::new((xwb + xi) * 0.5, yb + 0.05, (bz0 + bz1) * 0.5), Vec3::new((xi - xwb) * 0.5 - 0.01, 0.05, (bz1 - bz0) * 0.5 - 0.01), 0.04, Quat::IDENTITY);
@@ -1826,35 +1850,55 @@ fn levers(b: &mut Builder) {
     let yq = q_pivot_y();
     let zq = PED_LEVER_Z;
     let pf = panel_face();
-    // The four power levers: a straight shaft and the paddle grip; forward of
-    // flight idle the throttle, back past ground idle into reverse.
-    for &x in &POWER_LEVER_X {
+    // The four power levers, as on the museum's USAF H ("Lockheed C-130
+    // Hercules flight deck.jpg"): flat polished blades standing out of the
+    // quadrant's slots, each topped by a black block knob with the engine's
+    // number in white on its aft face; side by side the four knobs make one
+    // bar a hand closes over. A lip under each knob's aft edge is what the
+    // fingers lift to take the lever over the flight idle gate into the
+    // ground range. Forward of flight idle the throttle, back past ground
+    // idle into reverse.
+    let knob_mat = mt(mat::PLASTIC, 0.022, 0.022, 0.024);
+    let blade = mt(mat::ALU, 0.66, 0.67, 0.69);
+    for (e, &x) in POWER_LEVER_X.iter().enumerate() {
         let piv = Vec3::new(x, yq, zq);
         let mut m = Mesh::default();
         let grip = piv + Vec3::new(0.0, POWER_LEN, -0.004);
         // (The block in the slot, standing a centimetre out of the arc.)
         m.rbox(&mt(mat::PLASTIC, 0.03, 0.03, 0.032), piv + Vec3::new(0.0, Q_R - 0.017, 0.0), Vec3::new(0.0055, 0.027, 0.020), 0.004, Quat::IDENTITY);
-        m.tube(&ALU, &[piv + Vec3::Y * (Q_R - 0.01), piv + Vec3::new(0.0, (Q_R + POWER_LEN) * 0.5, 0.004), grip - Vec3::Y * 0.012], &|_| 0.0055, 8, true);
-        m.rbox(&mt(mat::PLASTIC, 0.025, 0.025, 0.027), grip, Vec3::new(0.010, 0.013, 0.024), 0.008, Quat::from_rotation_x(-0.15));
-        m.rbox(&mt(mat::PLASTIC, 0.03, 0.03, 0.03).pat(pat::KNURL), grip + Vec3::new(0.0, 0.0, -0.022), Vec3::new(0.0105, 0.010, 0.004), 0.003, Quat::IDENTITY);
+        // The blade: flat, wider fore and aft than across, tapering up.
+        let y0 = Q_R - 0.012;
+        let y1 = POWER_LEN - 0.012;
+        let outline = [Vec2::new(-0.012, y0), Vec2::new(0.012, y0), Vec2::new(0.008, y1), Vec2::new(-0.010, y1)];
+        m.slab(&blade, &outline, &[], piv + Vec3::new(-0.0022, 0.0, 0.0), Vec3::Z, Vec3::Y, 0.0044);
+        // The knob: a rounded block, its top crowned, the lift lip aft.
+        m.rbox(&knob_mat, grip + Vec3::new(0.0, 0.001, 0.0), Vec3::new(0.0168, 0.0125, 0.0115), 0.0055, Quat::IDENTITY);
+        m.rbox(&knob_mat, grip + Vec3::new(0.0, 0.0115, 0.0), Vec3::new(0.0150, 0.0030, 0.0095), 0.0028, Quat::IDENTITY);
+        m.rbox(&knob_mat, grip + Vec3::new(0.0, -0.0115, 0.0105), Vec3::new(0.0160, 0.0028, 0.0040), 0.0018, Quat::from_rotation_x(0.35));
+        rect(&mut m, &legend_mat(style::TEXT, sid(["1", "2", "3", "4"][e]), black()), grip + Vec3::new(0.0, 0.002, 0.0118), Vec3::X, Vec3::Y, 0.0060, 0.0072);
         let anim = Anim::hinge2(Drive::new(Input::Throttle, -0.70).offset(0.25), Drive::new(Input::Reverser, 0.30));
         let k = b.add("power lever", G_ENGINE, m, anim, piv, Vec3::X, None);
         b.pieces[k].hotspot = Some(Hotspot { hold: Some("reversers"), ..Hotspot::wheel(grip - piv, 0.016, "throttle_up", "throttle_down") });
     }
-    // The four condition levers: curved shafts, a ball knob and the engine's
-    // number tag; all four go between GROUND STOP and RUN with the fuel control.
+    // The four condition levers: polished round rods out of the comb, swept
+    // forward at the top (the swan neck in the photographs), each ending in
+    // a small black flag knob with the engine's number in white on its aft
+    // face; all four go between GROUND STOP and RUN with the fuel control.
     for (k, &x) in COND_LEVER_X.iter().enumerate() {
         let piv = Vec3::new(x, yq, zq);
         let mut m = Mesh::default();
         let knob = piv + Vec3::new(0.0, COND_LEN, -0.045);
-        let pts: Vec<Vec3> = (0..=8).map(|i| { let t = i as f32 / 8.0; piv + Vec3::new(0.0, Q_R - 0.03 + (COND_LEN - Q_R + 0.03) * t, -0.045 * t * t) }).collect();
-        m.tube(&CHROME, &pts, &|_| 0.0045, 8, true);
-        m.lathe(&mt(mat::PLASTIC, 0.03, 0.03, 0.032), knob, Vec3::Y, &[[0.0, -0.012], [0.010, -0.010], [0.0125, -0.002], [0.011, 0.008], [0.0, 0.012]], 14, true);
-        let tag = knob + Vec3::new(0.0, -0.040, 0.010);
-        m.rbox(&mt(mat::PLASTIC, 0.85, 0.85, 0.82), tag, Vec3::new(0.0085, 0.010, 0.0012), 0.002, Quat::from_rotation_x(-0.4));
-        let tf = Face::new(tag + Quat::from_rotation_x(-0.4) * Vec3::new(0.0, 0.0, 0.0014), Vec3::X, Quat::from_rotation_x(-0.4) * Vec3::Y);
-        rect(&mut m, &legend_mat(style::TEXT, sid(["1", "2", "3", "4"][k]), Vec3::new(0.85, 0.85, 0.82)), tf.o, tf.ax, tf.ay, 0.006, 0.0075);
-        // (TEXT is white ink: the tag's number in black is printed as its shadow.)
+        let pts: Vec<Vec3> = (0..=10)
+            .map(|i| {
+                let t = i as f32 / 10.0;
+                let s = smoothstep(0.45, 1.0, t);
+                piv + Vec3::new(0.0, Q_R - 0.03 + (COND_LEN - Q_R + 0.03 - 0.012) * t, -0.045 * s)
+            })
+            .collect();
+        m.tube(&CHROME, &pts, &|t| 0.0042 - 0.0008 * t, 10, true);
+        m.lathe(&CHROME, piv + Vec3::Y * (Q_R + 0.004), Vec3::Y, &[[0.0075, 0.0], [0.0075, 0.004], [0.0048, 0.008], [0.0, 0.008]], 12, false);
+        m.rbox(&knob_mat, knob, Vec3::new(0.0105, 0.0135, 0.0055), 0.0035, Quat::IDENTITY);
+        rect(&mut m, &legend_mat(style::TEXT, sid(["1", "2", "3", "4"][k]), black()), knob + Vec3::new(0.0, 0.0, 0.0058), Vec3::X, Vec3::Y, 0.0062, 0.0085);
         // Driven by the fuel control alone (`FuelControl(0)`: the one
         // simulated fuel control, as `ignition` sets it), not `Input::Ignition`,
         // which also reads 1.5 while the starter turns: the levers stay at
@@ -1870,8 +1914,22 @@ fn levers(b: &mut Builder) {
     let mut fl = Mesh::default();
     let fk = fp + Vec3::Y * 0.165;
     fl.tube(&CHROME, &[fp + Vec3::Y * 0.08, fk - Vec3::Y * 0.01], &|_| 0.0045, 8, true);
-    // The knob: an aerofoil section, the way flap handles are.
-    fl.rbox(&mt(mat::PLASTIC, 0.72, 0.72, 0.70), fk, Vec3::new(0.022, 0.009, 0.014), 0.008, Quat::IDENTITY);
+    // The knob: an aerofoil section seen from the side (leading edge
+    // forward, the chord fore and aft), extruded across: the shape-coded
+    // flap handle. Light grey, rubbed darker where the hand goes.
+    let foil: Vec<Vec2> = (0..=28)
+        .map(|k| {
+            // Round the section: upper surface aft to fore, then lower fore to aft.
+            let t = k as f32 / 28.0;
+            let (u, up) = if t < 0.5 { (1.0 - 2.0 * t, 1.0) } else { (2.0 * t - 1.0, -1.0) };
+            let x = u * u;
+            let th = 0.12 * 5.0 * (0.2969 * x.sqrt() - 0.1260 * x - 0.3516 * x * x + 0.2843 * x * x * x - 0.1036 * x * x * x * x);
+            let camber = 0.035 * (1.0 - (2.0 * x - 1.0).powi(2));
+            Vec2::new(-0.022 + x * 0.046, (camber + up * th) * 0.046 * 2.2)
+        })
+        .collect();
+    fl.slab(&mt(mat::PLASTIC, 0.55, 0.56, 0.55), &foil, &[], fk + Vec3::new(-0.017, -0.004, 0.0), Vec3::Z, Vec3::Y, 0.034);
+    fl.rbox(&mt(mat::PLASTIC, 0.06, 0.06, 0.062), fk + Vec3::new(0.0, -0.010, 0.0), Vec3::new(0.007, 0.004, 0.007), 0.002, Quat::IDENTITY);
     let k = b.add("flap lever", G_ENGINE, fl, Anim::hinge(Drive::new(Input::FlapLever, 0.80).offset(-0.40)), fp, Vec3::X, None);
     b.pieces[k].hotspot = Some(Hotspot::wheel(Vec3::Y * 0.165, 0.018, "flaps_up", "flaps_down"));
 
@@ -1941,58 +1999,177 @@ fn levers(b: &mut Builder) {
     b.pieces[i].hotspot = Some(Hotspot::click(Vec3::Y * 0.021, 0.012, "canopy"));
 }
 
+/// A control wheel horn's grip: an oval section `w` across (along `side`)
+/// and `d` fore and aft, from `a` up to `b`, four finger scallops on its
+/// forward face wrapping round to the outer side (where the fingertips of a
+/// hand closed round the horn from behind lie), the palm swell aft.
+fn horn_grip(m: &mut Mesh, mm: &Mat, a: Vec3, b: Vec3, side: Vec3, w: f32, d: f32) {
+    let up = (b - a).normalize();
+    let side = (side - up * side.dot(up)).normalize();
+    let fwd = side.cross(up); // (with side out and up: toward the panel when side is +x... fixed below)
+    let fwd = if fwd.z > 0.0 { -fwd } else { fwd };
+    let (nt, ns) = (26usize, 22usize);
+    let len = (b - a).length();
+    let start = m.v.len();
+    let rows: Vec<Vec<SP>> = (0..=nt)
+        .map(|i| {
+            let t = i as f32 / nt as f32;
+            // Rounded off at both ends into the bar and the cap.
+            let end = (1.0 - (2.0 * t - 1.0).powi(8)).max(0.0).sqrt() * 0.18 + 0.82;
+            let band = smoothstep(0.08, 0.16, t) * (1.0 - smoothstep(0.80, 0.88, t));
+            let scallop = 0.5 - 0.5 * (TAU * 4.0 * (t - 0.08) / 0.80).cos();
+            let swell = (PI * t).sin();
+            (0..=ns)
+                .map(|j| {
+                    let th = j as f32 / ns as f32 * TAU;
+                    let (c, s) = (th.cos(), th.sin());
+                    // s > 0: the forward face; c > 0: the outer side.
+                    let front = (s.max(0.0) * (0.55 + 0.45 * c.max(0.0))).powf(1.5);
+                    let k = 1.0 - band * front * scallop * 0.16 + (-s).max(0.0) * swell * 0.08;
+                    let p = a + up * (t * len) + (side * c * w + fwd * s * d) * k * end;
+                    (p, [th * w, t * len], 0.0)
+                })
+                .collect()
+        })
+        .collect();
+    m.grid(mm, &rows, true, false);
+    // Normals out of the grip.
+    for v in &mut m.v[start..] {
+        let p = Vec3::from(v.pos);
+        let c = a + up * (p - a).dot(up);
+        if Vec3::from(v.nrm).dot(p - c) < 0.0 {
+            v.nrm = (-Vec3::from(v.nrm)).into();
+        }
+    }
+}
+
+/// The C-130H's control columns and wheels, as in the photographs of
+/// HC-130H 1704 and the Belgian CH-11: a light grey column out of a ribbed
+/// rubber boot in the floor, its head bent aft to a black hub whose grey end
+/// plate faces the pilot, and the "ram's horn" wheel: a grey cast frame
+/// slung under the hub, swept up at each end into a black horn with finger
+/// scallops, capped by a switch housing. The outboard cap carries the
+/// dual-element elevator trim switch (thumb) and the red autopilot
+/// disconnect button; the inboard cap the interphone/radio (ICS) rocker and
+/// a second button. (The switch layout on the caps is an estimate from the
+/// photographs: TO 1C-130H-1 was not seen.)
 fn columns(b: &mut Builder) {
+    let col_mat = mt(mat::SATIN, 0.15, 0.158, 0.162).pat(pat::PIT);
+    let frame_mat = mt(mat::SATIN, 0.16, 0.165, 0.17).pat(pat::PIT);
+    let grip_mat = mt(mat::PLASTIC, 0.020, 0.020, 0.022);
+    let cap_mat = mt(mat::PLASTIC, 0.026, 0.026, 0.028);
     for sx in [-1.0f32, 1.0] {
         let x = sx * EYE.x.abs();
-        // The column out of the floor ahead of the seat, the wheel on its top.
-        let base = Vec3::new(x, FLOOR, EYE.z - 0.54);
         let hub = Vec3::new(x, EYE.y - 0.47, EYE.z - 0.43);
-        let mut c = Mesh::default();
-        c.lathe(&mt(mat::RUBBER, 0.03, 0.03, 0.03), base, Vec3::Y, &[[0.08, 0.0], [0.08, 0.02], [0.05, 0.08], [0.04, 0.12]], 16, false);
-        let top = hub + Vec3::new(0.0, -0.02, 0.05);
-        c.tube(&COLUMN_MAT, &[base + Vec3::Y * 0.05, base + Vec3::new(0.0, 0.45, 0.02), top], &|t| 0.036 - 0.008 * t, 14, true);
-        c.rbox(&COLUMN_MAT, top + Vec3::new(0.0, 0.005, -0.01), Vec3::new(0.028, 0.03, 0.03), 0.012, Quat::IDENTITY);
-        let ci = b.add("control column", G_ENGINE, c, Anim::hinge(Drive::new(Input::Pitch, 0.10)), base, Vec3::X, None);
-        // The wheel: a U of two horns on a hub, the switch box on the outboard horn.
-        let ax = (hub - top).normalize();
-        let ax = (ax + Vec3::Z * 2.0).normalize();
+        // The wheel's shaft: aft and a little up, at the pilot.
+        let ax = Vec3::new(0.0, 0.12, 1.0).normalize();
         let rot = Quat::from_rotation_arc(Vec3::Z, ax);
+        let l = |p: Vec3| hub + rot * p;
+        let head = hub - ax * 0.10;
+        let base = Vec3::new(x, FLOOR, head.z - 0.03);
+        // The column, out of the floor ahead of the seat.
+        let mut c = Mesh::default();
+        c.lathe(&mt(mat::RUBBER, 0.028, 0.028, 0.03).pat(pat::HOSE), base, Vec3::Y, &[[0.085, 0.0], [0.085, 0.012], [0.072, 0.03], [0.060, 0.07], [0.048, 0.12], [0.040, 0.16], [0.0, 0.16]], 20, true);
+        c.lathe(&SCREW_BLACK, base, Vec3::Y, &[[0.10, 0.0], [0.10, 0.004], [0.086, 0.006], [0.0, 0.006]], 20, false);
+        let pts = [base + Vec3::Y * 0.12, Vec3::new(x, head.y - 0.16, base.z), Vec3::new(x, head.y - 0.06, base.z + 0.01), head - ax * 0.01];
+        c.tube(&col_mat, &pts, &|t| 0.031 - 0.004 * t, 16, true);
+        // Its head: the bearing housing the wheel's shaft runs in, bolted.
+        let hrot = rot;
+        c.rbox(&col_mat, head - ax * 0.005, Vec3::new(0.038, 0.042, 0.035), 0.016, hrot);
+        for (dx, dy) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            c.bolt(&SCREW_STEEL, head - ax * 0.005 + hrot * Vec3::new(dx * 0.039, dy * 0.024, 0.0), hrot * Vec3::X * dx, 0.004);
+        }
+        let ci = b.add("control column", G_ENGINE, c, Anim::hinge(Drive::new(Input::Pitch, 0.10)), base, Vec3::X, None);
+
+        // The wheel.
         let mut y = Mesh::default();
-        y.lathe(&YOKE_MAT, hub - ax * 0.02, ax, &[[0.045, 0.0], [0.045, 0.03], [0.04, 0.034], [0.0, 0.035]], 18, false);
-        y.disc(&mt(mat::ALU, 0.45, 0.45, 0.46), hub + ax * 0.0151, ax, rot * Vec3::Y, 0.040, 18);
+        // The hub: a black drum from the column's head to the end plate.
+        y.lathe(&YOKE_MAT, head + ax * 0.025, ax, &[[0.034, 0.0], [0.040, 0.008], [0.042, 0.075], [0.040, 0.080], [0.0, 0.080]], 22, false);
+        let plate_c = head + ax * 0.1055;
+        y.lathe(&mt(mat::ALU, 0.42, 0.43, 0.44), plate_c - ax * 0.0015, ax, &[[0.0375, 0.0], [0.0375, 0.002], [0.036, 0.0032], [0.0, 0.0032]], 22, false);
         for k in 0..4 {
-            let a = k as f32 / 4.0 * TAU + 0.6;
-            y.screw(&SCREW_STEEL, hub + ax * 0.016 + rot * (Vec3::new(a.cos(), a.sin(), 0.0) * 0.028), ax, 0.003, a);
+            let a = k as f32 / 4.0 * TAU + 0.785;
+            y.screw(&SCREW_STEEL, plate_c + ax * 0.0018 + rot * (Vec3::new(a.cos(), a.sin(), 0.0) * 0.029), ax, 0.0026, a);
         }
-        let shape: Vec<Vec3> = [(-0.17, 0.10), (-0.175, 0.03), (-0.16, -0.06), (-0.10, -0.10), (0.0, -0.105), (0.10, -0.10), (0.16, -0.06), (0.175, 0.03), (0.17, 0.10)]
-            .iter().map(|&(a, c)| hub + rot * Vec3::new(a, c, 0.0)).collect();
-        y.tube(&YOKE_MAT, &shape, &|t| 0.017 + 0.003 * (t * PI * 2.0).sin().abs(), 12, true);
+        // (Two small knurled studs on the plate: the checklist holder's.)
         for s in [-1.0f32, 1.0] {
-            y.tube(&YOKE_MAT, &[hub + rot * Vec3::new(s * 0.035, -0.01, 0.0), hub + rot * Vec3::new(s * 0.08, -0.095, 0.0)], &|_| 0.014, 10, true);
+            y.lathe(&KNOB.pat(pat::KNURL), plate_c + ax * 0.0015 + rot * Vec3::new(s * 0.012, 0.008, 0.0), ax, &[[0.0045, 0.0], [0.0045, 0.006], [0.0035, 0.0072], [0.0, 0.0075]], 10, false);
         }
-        let ob = sx; // the outboard horn
-        let sb = hub + rot * Vec3::new(ob * 0.165, 0.10, 0.01);
-        y.rbox(&YOKE_MAT, sb, Vec3::new(0.022, 0.03, 0.018), 0.008, rot);
-        for (k, dy) in [0.0f32, -0.02].iter().enumerate() {
-            y.dome(&RED, sb + rot * Vec3::new(-ob * 0.012, *dy, 0.019), rot * Vec3::Z, 0.0055, 0.004, 10, k as f32);
+        // The frame: a web down from the hub to the bar, the bar swept up
+        // into the horns (its section oval, deeper than wide).
+        let zf = -0.035;
+        y.rbox(&frame_mat, l(Vec3::new(0.0, -0.062, zf)), Vec3::new(0.020, 0.040, 0.011), 0.008, rot);
+        let hx = 0.168;
+        let bar: Vec<Vec3> = [(-hx, -0.035), (-hx + 0.006, -0.068), (-0.140, -0.092), (-0.090, -0.106), (0.0, -0.110), (0.090, -0.106), (0.140, -0.092), (hx - 0.006, -0.068), (hx, -0.035)]
+            .iter()
+            .map(|&(a, c)| l(Vec3::new(a, c, zf)))
+            .collect();
+        y.tube(&frame_mat, &bar, &|t| 0.0135 + 0.0025 * (1.0 - (2.0 * t - 1.0).abs()), 14, true);
+        for s in [-1.0f32, 1.0] {
+            // The horn: the black grip, its cap with the switches.
+            let gb = l(Vec3::new(s * hx, -0.040, zf));
+            let gt = l(Vec3::new(s * (hx + 0.007), 0.088, zf));
+            horn_grip(&mut y, &grip_mat, gb, gt, rot * Vec3::X * s, 0.0155, 0.0185);
+            let cc = l(Vec3::new(s * (hx + 0.008), 0.100, zf + 0.006));
+            y.rbox(&cap_mat, cc, Vec3::new(0.0185, 0.0125, 0.026), 0.0075, rot);
+            for dz in [-0.017f32, 0.017] {
+                y.screw(&SCREW_BLACK, cc + rot * Vec3::new(s * 0.0187, 0.0, dz), rot * Vec3::X * s, 0.0018, dz);
+            }
+            let top = |dx: f32, dz: f32| cc + rot * Vec3::new(s * dx, 0.0125, dz);
+            if s == sx {
+                // Outboard: the red autopilot disconnect button's bezel, aft on
+                // the cap (the button is its own piece below, with its target).
+                y.lathe(&BEZEL, top(-0.002, 0.012), rot * Vec3::Y, &[[0.0072, 0.0], [0.0072, 0.0015], [0.0058, 0.0022], [0.0, 0.0022]], 14, false);
+            } else {
+                // Inboard: the interphone / radio rocker and a small button (decorative).
+                y.rbox(&BEZEL, top(0.0, -0.006), Vec3::new(0.0065, 0.0012, 0.011), 0.001, rot);
+                y.rbox(&mt(mat::PLASTIC, 0.05, 0.05, 0.052).pat(pat::KNURL), top(0.0, -0.006) + rot * Vec3::Y * 0.0035, Vec3::new(0.0042, 0.0028, 0.0085), 0.0018, rot * Quat::from_rotation_x(0.18));
+                y.lathe(&KNOB, top(0.0, 0.013), rot * Vec3::Y, &[[0.0045, 0.0], [0.0045, 0.003], [0.0, 0.0035]], 10, false);
+            }
         }
         let yi = b.add("yoke", G_ENGINE, y, Anim::hinge(Drive::new(Input::Roll, -0.9)), hub, ax, Some(ci));
-        // The pitch trim switch on top of the outboard horn (momentary).
+        // The elevator trim switch on the outboard cap, forward of the
+        // disconnect button: two thumb rockers side by side in a bezel
+        // (dual-element: both must move for the tab to run). Momentary.
         let mut t = Mesh::default();
-        let tc = hub + rot * Vec3::new(ob * 0.165, 0.132, 0.0);
-        t.rbox(&mt(mat::PLASTIC, 0.05, 0.05, 0.05), tc, Vec3::new(0.006, 0.004, 0.009), 0.003, rot);
+        let tc = l(Vec3::new(sx * (hx + 0.008), 0.1125, zf - 0.006));
+        t.rbox(&BEZEL, tc, Vec3::new(0.0105, 0.0014, 0.010), 0.0012, rot);
+        for dx in [-0.0045f32, 0.0045] {
+            t.rbox(&mt(mat::PLASTIC, 0.045, 0.045, 0.047).pat(pat::KNURL), tc + rot * Vec3::new(dx, 0.0042, 0.0), Vec3::new(0.0032, 0.003, 0.0072), 0.0016, rot);
+        }
         let ti = b.add("yoke trim switch", G_ENGINE, t, Anim::Fixed, Vec3::ZERO, Vec3::X, Some(yi));
-        b.pieces[ti].hotspot = Some(Hotspot::wheel(tc + rot * Vec3::new(0.0, 0.004, 0.006), 0.010, "trim_down", "trim_up"));
+        b.pieces[ti].hotspot = Some(Hotspot::wheel(tc + rot * Vec3::new(0.0, 0.006, 0.0), 0.010, "trim_down", "trim_up"));
+        // The red autopilot disconnect button, aft of the trim switch on the
+        // outboard cap: off only (`ap_disc`), the pilot's live, the copilot's
+        // the same shape. (24 mm aft of the trim switch's target: no overlap.)
+        let ac = l(Vec3::new(sx * (hx + 0.008 - 0.002), 0.100 + 0.0125, zf + 0.006 + 0.012));
+        let mut d = Mesh::default();
+        d.dome(&RED, ac + rot * Vec3::Y * 0.0021, rot * Vec3::Y, 0.0056, 0.0038, 14, 0.0);
+        let di = b.add("ap disc button", G_ENGINE, d, Anim::Fixed, Vec3::ZERO, Vec3::X, Some(yi));
+        if sx < 0.0 {
+            b.pieces[di].hotspot = Some(Hotspot::click(ac + rot * Vec3::Y * 0.005, 0.007, "ap_disc"));
+        }
 
-        // Rudder pedals hung from under the panel, the toe brakes on top.
+        // Rudder pedals hung from under the panel: a cast arm, the pedal
+        // plate with its raised tread, the heel lip; the toe brake is the
+        // whole pedal tipping forward on its own hinge (shown by the pedal).
         for dx in [-0.11f32, 0.11] {
             let mut p = Mesh::default();
             let pv = Vec3::new(x + dx, PANEL_BOT_Y - 0.05, PANEL_Z - 0.10);
             let pc = Vec3::new(x + dx, FLOOR + 0.26, PANEL_Z + 0.04);
-            p.tube(&STEEL, &[pv, pv + Vec3::new(0.0, -0.10, 0.05), pc + Vec3::new(0.0, 0.10, -0.02)], &|_| 0.010, 8, true);
+            p.tube(&mt(mat::SATIN, 0.10, 0.105, 0.11), &[pv, pv + Vec3::new(0.0, -0.10, 0.05), pc + Vec3::new(0.0, 0.10, -0.02)], &|t| 0.012 - 0.003 * t, 10, true);
             let tilt = Quat::from_rotation_x(-0.30);
-            p.rbox(&mt(mat::ALU, 0.32, 0.32, 0.33), pc, Vec3::new(0.045, 0.09, 0.008), 0.006, tilt);
-            p.rbox(&RUBBER.pat(pat::KNURL), pc + tilt * Vec3::new(0.0, 0.0, 0.009), Vec3::new(0.04, 0.08, 0.0025), 0.002, tilt);
+            p.rbox(&mt(mat::SATIN, 0.10, 0.105, 0.11), pc, Vec3::new(0.050, 0.095, 0.008), 0.006, tilt);
+            // The tread: raised ribs across the plate.
+            for k in 0..7 {
+                let dy = -0.075 + k as f32 * 0.025;
+                p.rbox(&mt(mat::ALU, 0.40, 0.40, 0.41), pc + tilt * Vec3::new(0.0, dy, 0.0095), Vec3::new(0.043, 0.0045, 0.0025), 0.002, tilt);
+            }
+            p.rbox(&mt(mat::SATIN, 0.10, 0.105, 0.11), pc + tilt * Vec3::new(0.0, -0.094, 0.018), Vec3::new(0.050, 0.004, 0.014), 0.003, tilt);
+            for k in 0..4 {
+                let (u, v) = ([-1.0f32, 1.0, 1.0, -1.0][k], [-1.0f32, -1.0, 1.0, 1.0][k]);
+                p.screw(&SCREW_STEEL, pc + tilt * Vec3::new(u * 0.044, v * 0.088, 0.0085), tilt * Vec3::Z, 0.0028, k as f32 + dx);
+            }
             let anim = Anim::hinge2(Drive::new(Input::Yaw, dx.signum() * 0.16), Drive::new(Input::Brake(dx.signum()), 0.12));
             let piece = b.add("rudder pedal", G_ENGINE, p, anim, pv, Vec3::X, None);
             if sx < 0.0 {
@@ -2017,8 +2194,8 @@ pub fn sees_inside(eye: Vec3, d: Vec3) -> bool {
         if p.y < FLOOR + 0.01 || p.z > DECK_AFT_Z {
             return true;
         }
-        // The panel and the glareshield ahead.
-        if (p - f.o).dot(n) < 0.01 && p.y < GLARE_Y + 0.005 && p.x.abs() < PW + 0.15 {
+        // The panel and the glareshield ahead (as far forward as it reaches).
+        if (p - f.o).dot(n) < 0.01 && p.y < GLARE_Y + 0.005 && p.x.abs() < PW + 0.15 && p.z > GLARE_Z - 0.01 {
             return true;
         }
         // The pedestal, the overhead, the seats.

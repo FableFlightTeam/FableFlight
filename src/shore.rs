@@ -156,14 +156,17 @@ impl Shore {
 
 pub struct ShoreGpu {
     /// our water seen from above: r = ground drawn here, g = water height
-    /// (far below everything where there is none); render target
+    /// (far below everything where there is none), b = the ground's height;
+    /// render target
     pub mask: wgpu::TextureView,
     /// the same over the wide square (`WIDE_N`), for the exposure
     pub wide: wgpu::TextureView,
     /// the sea for the exposure (shore.wgsl `Sea`)
     sea: wgpu::Buffer,
     /// what the shaders read (common.wgsl `t_shore`): distance to the
-    /// shore (m), seaward direction (east, north), 1; with mips
+    /// shore (m), seaward direction (east, north), breaker height (m); and
+    /// in the right half, how steep the coast is (0 beach .. 1 cliff); with
+    /// mips
     pub view: wgpu::TextureView,
     p_seed: wgpu::ComputePipeline,
     p_jump: wgpu::ComputePipeline,
@@ -194,13 +197,23 @@ impl ShoreGpu {
                 view_formats: &[],
             })
         };
-        let tex = |label: &str, fmt, usage, mips| tex_n(label, N, fmt, usage, mips);
+        let tex = |label: &str, fmt, usage| tex_n(label, N, fmt, usage, 1);
         let rt = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
         let wide = tex_n("shore wide mask", WIDE_N, mask_fmt, rt, 1).create_view(&Default::default());
         let expose = tex_n("shore exposure", EXPOSE_N, wgpu::TextureFormat::Rgba16Float, wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING, 1).create_view(&Default::default());
         let sea = d.create_buffer(&wgpu::BufferDescriptor { label: Some("shore sea"), size: 32, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        let mask = tex("shore mask", mask_fmt, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, 1).create_view(&Default::default());
-        let field = tex("shore field", wgpu::TextureFormat::Rgba16Float, wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING, MIPS);
+        let mask = tex("shore mask", mask_fmt, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING).create_view(&Default::default());
+        // Two squares side by side: the field, and how steep the coast is.
+        let field = d.create_texture(&wgpu::TextureDescriptor {
+            label: Some("shore field"),
+            size: wgpu::Extent3d { width: 2 * N, height: N, depth_or_array_layers: 1 },
+            mip_level_count: MIPS,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
         let view = field.create_view(&Default::default());
         let level = |m: u32| field.create_view(&wgpu::TextureViewDescriptor { base_mip_level: m, mip_level_count: Some(1), ..Default::default() });
         let seeds = |l: &str| d.create_buffer(&wgpu::BufferDescriptor { label: Some(l), size: (N * N * 4) as u64, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
@@ -242,6 +255,7 @@ impl ShoreGpu {
             layout: &p_resolve.get_bind_group_layout(0),
             entries: &[
                 ent(0, u0.as_entire_binding()),
+                ent(1, wgpu::BindingResource::TextureView(&mask)),
                 ent(2, bufs[JUMPS.len() % 2].as_entire_binding()),
                 ent(4, wgpu::BindingResource::TextureView(&level(0))),
                 ent(6, sea.as_entire_binding()),
@@ -312,7 +326,7 @@ impl ShoreGpu {
             for (i, bg) in self.bg_mips.iter().enumerate() {
                 let s = (N >> (i + 1)).max(1);
                 cp.set_bind_group(0, bg, &[]);
-                cp.dispatch_workgroups(s.div_ceil(8), s.div_ceil(8), 1);
+                cp.dispatch_workgroups((2 * s).div_ceil(8), s.div_ceil(8), 1);
             }
         }
     }

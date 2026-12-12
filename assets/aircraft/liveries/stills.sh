@@ -6,7 +6,7 @@
 # Each is shot with --still (the aircraft held in the air, gear down, engines
 # stopped, cut out of its surroundings by its body-frame box, post.wgsl
 # `still_alpha`) at three times the picture's size, then cropped to the
-# aircraft and fitted to 680 x 392 (fit.py). Keys: c172 dr400 747 g650 c130 a380.
+# aircraft and fitted to 680 x 392 (fit.py). Keys: c172 dr400 bonanza 747 g650 c130 a320 a350 a380.
 # EXTRA adds flags to every shot (e.g. EXTRA="--graphics high"); the a380
 # key also renders the type's own picture, assets/aircraft/a380.png (the
 # house colours from higher and further ahead, as c130.png was shot).
@@ -32,9 +32,12 @@ want() { [ $# -eq 0 ] || echo " $ARGS " | grep -q " $1 "; }
 ARGS="$*"
 if [ -z "$ARGS" ] || want c172; then shoot c172 130,0.45,9 c172_none c172_navy c172_royal c172_green c172_burgundy; fi
 if [ -z "$ARGS" ] || want dr400; then shoot dr400 130,0.45,9 dr400_classic dr400_sunburst dr400_aeroclub dr400_green; fi
+if [ -z "$ARGS" ] || want bonanza; then shoot bonanza 130,0.45,9 bonanza_tan bonanza_blue bonanza_maroon bonanza_green bonanza_white; fi
 if [ -z "$ARGS" ] || want 747; then shoot 747 130,0.45,9 b747_classic b747_orivante b747_kestralis; fi
 if [ -z "$ARGS" ] || want g650; then shoot g650 130,0.45,9 g650_private g650_orivante g650_kestralis; fi
 if [ -z "$ARGS" ] || want c130; then shoot c130 130,0.45,9 c130_amc c130_euro1 c130_cargo c130_rescue; fi
+if [ -z "$ARGS" ] || want a320; then shoot a320 130,0.45,9 a320_house a320_orivante a320_kestralis a320_pikolo a320_tamarisso a320_nerevia; fi
+if [ -z "$ARGS" ] || want a350; then shoot a350 130,0.45,9 a350_orivante a350_borealis a350_caldera a350_pelagic a350_sunbird a350_glacier; fi
 if [ -z "$ARGS" ] || want a380; then
     # (the High preset: the default on integrated graphics is Low, which leaves out the panel lines)
     EXTRA="${EXTRA:---graphics high}"

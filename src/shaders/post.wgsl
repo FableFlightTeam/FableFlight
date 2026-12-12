@@ -74,7 +74,7 @@ fn finish(scene: vec3f, in: FsIn) -> vec4f {
   c += (ign(in.pos.xy + 17.0) - 0.5) / 255.0;
   return vec4f(c, still_alpha(uv));
 }
-// Aircraft-picker stills (main.rs `--still`, G.detail.w < 0): opaque where
+// Aircraft-picker stills (cli.rs `--still`, G.detail.w < 0): opaque where
 // the surface seen lies inside the aircraft's box (in its body frame; it is
 // shot held in the air, so nothing else is near), transparent elsewhere.
 fn still_alpha(uv: vec2f) -> f32 {
@@ -322,4 +322,21 @@ const FSR3_SHARP = 0.4;
 }
 @fragment fn fs_blit_srgb(in: FsIn) -> @location(0) vec4f {
   return vec4f(pow(textureSampleLevel(t_src, s_clamp, in.uv, 0.0).rgb, vec3f(2.2)), 1.0);
+}
+// The headset blits that keep alpha: with a VR menu on its own OpenXR layer
+// under the scene, the scene leaves alpha at 0 where the menu shows through
+// (render.rs, `vr_menu_layer`), and the menu's own image is premultiplied.
+@fragment fn fs_blit_a(in: FsIn) -> @location(0) vec4f {
+  return textureSampleLevel(t_src, s_clamp, in.uv, 0.0);
+}
+@fragment fn fs_blit_srgb_a(in: FsIn) -> @location(0) vec4f {
+  let c = textureSampleLevel(t_src, s_clamp, in.uv, 0.0);
+  return vec4f(pow(c.rgb, vec3f(2.2)), c.a);
+}
+// The scene's depth (reversed, infinitely far at 0) into the OpenXR depth
+// layer, from the render resolution to the headset's.
+@fragment fn fs_xr_depth(in: FsIn) -> @builtin(frag_depth) f32 {
+  let size = vec2f(textureDimensions(t_depth));
+  let p = vec2i(clamp(in.uv * size, vec2f(0.0), size - 1.0));
+  return textureLoad(t_depth, p, 0);
 }

@@ -276,7 +276,7 @@ pub fn vls_kt(p: &crate::plane::Plane) -> f64 {
 /// (common.wgsl `Globals::cockpit`): row 0's w, VLS (kt, `vls_kt`); row 2's
 /// x, the flap lever's notch plus half the slats' extension (0..1), so
 /// deck380.wgsl can tell CONF 1 (slats, no flaps) from clean.
-pub fn globals(p: &crate::plane::Plane, data: &mut [[f32; 4]; 12]) {
+pub fn globals(p: &crate::plane::Plane, data: &mut [[f32; 4]; 22]) {
     data[0][3] = vls_kt(p) as f32;
     data[2][0] = p.flap_set as f32 + 0.5 * p.slats.clamp(0.0, 1.0) as f32;
 }

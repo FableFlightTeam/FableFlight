@@ -12,7 +12,10 @@ pub struct Settings {
     /// None: follow the system's language
     pub lang: Option<Lang>,
     pub sound_on: bool,
+    /// the overall volume, and under it the game's sounds' and the menu music's
     pub volume: f32,
+    pub effects_volume: f32,
+    pub music_volume: f32,
     /// 0 chase, 1 cockpit, 2 fixed rear view
     pub cam_mode: u8,
     pub cockpit_fov: f32,
@@ -28,15 +31,35 @@ pub struct Settings {
     /// the flight path marker: a ring where the aircraft is going.
     pub path_marker: bool,
     pub taa: bool,
+    /// start in full screen.
+    pub fullscreen: bool,
     pub minimap: bool,
     pub landing_guidance: bool,
     /// arcade mode: the game's fun features (missiles, boost, respawn at will, weather keys)
     pub arcade: bool,
+    /// a building the aircraft crashes into always comes down as a whole,
+    /// whatever its size against the impact energy (destruct::resistance)
+    pub topple_buildings: bool,
+    /// the controllers and the pilot heard on the radio (atc/voice.rs), with the voice pack.
+    pub atc_voices: bool,
+    /// the microphone push to talk records (its name; empty: the system's default)
+    pub atc_mic: String,
+    /// the controllers call the flight through on their own (atc/controller.rs)
+    /// rather than waiting for the pilot's calls
+    pub atc_auto: bool,
+    /// what the pilot is flying shows on their discord profile (discord.rs)
+    pub discord: bool,
+    /// the auto-trim assist: winds the elevator trim while the pilot flies the
+    /// stick, on aircraft with a real trim (on by default)
+    pub auto_trim: bool,
     pub minimap_plan: bool,
     pub minimap_heading_up: bool,
     pub minimap_zoom: u8,
     pub minimap_size: f32,
     pub minimap_height: f32,
+    /// the moving map's VFR chart layers
+    pub map_airports: bool,
+    pub map_navaids: bool,
     /// real air traffic (see live.rs)
     pub live_traffic: bool,
     /// real weather (see livewx.rs)
@@ -49,6 +72,16 @@ pub struct Settings {
     pub multiplayer: bool,
     pub mp_server: String,
     pub mp_name: String,
+    /// Virtual Reality mode (Meta Quest 2 / OpenXR PC VR)
+    pub vr_mode: bool,
+    /// VR interpupillary distance in metres (default 0.063 m = 63 mm)
+    pub vr_ipd: f32,
+    /// VR cockpit seat offset in body frame (metres: +X right, +Y up, -Z forward)
+    pub vr_seat_offset: [f32; 3],
+    /// Settings › VR: hands, comfort, headset (vr.rs `VrPrefs`)
+    pub vr: crate::vr::VrPrefs,
+    /// simbrief username or pilot id, for the flight planner.
+    pub simbrief: String,
     /// where the last flight started.
     pub last: Option<LastStart>,
 }
@@ -85,7 +118,7 @@ impl LastStart {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { lang: None, sound_on: true, volume: 1.0, cam_mode: 0, cockpit_fov: crate::cockpit::FOV, look_sens: 1.0, invert_look_cockpit: false, invert_look_outside_x: false, invert_look_outside_y: false, show_hud: true, hud_cockpit: false, path_marker: false, minimap: true, landing_guidance: true, arcade: false, minimap_plan: false, minimap_heading_up: false, minimap_zoom: 12, minimap_size: 280.0, minimap_height: 280.0, taa: true, live_traffic: true, live_weather: true, real_time: true, snow: crate::snow::Mode::Auto, last: None, multiplayer: false, mp_server: "auto".into(), mp_name: String::new() }
+        Self { lang: None, sound_on: true, volume: 1.0, effects_volume: 1.0, music_volume: 0.7, cam_mode: 0, cockpit_fov: crate::cockpit::FOV, look_sens: 1.0, invert_look_cockpit: false, invert_look_outside_x: false, invert_look_outside_y: false, show_hud: true, hud_cockpit: false, path_marker: false, minimap: true, landing_guidance: true, arcade: false, minimap_plan: false, minimap_heading_up: false, minimap_zoom: 12, minimap_size: 280.0, minimap_height: 280.0, map_airports: true, map_navaids: true, taa: true, fullscreen: true, live_traffic: true, live_weather: true, real_time: true, snow: crate::snow::Mode::Auto, last: None, multiplayer: true, mp_server: "auto".into(), mp_name: String::new(), topple_buildings: false, atc_voices: true, atc_mic: String::new(), atc_auto: false, discord: true, simbrief: String::new(), auto_trim: true, vr_mode: false, vr_ipd: 0.063, vr_seat_offset: [0.0; 3], vr: crate::vr::VrPrefs::default() }
     }
 }
 
@@ -96,10 +129,23 @@ fn path() -> Option<PathBuf> {
 impl Settings {
     /// The saved settings; the defaults for anything missing or unreadable.
     pub fn load() -> Self {
-        let Some(j) = path().and_then(|p| std::fs::read(p).ok()).and_then(|d| serde_json::from_slice::<serde_json::Value>(&d).ok()) else {
-            return Self::default();
-        };
-        Self::from_json(&j)
+        Self::load_new().0
+    }
+
+    /// As `load`, and whether they should be saved at once: a name was just
+    /// made up, or multiplayer just turned on for settings from before it
+    /// was the default (so that both last, without waiting for a change).
+    pub fn load_new() -> (Self, bool) {
+        let j = path().and_then(|p| std::fs::read(p).ok()).and_then(|d| serde_json::from_slice::<serde_json::Value>(&d).ok());
+        let mut fresh = j.as_ref().is_none_or(|j| j["mp_default_on"].as_bool() != Some(true));
+        let mut s = j.map_or_else(Self::default, |j| Self::from_json(&j));
+        // Nobody flies nameless: a pilot without a name gets one at random
+        // (kept from then on, and theirs to change in Settings, Multiplayer).
+        if s.mp_name.is_empty() {
+            s.mp_name = crate::mp::random_name();
+            fresh = true;
+        }
+        (s, fresh)
     }
 
     fn from_json(j: &serde_json::Value) -> Self {
@@ -110,6 +156,8 @@ impl Settings {
             lang: j["language"].as_str().and_then(Lang::parse),
             sound_on: b("sound", d.sound_on),
             volume: f("volume", d.volume as f64).clamp(0.0, 1.0) as f32,
+            effects_volume: f("effects_volume", d.effects_volume as f64).clamp(0.0, 1.0) as f32,
+            music_volume: f("music_volume", d.music_volume as f64).clamp(0.0, 1.0) as f32,
             cam_mode: match j["camera"].as_str() { Some("cockpit") => 1, Some("tail") => TAIL_VIEW, _ => 0 },
             cockpit_fov: f("cockpit_fov", d.cockpit_fov as f64).clamp(35.0, 85.0) as f32,
             look_sens: f("mouse_look_speed", d.look_sens).clamp(0.25, 3.0),
@@ -120,21 +168,49 @@ impl Settings {
             hud_cockpit: b("hud_cockpit", d.hud_cockpit),
             path_marker: b("path_marker", d.path_marker),
             taa: b("taa", d.taa),
+            fullscreen: b("fullscreen", d.fullscreen),
             minimap: b("minimap", d.minimap),
             landing_guidance: b("landing_guidance", d.landing_guidance),
             arcade: b("arcade", d.arcade),
+            topple_buildings: b("topple_buildings", d.topple_buildings),
+            atc_voices: b("atc_voices", d.atc_voices),
+            atc_auto: b("atc_auto", d.atc_auto),
+            atc_mic: j["atc_mic"].as_str().map(|s| s.trim().chars().take(200).collect()).unwrap_or(d.atc_mic),
+            discord: b("discord", d.discord),
+            auto_trim: b("auto_trim", d.auto_trim),
             minimap_plan: b("minimap_plan", d.minimap_plan),
             minimap_heading_up: b("minimap_heading_up", d.minimap_heading_up),
             minimap_size: f("minimap_size", d.minimap_size as f64).clamp(240.0, 640.0) as f32,
             minimap_height: f("minimap_height", f("minimap_size", d.minimap_size as f64)).clamp(240.0, 640.0) as f32,
+            map_airports: b("map_airports", d.map_airports),
+            map_navaids: b("map_navaids", d.map_navaids),
             minimap_zoom: f("minimap_zoom", d.minimap_zoom as f64).clamp(3.0, 17.0) as u8,
             live_traffic: b("live_traffic", d.live_traffic),
             live_weather: b("live_weather", d.live_weather),
             real_time: b("real_time", d.real_time),
             snow: j["terrain_snow"].as_str().and_then(crate::snow::Mode::parse).unwrap_or(d.snow),
-            multiplayer: b("multiplayer", d.multiplayer),
+            // Multiplayer is on by default. Settings saved before that (without
+            // `mp_default_on`) had it off only because it was then the default:
+            // they get it on once; turned off since, it stays off.
+            multiplayer: if j["mp_default_on"].as_bool() == Some(true) { b("multiplayer", d.multiplayer) } else { d.multiplayer },
             mp_server: j["mp_server"].as_str().map(|s| s.trim().chars().take(100).collect()).unwrap_or(d.mp_server),
             mp_name: j["mp_name"].as_str().map(crate::mp_proto::clean_name).unwrap_or(d.mp_name),
+            vr_mode: b("vr_mode", d.vr_mode),
+            vr_ipd: f("vr_ipd", d.vr_ipd as f64).clamp(0.050, 0.075) as f32,
+            vr_seat_offset: j["vr_seat_offset"]
+                .as_array()
+                .filter(|a| a.len() == 3)
+                .map(|a| {
+                    let v = glam::Vec3::new(
+                        a[0].as_f64().unwrap_or(0.0) as f32,
+                        a[1].as_f64().unwrap_or(0.0) as f32,
+                        a[2].as_f64().unwrap_or(0.0) as f32,
+                    );
+                    crate::vr::clamp_seat_offset(v).to_array()
+                })
+                .unwrap_or(d.vr_seat_offset),
+            vr: crate::vr::VrPrefs::from_json(&j["vr"]),
+            simbrief: j["simbrief"].as_str().map(|s| s.trim().chars().take(64).collect()).unwrap_or_default(),
             last: LastStart::from_json(&j["last_start"]),
         }
     }
@@ -144,6 +220,8 @@ impl Settings {
             "language": self.lang.map(|l| l.code()),
             "sound": self.sound_on,
             "volume": self.volume,
+            "effects_volume": self.effects_volume,
+            "music_volume": self.music_volume,
             "camera": match self.cam_mode { 1 => "cockpit", TAIL_VIEW => "tail", _ => "chase" },
             "cockpit_fov": self.cockpit_fov,
             "mouse_look_speed": self.look_sens,
@@ -154,21 +232,36 @@ impl Settings {
             "hud_cockpit": self.hud_cockpit,
             "path_marker": self.path_marker,
             "taa": self.taa,
+            "fullscreen": self.fullscreen,
             "minimap": self.minimap,
             "landing_guidance": self.landing_guidance,
             "arcade": self.arcade,
+            "topple_buildings": self.topple_buildings,
+            "atc_voices": self.atc_voices,
+            "atc_mic": self.atc_mic,
+            "atc_auto": self.atc_auto,
+            "discord": self.discord,
+            "auto_trim": self.auto_trim,
             "minimap_plan": self.minimap_plan,
             "minimap_heading_up": self.minimap_heading_up,
             "minimap_zoom": self.minimap_zoom,
             "minimap_size": self.minimap_size,
             "minimap_height": self.minimap_height,
+            "map_airports": self.map_airports,
+            "map_navaids": self.map_navaids,
             "live_traffic": self.live_traffic,
             "live_weather": self.live_weather,
             "real_time": self.real_time,
             "terrain_snow": self.snow.code(),
             "multiplayer": self.multiplayer,
+            "mp_default_on": true,
             "mp_server": self.mp_server,
             "mp_name": self.mp_name,
+            "vr_mode": self.vr_mode,
+            "vr_ipd": self.vr_ipd,
+            "vr_seat_offset": self.vr_seat_offset,
+            "vr": self.vr.to_json(),
+            "simbrief": self.simbrief,
             "last_start": self.last.as_ref().map(LastStart::to_json),
         })
     }
@@ -193,8 +286,15 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let s = Settings { lang: Lang::parse("fr"), sound_on: false, volume: 0.4, cam_mode: 1, cockpit_fov: 50.0, look_sens: 1.5, invert_look_cockpit: true, invert_look_outside_x: true, invert_look_outside_y: false, show_hud: false, hud_cockpit: true, path_marker: true, minimap: false, landing_guidance: false, arcade: true, minimap_plan: true, minimap_heading_up: true, minimap_zoom: 15, minimap_size: 420.0, minimap_height: 300.0, taa: false, live_traffic: false, live_weather: false, real_time: false, snow: crate::snow::Mode::Always, last: Some(LastStart { lat: 37.6, lon: -122.4, name: "KSFO".into(), airport: Some("KSFO".into()), start: "approach".into(), runway: Some("28L".into()), aircraft: "c172".into() }), multiplayer: true, mp_server: "example.org:7000".into(), mp_name: "Dany".into() };
+        let s = Settings { lang: Lang::parse("fr"), sound_on: false, volume: 0.4, effects_volume: 0.5, music_volume: 0.25, cam_mode: 1, cockpit_fov: 50.0, look_sens: 1.5, invert_look_cockpit: true, invert_look_outside_x: true, invert_look_outside_y: false, show_hud: false, hud_cockpit: true, path_marker: true, minimap: false, landing_guidance: false, arcade: true, auto_trim: false, minimap_plan: true, minimap_heading_up: true, minimap_zoom: 15, minimap_size: 420.0, minimap_height: 300.0, map_airports: false, map_navaids: false, taa: false, fullscreen: false, live_traffic: false, live_weather: false, real_time: false, snow: crate::snow::Mode::Always, last: Some(LastStart { lat: 37.6, lon: -122.4, name: "KSFO".into(), airport: Some("KSFO".into()), start: "approach".into(), runway: Some("28L".into()), aircraft: "c172".into() }), multiplayer: true, mp_server: "example.org:7000".into(), mp_name: "Dany".into(), topple_buildings: true, atc_voices: false, atc_mic: "Laptop mic".into(), atc_auto: true, discord: false, simbrief: "pilot42".into(), vr_mode: true, vr_ipd: 0.065, vr_seat_offset: [0.02, 0.05, 0.12], vr: crate::vr::VrPrefs { hands: crate::vr::HandStyle::Hidden, grab_flight_controls: false, show_yoke: false, haptics: 0.4, cockpit_shake: true, level_outside: false, vignette: 2, refresh_hz: 90.0, depth_layer: false, menu_layer: false, auto_pause: false } };
         assert_eq!(Settings::from_json(&s.to_json()), s);
+        assert_eq!(Settings::from_json(&serde_json::json!({"vr_seat_offset": [9.0, -9.0, 9.0]})).vr_seat_offset, [0.25, -0.25, 0.35]);
+        // Multiplayer: on by default, and once for settings saved before it was;
+        // turned off since, it stays off.
+        assert!(Settings::default().multiplayer && Settings::from_json(&serde_json::json!({})).multiplayer);
+        assert!(Settings::from_json(&serde_json::json!({"multiplayer": false})).multiplayer);
+        let off = Settings { multiplayer: false, ..Settings::default() };
+        assert!(!Settings::from_json(&off.to_json()).multiplayer);
         let legacy_invert = Settings::from_json(&serde_json::json!({"invert_look_outside": true}));
         assert_eq!((legacy_invert.invert_look_outside_x, legacy_invert.invert_look_outside_y), (true, true));
         let tail = Settings { cam_mode: TAIL_VIEW, ..Settings::default() };
@@ -203,9 +303,10 @@ mod tests {
         let legacy = Settings::from_json(&serde_json::json!({"minimap_size": 420}));
         assert_eq!((legacy.minimap_size, legacy.minimap_height), (420.0, 420.0));
         // Missing or odd values fall back to the defaults.
-        let j = serde_json::json!({ "volume": 7.0, "language": "xx" });
+        let j = serde_json::json!({ "volume": 7.0, "music_volume": -1.0, "language": "xx" });
         let t = Settings::from_json(&j);
         assert_eq!((t.volume, t.lang, t.taa), (1.0, None, true));
+        assert_eq!((t.effects_volume, t.music_volume), (1.0, 0.0));
         assert_eq!(t.snow, crate::snow::Mode::Auto);
         assert_eq!(Settings::from_json(&serde_json::json!({"terrain_snow": "OFF"})).snow, crate::snow::Mode::Off);
         assert_eq!((t.minimap, t.minimap_heading_up, t.minimap_zoom), (true, false, 12));

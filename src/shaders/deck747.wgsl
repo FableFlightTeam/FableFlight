@@ -8,6 +8,16 @@
 // params[2] N1 (fraction), EGT C, fuel flow kg/h an engine, fuel on board kg
 // params[3] Mach, ground speed kt, radio altitude ft, TAT C
 // params[4] throttle 0..1, local time s, gear 0..1, flaps deg
+// G.cockpit[8..11] (main.rs `cockpit_globals`): the autoflight modes and the
+// MCP's selected speed, heading, altitude and vertical speed, the parking
+// brake and reversers, the speed trend; shown on the PFD's mode annunciations
+// and bugs, the MCP windows and the EICAS memo.
+
+// The MCP's selections, with what the simulator starts from when it has none.
+fn sel_spd() -> f32 { return select(G.cockpit[8].w, round(max(O.params[0].x, 140.0) / 10.0) * 10.0, G.cockpit[8].w < 30.0); }
+fn sel_hdg() -> f32 { return G.cockpit[8].y; }
+fn sel_alt() -> f32 { return select(round(G.cockpit[8].z / 100.0) * 100.0, (floor(O.params[0].y / 1000.0) + 1.0) * 1000.0, G.cockpit[8].z < 1.0); }
+fn ap_bits() -> u32 { return u32(G.cockpit[8].x + 0.5); }
 
 fn str_len(id: u32) -> u32 { return font.strings[id].w >> 24u; }
 fn str_glyph(id: u32, k: u32) -> u32 { return (font.strings[id][k / 4u] >> (8u * (k % 4u))) & 255u; }
@@ -89,7 +99,8 @@ const C_MAG = vec3f(1.0, 0.28, 1.0);
 const C_CYAN = vec3f(0.25, 0.9, 1.0);
 const C_AMBER = vec3f(1.0, 0.62, 0.08);
 const C_SKY = vec3f(0.06, 0.32, 0.95);
-const C_GND = vec3f(0.50, 0.26, 0.07);
+// (The 747-400's ground is a darker brown than the A350's or the G650's.)
+const C_GND = vec3f(0.23, 0.10, 0.025);
 const C_TAPE = vec3f(0.16, 0.16, 0.20);
 
 // ---------------------------------------------------------------- legends
@@ -103,6 +114,17 @@ fn legend(style: u32, s: u32, uv: vec2f, asp: f32, px: f32, seed: f32) -> Legend
   let aa = max(px, 0.002);
   let ink = vec3f(0.80, 0.80, 0.77);
   let fits = u32(max(floor(asp * 2.0 / 0.58 * 0.9), 1.0));
+  if (style == 11u && kind() == 1u) {
+    // The 747's engraved legends (b747/deck.rs `style::ENGRAVED`): black
+    // paint in the letters cut into a cream knob or handle.
+    if (s > 0u) {
+      let n = f32(str_len(s));
+      let h = min(1.4, asp * 2.0 / ((n * 1.45 - 0.45) * 0.5) * 0.92);
+      r.a = str_at(uv, vec2f(0.0), s, h, aa, 0.0) * 0.92;
+    }
+    r.col = vec3f(0.018, 0.017, 0.016);
+    return r;
+  }
   switch style {
     case 0u, 9u: { // a line of text
       var a = 0.0;
@@ -331,13 +353,26 @@ fn pfd(p: vec2f, px: f32) -> vec3f {
     let vmo = 365.0;
     let y_vmo = (vmo - ias) * sc + 0.04;
     if (p.y > y_vmo && p.x > sx1 - 0.02) { c = select(vec3f(0.0), vec3f(0.9, 0.05, 0.03), fract((p.y - y_vmo) / 0.06) < 0.5); }
+    // The selected speed's bug: a magenta notch on the tape's right edge.
+    let yb = clamp((sel_spd() - ias) * sc + 0.04, -0.52, 0.60);
+    let bug = sd_box(p, vec2f(sx1 - 0.012, yb), vec2f(0.014, 0.024));
+    c = put(c, C_MAG, aa_line(bug, 0.004, aa) * step(abs(p.y - yb), 0.03));
+    // The speed trend vector: a green arrow from the pointer to where the
+    // speed will be in 10 s (cockpit_globals carries it 6 s ahead).
+    let tr = clamp(G.cockpit[11].w * 10.0 / 6.0, -60.0, 60.0);
+    if (abs(tr) > 2.0) {
+      let ty1 = 0.04 + tr * sc;
+      c = put(c, C_GREEN, aa_line(p.x - (sx1 - 0.03), 0.004, aa) * step(min(0.04, ty1), p.y) * step(p.y, max(0.04, ty1)));
+      c = put(c, C_GREEN, seg_line(p, vec2f(sx1 - 0.03, ty1), vec2f(sx1 - 0.045, ty1 - sign(tr) * 0.025), 0.004, aa));
+      c = put(c, C_GREEN, seg_line(p, vec2f(sx1 - 0.03, ty1), vec2f(sx1 - 0.015, ty1 - sign(tr) * 0.025), 0.004, aa));
+    }
   }
   // Its readout.
   let sb = sd_box(p, vec2f(-0.75, 0.04), vec2f(0.12, 0.055));
   if (sb < 0.0) { c = vec3f(0.0); }
   c = put(c, C_WHITE, aa_line(sb, 0.004, aa));
   c = put(c, C_WHITE, num_at(p, vec2f(-0.65, 0.04), floor(ias), 0u, 1u, 0.075, aa, 1.0));
-  c = put(c, C_MAG, num_at(p, vec2f(-0.72, 0.68), round(max(ias, 140.0) / 10.0) * 10.0, 0u, 1u, 0.07, aa, 0.0));
+  c = put(c, C_MAG, num_at(p, vec2f(-0.72, 0.68), sel_spd(), 0u, 1u, 0.07, aa, 0.0));
   if (P3.x > 0.4) { c = put(c, C_WHITE, num_at(p, vec2f(-0.72, -0.62), P3.x * 1000.0, 0u, 3u, 0.065, aa, 0.0) * step(-0.83, p.x)); c = put(c, C_WHITE, aa_fill(length(p - vec2f(-0.81, -0.652)) - 0.007, aa)); }
 
   // Altitude tape and readout, selected altitude over it.
@@ -351,12 +386,15 @@ fn pfd(p: vec2f, px: f32) -> vec3f {
     c = put(c, C_WHITE, aa_line(p.y - ((t1 - alt) * asc + 0.04), 0.004, aa) * step(p.x, ax0 + 0.035));
     let t2 = round(av / 200.0) * 200.0;
     c = put(c, C_WHITE, num_at(p, vec2f(ax0 + 0.05, (t2 - alt) * asc + 0.04), t2, 0u, 1u, 0.05, aa, -1.0));
+    // The selected altitude's bug on the tape's left edge.
+    let yb = clamp((sel_alt() - alt) * asc + 0.04, -0.52, 0.60);
+    c = put(c, C_MAG, aa_line(sd_box(p, vec2f(ax0 + 0.012, yb), vec2f(0.014, 0.03)), 0.004, aa) * step(abs(p.y - yb), 0.036));
   }
   let ab = sd_box(p, vec2f(0.72, 0.04), vec2f(0.15, 0.055));
   if (ab < 0.0) { c = vec3f(0.0); }
   c = put(c, C_WHITE, aa_line(ab, 0.004, aa));
   c = put(c, C_WHITE, num_at(p, vec2f(0.85, 0.04), round(alt / 20.0) * 20.0, 0u, 1u, 0.07, aa, 1.0));
-  c = put(c, C_MAG, num_at(p, vec2f(0.70, 0.68), (floor(alt / 1000.0) + 1.0) * 1000.0, 0u, 1u, 0.07, aa, 0.0));
+  c = put(c, C_MAG, num_at(p, vec2f(0.70, 0.68), sel_alt(), 0u, 1u, 0.07, aa, 0.0));
   c = put(c, C_GREEN, str_at(p, vec2f(0.70, -0.62), S_STD, 0.06, aa, 0.0));
 
   // Vertical speed: a scale on the right, the needle from the far edge.
@@ -392,14 +430,32 @@ fn pfd(p: vec2f, px: f32) -> vec3f {
     if (abs(t10 % 30.0) < 0.1) { c = put(c, C_WHITE, num_at(ld, vec2f(0.0), f32(lab), 0u, 1u, 0.06, aa, 0.0)); }
   }
   c = put(c, C_WHITE, aa_line(sd_poly(p - vec2f(0.0, rc.y + rr), array<vec2f, 5>(vec2f(-0.025, 0.04), vec2f(0.025, 0.04), vec2f(0.0, 0.0), vec2f(-0.025, 0.04), vec2f(-0.025, 0.04)), 3), 0.004, aa));
+  // The selected heading's bug on the rose.
+  {
+    let ba = rad(sel_hdg() - hdg);
+    let bq = rot2(hp, ba);
+    if (abs(wrapa(ba)) < 0.9) { c = put(c, C_MAG, aa_line(sd_box(bq, vec2f(0.0, rr - 0.012), vec2f(0.022, 0.012)), 0.004, aa)); }
+  }
   let hb = sd_box(p, vec2f(0.0, -0.65), vec2f(0.075, 0.04));
   // Mode annunciations across the top: autothrottle, roll, pitch; the autopilot status.
   c = put(c, C_WHITE, aa_line(p.x + 0.27, 0.003, aa) * step(0.80, p.y) * step(p.y, 0.97));
   c = put(c, C_WHITE, aa_line(p.x - 0.27, 0.003, aa) * step(0.80, p.y) * step(p.y, 0.97));
-  c = put(c, C_GREEN, str_at(p, vec2f(-0.55, 0.88), S_SPD, 0.075, aa, 0.0));
-  c = put(c, C_GREEN, str_at(p, vec2f(0.0, 0.88), S_LNAV, 0.075, aa, 0.0));
-  c = put(c, C_GREEN, str_at(p, vec2f(0.55, 0.88), S_VNAV_PTH, 0.075, aa, 0.0));
-  c = put(c, C_GREEN, str_at(p, vec2f(0.0, 0.62), S_CMD, 0.09, aa, 0.0));
+  // (The modes as the simulator's autopilot has them: SPD with the
+  // autothrottle on; HDG SEL, LNAV or LOC; ALT, V/S or G/S. CMD with the
+  // autopilot engaged, FD with only the flight director.)
+  let bits = ap_bits();
+  if ((bits & 2u) != 0u) { c = put(c, C_GREEN, str_at(p, vec2f(-0.55, 0.88), S_SPD, 0.075, aa, 0.0)); }
+  var roll = 0u;
+  if ((bits & 4u) != 0u) { roll = S_HDG_SEL; }
+  if ((bits & 8u) != 0u) { roll = S_LNAV; }
+  if ((bits & 16u) != 0u) { roll = S_LOC; }
+  if (roll != 0u) { c = put(c, C_GREEN, str_at(p, vec2f(0.0, 0.88), roll, 0.075, aa, 0.0)); }
+  var pmode = 0u;
+  if ((bits & 32u) != 0u) { pmode = S_ALT; }
+  if ((bits & 64u) != 0u) { pmode = S_V_S; }
+  if ((bits & 128u) != 0u) { pmode = S_G_S; }
+  if (pmode != 0u) { c = put(c, C_GREEN, str_at(p, vec2f(0.55, 0.88), pmode, 0.075, aa, 0.0)); }
+  c = put(c, C_GREEN, str_at(p, vec2f(0.0, 0.62), select(S_FD, S_CMD, (bits & 1u) != 0u), 0.09, aa, 0.0));
   let _hb = hb;
   // Radio altitude when low.
   if (P3.z < 2500.0) { c = put(c, C_WHITE, num_at(p, vec2f(0.0, -0.36), round(P3.z / 10.0) * 10.0, 0u, 1u, 0.08, aa, 0.0)); }
@@ -432,6 +488,14 @@ fn nd(p: vec2f, px: f32) -> vec3f {
     let lp = vec2f(sin(la), cos(la)) * (R - 0.12);
     let lab = (u32(round(t30 + 360.0)) % 360u) / 10u;
     c = put(c, C_WHITE, num_at(rot2(q - lp, la), vec2f(0.0), f32(lab), 0u, 1u, 0.08, aa, 0.0));
+  }
+  // The selected heading's bug on the arc (magenta).
+  {
+    let ba = rad(sel_hdg() - hdg);
+    if (abs(wrapa(ba)) < 0.9) {
+      let bq = rot2(q, ba);
+      c = put(c, C_MAG, aa_line(sd_box(bq, vec2f(0.0, R + 0.018), vec2f(0.03, 0.018)), 0.005, aa));
+    }
   }
   // Half range ring, dashed.
   c = put(c, C_WHITE * 0.8, aa_line(rl - R * 0.5, 0.004, aa) * step(0.5, fract(a * 9.0)) * step(abs(a), 1.3));
@@ -512,24 +576,29 @@ fn eicas(p: vec2f, px: f32) -> vec3f {
     let e_n1 = max(n1 + jit, 0.0);
     let epr = 1.0 + 0.62 * pow(sat((e_n1 - 0.2) / 0.85), 1.6);
     let egt = P2.y + (hash1(f32(i) + 7.0) - 0.5) * 18.0;
-    // EPR
-    c += eng_tape(p, x, 0.30, 0.66, (epr - 0.9) / 0.8, 0.95, aa);
-    c = put(c, C_WHITE, box_line(p, vec2f(x, 0.75), vec2f(0.085, 0.045), 0.004, aa));
-    c = put(c, C_WHITE, num_at(p, vec2f(x, 0.75), epr, 2u, 1u, 0.06, aa, 0.0));
-    c = put(c, C_GREEN, num_at(p, vec2f(x, 0.86), 1.58, 2u, 1u, 0.05, aa, 0.0));
-    c = put(c, C_GREEN, aa_line(p.y - (0.30 + 0.36 * (1.58 - 0.9) / 0.8), 0.005, aa) * step(abs(p.x - x), 0.045));
+    // EPR (the reference EPR in green over it; REV in green while the
+    // reversers are out)
+    c += eng_tape(p, x, 0.30, 0.64, (epr - 0.9) / 0.8, 0.95, aa);
+    c = put(c, C_WHITE, box_line(p, vec2f(x, 0.735), vec2f(0.094, 0.052), 0.0035, aa));
+    c = put(c, C_WHITE, num_at(p, vec2f(x, 0.735), epr, 2u, 1u, 0.072, aa, 0.0));
+    if (G.cockpit[10].x > 0.05) { c = put(c, C_GREEN, str_at(p, vec2f(x, 0.86), S_REV, 0.058, aa, 0.0)); }
+    else { c = put(c, C_GREEN, num_at(p, vec2f(x, 0.86), 1.58, 2u, 1u, 0.058, aa, 0.0)); }
+    c = put(c, C_GREEN, aa_line(p.y - (0.30 + 0.34 * (1.58 - 0.9) / 0.8), 0.005, aa) * step(abs(p.x - x), 0.045));
     // N1
-    c += eng_tape(p, x, -0.24, 0.12, e_n1 / 1.15, 1.115 / 1.15, aa);
-    c = put(c, C_WHITE, box_line(p, vec2f(x, 0.20), vec2f(0.085, 0.045), 0.004, aa));
-    c = put(c, C_WHITE, num_at(p, vec2f(x, 0.20), e_n1 * 100.0, 1u, 1u, 0.06, aa, 0.0));
+    c += eng_tape(p, x, -0.24, 0.10, e_n1 / 1.15, 1.115 / 1.15, aa);
+    c = put(c, C_WHITE, box_line(p, vec2f(x, 0.19), vec2f(0.094, 0.052), 0.0035, aa));
+    c = put(c, C_WHITE, num_at(p, vec2f(x, 0.19), e_n1 * 100.0, 1u, 1u, 0.072, aa, 0.0));
     // EGT
-    c += eng_tape(p, x, -0.78, -0.42, egt / 700.0, 650.0 / 700.0, aa);
-    c = put(c, C_WHITE, box_line(p, vec2f(x, -0.34), vec2f(0.085, 0.045), 0.004, aa));
-    c = put(c, C_WHITE, num_at(p, vec2f(x, -0.34), round(egt), 0u, 1u, 0.06, aa, 0.0));
+    c += eng_tape(p, x, -0.80, -0.44, egt / 700.0, 650.0 / 700.0, aa);
+    c = put(c, C_WHITE, box_line(p, vec2f(x, -0.35), vec2f(0.094, 0.052), 0.0035, aa));
+    c = put(c, C_WHITE, num_at(p, vec2f(x, -0.35), round(egt), 0u, 1u, 0.072, aa, 0.0));
   }
   c = put(c, C_CYAN, str_at(p, vec2f(-0.44, 0.48), S_EPR, 0.05, aa, 0.0));
   c = put(c, C_CYAN, str_at(p, vec2f(-0.44, -0.06), S_N1, 0.05, aa, 0.0));
   c = put(c, C_CYAN, str_at(p, vec2f(-0.44, -0.60), S_EGT, 0.05, aa, 0.0));
+  // The alert and memo messages, upper right (only the memos the
+  // simulator has a state for: PARK BRAKE SET, in white).
+  if ((u32(G.cockpit[10].y + 0.5) & 32u) != 0u) { c = put(c, C_WHITE, str_at(p, vec2f(0.12, 0.70), S_PARK_BRAKE_SET, 0.062, aa, -1.0)); }
   // TAT at the top left.
   c = put(c, C_CYAN, str_at(p, vec2f(-0.92, 0.92), S_TAT, 0.045, aa, -1.0));
   c = put(c, C_WHITE, num_at(p, vec2f(-0.78, 0.92), round(P3.w), 0u, 1u, 0.05, aa, -1.0));
@@ -630,10 +699,14 @@ fn display747(id: u32, uv: vec2f, px: f32) -> vec3f {
       c = put(c, C_GREEN, num_at(uv * vec2f(2.6, 1.0), vec2f(0.0), 118.3 + floor(hash1(floor(uv.x + 3.0)) * 400.0) * 0.025, 2u, 1u, 0.95, pu * 2.6, 0.0) * 0.9);
       return c;
     }
-    case 27u: { return C_WHITE * num_at(uv * vec2f(2.6, 1.0), vec2f(0.0), round(max(P0.x, 140.0) / 10.0) * 10.0, 0u, 3u, 1.25, pu * 2.6, 0.0) * 0.8; }
-    case 28u: { return C_WHITE * num_at(uv * vec2f(2.35, 1.0), vec2f(0.0), (round(P0.w) + 360.0) % 360.0, 0u, 3u, 1.25, pu * 2.35, 0.0) * 0.8; }
-    case 29u: { return vec3f(0.0); }
-    case 30u: { return C_WHITE * num_at(uv * vec2f(3.06, 1.0), vec2f(0.0), (floor(P0.y / 1000.0) + 1.0) * 1000.0, 0u, 4u, 1.25, pu * 3.06, 0.0) * 0.8; }
+    // The MCP's windows: what is selected (blank V/S unless in V/S).
+    case 27u: { return C_WHITE * num_at(uv * vec2f(2.6, 1.0), vec2f(0.0), round(sel_spd()), 0u, 3u, 1.25, pu * 2.6, 0.0) * 0.8; }
+    case 28u: { return C_WHITE * num_at(uv * vec2f(2.35, 1.0), vec2f(0.0), (round(sel_hdg()) + 359.0) % 360.0 + 1.0, 0u, 3u, 1.25, pu * 2.35, 0.0) * 0.8; }
+    case 29u: {
+      if ((ap_bits() & 64u) == 0u) { return vec3f(0.0); }
+      return C_WHITE * num_at(uv * vec2f(2.6, 1.0), vec2f(0.0), round(G.cockpit[9].x / 100.0) * 100.0, 0u, 1u, 1.25, pu * 2.6, 0.0) * 0.8;
+    }
+    case 30u: { return C_WHITE * num_at(uv * vec2f(3.06, 1.0), vec2f(0.0), sel_alt(), 0u, 4u, 1.25, pu * 3.06, 0.0) * 0.8; }
     case 31u: { return C_GREEN * num_at(uv * vec2f(3.1, 1.0), vec2f(0.0), 2000.0, 0u, 4u, 1.2, pu * 3.1, 0.0) * 0.8; }
     case 32u: { // clock: hours and minutes
       let t = P4.y;

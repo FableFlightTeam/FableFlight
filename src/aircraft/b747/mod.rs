@@ -12,7 +12,7 @@
 //! (about 20% of the mean aerodynamic chord) and 5.0 m above the ground with
 //! the aircraft at rest on its gear. Drawing positions are given as `d`, the
 //! distance back from the nose, and `h`, the height above the ground.
-use crate::aircraft::{Engine, Fan, Handling, Hole, Hull, Leg, Livery, Part, Sound, Spec, Tail};
+use crate::aircraft::{Engine, Fan, Handling, Hole, Hull, Leg, Livery, Part, Sound, Spec, Tail, Tyre};
 use crate::airframe::*;
 use glam::{DVec3, Quat, Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -36,9 +36,17 @@ const fn by(h: f32) -> f32 {
 /// from the nose, half width, top, height of the widest point, bottom
 /// (heights above the ground), squareness of the upper and the lower half.
 /// The upper half carries the upper deck's hump forward of 30 m; the lower
-/// half squares off around the wing root under the belly fairing.
+/// half squares off under the wing-to-body fairing, from its rounded nose at
+/// 16.8 m back to 40 m: in the front view (D6-58326-1 fig. 2.2.1) its sides
+/// stand nearly upright at 3.2 m out down to a flat bottom with corners of
+/// about 1.2 m radius, which a lower-half squareness of 5.5 matches to within
+/// a few centimetres (it was a rounder 3.2). Over the flight deck the upper
+/// half's squareness is about 1.82: that puts the window corners where the
+/// front view of fig. 2.2.1 draws them (the No. 2 window's foot 1.48 m out,
+/// its head 1.09 m); a pinched 1.62 had them 0.15 to 0.2 m too far in, and
+/// the flight deck's panel and walls with them.
 #[rustfmt::skip]
-const FUSE: [[f32; 7]; 62] = [
+const FUSE: [[f32; 7]; 64] = [
     [0.00, 0.06, 5.36, 5.30, 5.24, 2.0, 2.0],
     [0.10, 0.33, 5.62, 5.30, 4.98, 2.0, 2.0],
     [0.25, 0.58, 5.96, 5.30, 4.71, 2.0, 2.0],
@@ -48,35 +56,37 @@ const FUSE: [[f32; 7]; 62] = [
     [1.50, 1.40, 6.77, 5.30, 3.92, 1.95, 2.0],
     [2.00, 1.54, 7.02, 5.30, 3.70, 1.9, 2.0],
     [2.50, 1.67, 7.30, 5.30, 3.51, 1.85, 2.0],
-    [3.00, 1.81, 7.55, 5.30, 3.32, 1.8, 2.0],
-    [3.50, 1.93, 7.80, 5.30, 3.17, 1.75, 2.0],
-    [4.00, 2.03, 8.08, 5.30, 3.04, 1.7, 2.0],
-    [5.00, 2.24, 8.86, 5.30, 2.79, 1.62, 2.0],
-    [5.50, 2.37, 9.17, 5.30, 2.68, 1.62, 1.98],
-    [6.00, 2.47, 9.43, 5.35, 2.60, 1.65, 1.96],
-    [7.00, 2.61, 9.65, 5.45, 2.45, 1.72, 1.94],
-    [8.00, 2.79, 9.80, 5.55, 2.32, 1.78, 1.92],
-    [9.00, 2.91, 9.93, 5.62, 2.23, 1.82, 1.90],
+    [3.00, 1.81, 7.55, 5.30, 3.32, 1.84, 2.0],
+    [3.50, 1.93, 7.80, 5.30, 3.17, 1.83, 2.0],
+    [4.00, 2.03, 8.08, 5.30, 3.04, 1.82, 2.0],
+    [5.00, 2.24, 8.86, 5.30, 2.79, 1.82, 2.0],
+    [5.50, 2.37, 9.17, 5.30, 2.68, 1.82, 1.98],
+    [6.00, 2.47, 9.43, 5.35, 2.60, 1.83, 1.96],
+    [7.00, 2.61, 9.65, 5.45, 2.45, 1.85, 1.94],
+    [8.00, 2.79, 9.80, 5.55, 2.32, 1.86, 1.92],
+    [9.00, 2.91, 9.93, 5.62, 2.23, 1.87, 1.90],
     [10.0, 3.00, 9.99, 5.66, 2.14, 1.85, 1.88],
     [11.0, 3.09, 10.05, 5.70, 2.07, 1.88, 1.86],
     [12.0, 3.18, 10.05, 5.70, 2.01, 1.9, 1.85],
     [13.0, 3.22, 10.05, 5.70, 1.98, 1.9, 1.85],
     [14.0, 3.25, 10.05, 5.70, 1.95, 1.9, 1.85],
-    [17.0, 3.25, 10.05, 5.70, 1.95, 1.9, 1.85],
-    [20.0, 3.25, 10.05, 5.70, 1.92, 1.9, 2.6],
-    [22.0, 3.25, 10.02, 5.70, 1.90, 1.9, 3.1],
-    [23.0, 3.25, 9.96, 5.70, 1.89, 1.92, 3.2],
-    [24.0, 3.25, 9.90, 5.70, 1.88, 1.94, 3.2],
-    [25.0, 3.25, 9.83, 5.70, 1.88, 1.96, 3.2],
-    [26.0, 3.25, 9.74, 5.70, 1.88, 1.98, 3.2],
-    [27.0, 3.25, 9.62, 5.70, 1.88, 2.0, 3.2],
-    [28.0, 3.25, 9.49, 5.70, 1.88, 2.03, 3.2],
-    [29.0, 3.25, 9.34, 5.70, 1.88, 2.06, 3.2],
-    [30.0, 3.25, 9.24, 5.70, 1.88, 2.08, 3.2],
-    [31.0, 3.25, 9.21, 5.70, 1.88, 2.1, 3.2],
-    [36.0, 3.25, 9.21, 5.70, 1.92, 2.1, 3.1],
-    [38.0, 3.25, 9.21, 5.70, 2.00, 2.1, 2.6],
-    [40.0, 3.25, 9.21, 5.70, 2.12, 2.1, 2.0],
+    [16.5, 3.25, 10.05, 5.70, 1.95, 1.9, 1.85],
+    [17.5, 3.25, 10.05, 5.70, 1.94, 1.9, 2.6],
+    [18.5, 3.25, 10.05, 5.70, 1.93, 1.9, 4.2],
+    [20.0, 3.25, 10.05, 5.70, 1.92, 1.9, 5.5],
+    [22.0, 3.25, 10.02, 5.70, 1.90, 1.9, 5.5],
+    [23.0, 3.25, 9.96, 5.70, 1.89, 1.92, 5.5],
+    [24.0, 3.25, 9.90, 5.70, 1.88, 1.94, 5.5],
+    [25.0, 3.25, 9.83, 5.70, 1.88, 1.96, 5.5],
+    [26.0, 3.25, 9.74, 5.70, 1.88, 1.98, 5.5],
+    [27.0, 3.25, 9.62, 5.70, 1.88, 2.0, 5.5],
+    [28.0, 3.25, 9.49, 5.70, 1.88, 2.03, 5.5],
+    [29.0, 3.25, 9.34, 5.70, 1.88, 2.06, 5.5],
+    [30.0, 3.25, 9.24, 5.70, 1.88, 2.08, 5.5],
+    [31.0, 3.25, 9.21, 5.70, 1.88, 2.1, 5.5],
+    [36.0, 3.25, 9.21, 5.70, 1.92, 2.1, 5.3],
+    [38.0, 3.25, 9.21, 5.70, 2.00, 2.1, 4.0],
+    [40.0, 3.25, 9.21, 5.70, 2.12, 2.1, 2.2],
     [42.0, 3.25, 9.21, 5.72, 2.16, 2.1, 1.85],
     [44.0, 3.25, 9.21, 5.75, 2.18, 2.1, 1.85],
     [46.0, 3.24, 9.21, 5.82, 2.25, 2.1, 1.85],
@@ -298,33 +308,63 @@ fn skin_bottom(z: f32, x: f32) -> f32 {
 
 // ---------------------------------------------------------------- openings
 
-/// The flight deck windows. The windshields are drawn in the front view
-/// (|x|, y): their outline less its 6 cm corner radius. The side windows are
-/// in (distance from the nose, angle round the section from the crown, about
-/// a point 0.3 m up): two each side (the first entry is unused). Keep in step
-/// with `window747` in plane.wgsl.
-pub const WSHIELD: [[f32; 2]; 5] = [[0.13, 3.18], [1.08, 2.94], [1.20, 3.05], [0.84, 3.49], [0.13, 3.81]];
-pub const WIN: [[f32; 4]; 3] = [[0.0, 0.0, 0.0, 0.0], [5.30, 5.86, 0.30, 0.55], [5.98, 6.40, 0.36, 0.55]];
+/// The flight deck windows: three each side, framed together in one band
+/// with a level top. Taken from the side view of D6-58326-1 fig 2.2.1
+/// (page 31, traced at 26.77 px/m): the band runs 8.25 to 8.81 m above the
+/// ground (body y 3.25 to 3.81), from the windshield's foot 4.6 m behind the
+/// nose to the No. 3 window's back edge 6.35 m behind it. Section 4.4 (page
+/// 112) puts the pilot's eye 8.66 m up, 0.15 m under the top of the band
+/// (see `EYE`), and gives 22° up through the windshield, which this layout
+/// reproduces (21.5°). Shapes, the post that leans back between the windshield
+/// and No. 2, and the posts' widths (about 7 cm) are from photographs of
+/// 747-400s on Wikimedia Commons:
+/// https://commons.wikimedia.org/wiki/File:KLM_Boeing_747-400_PH-BFI_nose_section_(10205055606).jpg,
+/// https://commons.wikimedia.org/wiki/File:G-VGAL_Close_(8474704524).jpg,
+/// https://commons.wikimedia.org/wiki/File:Boeing_747_Jumbo_front_cockpit_windows.jpg.
+/// The old windows sat 0.3 m too low, about a deck that was too low as well.
+///
+/// The windshield (No. 1) is drawn in the front view (|x|, y): its outline
+/// less the corner radius `WIN_R`, with the centre post 14 cm wide and a
+/// level top and foot. Its outer edge is not in that outline (which reaches
+/// well past the skin) but the post to the No. 2 window: the line
+/// d = a + s (y - y0) of `WS_AFT` in the side view, which meets the skin
+/// 0.73 m out at the top and 1.07 m out at the foot, as fig 2.2.1's front
+/// view has it. Order: inner foot, outer foot, outer top, inner top.
+pub const WSHIELD: [[f32; 2]; 4] = [[0.12, 3.34], [1.60, 3.34], [1.30, 3.76], [0.12, 3.76]];
+pub const WS_AFT: [f32; 3] = [5.22, 3.30, 0.59];
+/// The side windows in the side view (distance from the nose, y), less the
+/// corner radius: No. 2 (the one that slides open), its front edge 8 cm
+/// behind the windshield's and leaning back with it, and No. 3, a little
+/// deeper. The first entry is unused. Keep all of these in step with
+/// `window747` in plane.wgsl.
+pub const WIN: [[[f32; 2]; 4]; 3] = [
+    [[0.0; 2]; 4],
+    [[5.399, 3.37], [5.75, 3.37], [5.75, 3.76], [5.629, 3.76]],
+    [[5.92, 3.30], [6.31, 3.30], [6.31, 3.76], [5.92, 3.76]],
+];
+pub const WIN_R: f32 = 0.05;
+/// Signed distance to the windshield's outer edge, the post line (negative ahead of it).
+pub fn ws_aft(d: f32, y: f32) -> f32 {
+    let [a, y0, s] = WS_AFT;
+    (d - a - s * (y - y0)) / (1.0 + s * s).sqrt()
+}
+/// Signed distance to flight deck window k (0 the windshield, 1 and 2 the side windows).
+pub fn window_k(k: usize, p: Vec3) -> f32 {
+    let d = p.z + ZN;
+    if k == 0 {
+        let poly = WSHIELD.map(|v| Vec2::new(v[0], v[1]));
+        return (sd_poly(Vec2::new(p.x.abs(), p.y), &poly) - WIN_R).max(ws_aft(d, p.y));
+    }
+    let poly = WIN[k].map(|v| Vec2::new(v[0], v[1]));
+    sd_poly(Vec2::new(d, p.y), &poly) - WIN_R
+}
 /// Signed distance to the nearest window opening (negative inside), body frame.
 pub fn window(p: Vec3) -> f32 {
     let d = p.z + ZN;
     if !(3.9..=6.7).contains(&d) || p.y < 2.0 {
         return 1.0;
     }
-    let mut best = 1.0f32;
-    if d < 5.45 {
-        let poly = WSHIELD.map(|v| Vec2::new(v[0], v[1]));
-        best = (sd_poly(Vec2::new(p.x.abs(), p.y), &poly) - 0.06).max(d - 5.26);
-    }
-    let th = p.x.abs().atan2(p.y - 0.3);
-    for w in &WIN[1..] {
-        // A rounded box in metres: the angle scaled by the local radius.
-        let q = Vec2::new((d - (w[0] + w[1]) * 0.5).abs() - (w[1] - w[0]) * 0.5, ((th - (w[2] + w[3]) * 0.5).abs() - (w[3] - w[2]) * 0.5) * 3.4);
-        let r = 0.06;
-        let q = q + Vec2::splat(r);
-        best = best.min(q.max(Vec2::ZERO).length() + q.x.max(q.y).min(0.0) - r);
-    }
-    best
+    (0..3).map(|k| window_k(k, p)).fold(1.0, f32::min)
 }
 
 /// Gear wells in the belly and the lower wing root, in plan (z, |x|): the
@@ -390,8 +430,12 @@ fn stow(pivot: Vec3, axle: Vec3, stowed: Vec3) -> (Vec3, f32) {
     (a.cross(b).normalize(), a.dot(b).clamp(-1.0, 1.0).acos())
 }
 
-/// The cockpit eye: the captain's seat.
-pub const EYE: Vec3 = Vec3::new(-0.53, 3.40, -25.95);
+/// The cockpit eye: the captain's seat. D6-58326-1 section 4.4 (page 112):
+/// 8.66 m above the ground (28 ft 5 in), 0.53 m left of the centre line,
+/// 5.54 m behind the nose; here 5.65 m, so that the windshield's top edge
+/// gives Boeing's 22° up on this model's nose. The whole flight deck is
+/// built from this and `deck::FLOOR` (both were 0.26 m lower before).
+pub const EYE: Vec3 = Vec3::new(-0.53, 3.66, -25.95);
 
 // ---------------------------------------------------------------- materials
 
@@ -467,11 +511,28 @@ fn skin_rows(d0: f32, d1: f32, pattern: f32, inset: f32, flip: bool, m: &Mat) ->
         .map(|&d| {
             let z = bz(d);
             let s = sec(z);
+            // Columns at equal steps round the section rather than equal
+            // angles: the squared-off lower half under the wing fairing turns
+            // most of its height in the first few degrees below the widest
+            // point, which equal angles would leave a metre apart.
+            const FINE: usize = 1536;
+            let mut cum = vec![0.0f32; FINE + 1];
+            let mut q0 = sec_pt(&s, 0.0);
+            for i in 1..=FINE {
+                let q = sec_pt(&s, i as f32 / FINE as f32 * PI);
+                cum[i] = cum[i - 1] + (q - q0).length();
+                q0 = q;
+            }
+            let at_arc = |a: f32| -> f32 {
+                let i = cum.partition_point(|&c| c < a).clamp(1, FINE);
+                let t = ((a - cum[i - 1]) / (cum[i] - cum[i - 1]).max(1e-9)).clamp(0.0, 1.0);
+                (i as f32 - 1.0 + t) / FINE as f32 * PI
+            };
             let mut arc = 0.0;
             let mut prev = sec_pt(&s, 0.0);
             (0..=NT)
                 .map(|k| {
-                    let th = k as f32 / NT as f32 * PI;
+                    let th = if k == 0 { 0.0 } else if k == NT { PI } else { at_arc(cum[FINE] * k as f32 / NT as f32) };
                     let p = sec_pt(&s, th);
                     arc += (p - prev).length();
                     prev = p;
@@ -510,6 +571,17 @@ fn fuselage(b: &mut Builder) {
 
     // Gear wells: walls rising from the openings in the skin to their roofs.
     wells(&mut body, &mut deck);
+    // The wing-to-body fillets, either side.
+    let fr = root_fillet();
+    let mut fl = fr.mirror_x();
+    for v in &mut fl.v {
+        v.uv[1] = -v.uv[1];
+    }
+    for t in fl.i.chunks_mut(3) {
+        t.swap(1, 2);
+    }
+    body.append(&fr);
+    body.append(&fl);
 
     // Lights: red beacons on top behind the wing and under the belly, a white
     // light and a strobe on the tail cone.
@@ -582,6 +654,115 @@ fn fuselage(b: &mut Builder) {
     b.fixed("fuselage", G_FUSE, body);
     let t = b.fixed("tail cone", G_TAIL, cone);
     b.role(t, Role::TailCone);
+}
+
+/// Arc length round the section at z from the crown down to height y (the
+/// skin's surface coordinate, so the lap joints run on across the fillet).
+fn fuse_arc(z: f32, y: f32) -> f32 {
+    let s = sec(z);
+    let t1 = fuse_th(z, y);
+    let n = 48;
+    let mut a = 0.0;
+    let mut prev = sec_pt(&s, 0.0);
+    for k in 1..=n {
+        let p = sec_pt(&s, t1 * k as f32 / n as f32);
+        a += (p - prev).length();
+        prev = p;
+    }
+    a
+}
+/// The point on the right side of the skin at station z, height y.
+fn fuse_at(z: f32, y: f32) -> Vec3 {
+    fuse_pt(z, fuse_th(z, y))
+}
+
+/// The wing-to-body fillet on the right (the fairing's upper edge): a concave
+/// blend from the fuselage side down onto the wing's upper skin, about a metre
+/// across at the leading edge, where it sweeps forward round the root, and
+/// narrowing to 15 cm by a third of the chord. In the side view of
+/// D6-58326-1 fig. 2.2.1 the fairing's edge stands 5.3 m above the ground
+/// from 20.7 to 23.2 m back and comes down onto the wing by about 26 m. It
+/// stops short of the inboard flap (and, underneath, of the wing gear's well),
+/// where the box of the belly fairing (`FUSE`, its lower squareness) carries on.
+fn root_fillet() -> Mesh {
+    let f = wing_foil();
+    // Where the wing skin at chord fraction xc on `side` passes into the fuselage.
+    let corner = |xc: f32, side: f32| -> f32 {
+        let g = |s: f32| {
+            let p = f.pt(s, xc, side, -1.0);
+            let q = sec(p.z);
+            if p.y >= q.top || p.y <= q.bot {
+                return p.x;
+            }
+            p.x - fuse_at(p.z, p.y).x
+        };
+        let (mut a, mut b) = (1.5f32, 5.0f32);
+        for _ in 0..40 {
+            let m = (a + b) * 0.5;
+            if g(m) > 0.0 { b = m } else { a = m }
+        }
+        (a + b) * 0.5
+    };
+    // Round the root from the upper skin ahead of the flap, over the leading
+    // edge, a little way back under it.
+    const NK: usize = 90;
+    let path: Vec<(f32, f32, f32)> = (0..=NK)
+        .map(|k| {
+            let t = k as f32 / NK as f32;
+            // t 0..0.8 upper (xc 0.62 -> 0), 0.8..1 lower (0 -> 0.2), bunched at the nose.
+            if t <= 0.8 {
+                let u = 1.0 - t / 0.8;
+                let xc = 0.62 * u * u;
+                let r = 0.15 + 0.85 * (1.0 - smoothstep(0.0, 0.34, xc)).powf(2.5);
+                let fade = 1.0 - smoothstep(0.50, 0.62, xc);
+                (xc, 1.0, r * fade.max(0.0))
+            } else {
+                let u = (t - 0.8) / 0.2;
+                let xc = 0.2 * u * u;
+                let r = 1.0 - smoothstep(0.0, 0.06, xc) * 0.8;
+                (xc, -1.0, r * (1.0 - smoothstep(0.08, 0.2, xc)))
+            }
+        })
+        .collect();
+    let cs: Vec<(Vec3, f32)> = path.iter().map(|&(xc, side, _)| { let s = corner(xc, side); (f.pt(s, xc, side, -1.0), s) }).collect();
+    const NJ: usize = 10;
+    let mut rows = Vec::new();
+    for (k, &(xc, side, r)) in path.iter().enumerate() {
+        let (c, s) = cs[k];
+        let r = r.max(0.004);
+        // Along the skin away from the wing: across the root curve, in the fuselage's surface.
+        let tang = cs[(k + 1).min(NK)].0 - cs[k.saturating_sub(1)].0;
+        let nf = fuse_n(c.z, fuse_th(c.z, c.y));
+        let mut away = nf.cross(tang).normalize();
+        let wing_mid = f.pt(s + 0.5, xc, 0.0, -1.0);
+        if away.dot(wing_mid - c) > 0.0 {
+            away = -away;
+        }
+        let a0 = c + away * r;
+        let a = fuse_at(a0.z, a0.y) - nf * 0.008;
+        // Out along the wing's skin, a touch under it so the seam is clean.
+        let (bp, bn) = foil_frame(&f, s + r * 1.1, xc.max(0.0004), side);
+        let bpt = bp - bn * 0.008;
+        let row: Vec<SP> = (0..=NJ)
+            .map(|j| {
+                let t = j as f32 / NJ as f32;
+                let p = a * (1.0 - t) * (1.0 - t) + c * (2.0 * t * (1.0 - t)) + bpt * (t * t);
+                (p, [p.z, fuse_arc(p.z, p.y.min(sec(p.z).mid - 0.01))], 0.0)
+            })
+            .collect();
+        rows.push(row);
+    }
+    let mut m = Mesh::default();
+    // Facing out: away from the corner it fills.
+    let mid = rows[NK / 3][NJ / 2].0;
+    let probe = {
+        let mut t = Mesh::default();
+        t.grid(&SKIN, &rows, false, false);
+        Vec3::from(t.v[(NK / 3) * (NJ + 1) + NJ / 2].nrm)
+    };
+    let flip = probe.dot(mid - cs[NK / 3].0) < 0.0;
+    m.grid(&SKIN.pat(pat::FUSE), &rows, false, flip);
+    m
 }
 
 /// Wall from the skin up to `roof` along an outline in plan (z, x).
@@ -672,6 +853,86 @@ fn flight_deck(b: &mut Builder) {
 
 // ---------------------------------------------------------------- wings
 
+/// A flap track fairing ("canoe") under the wing at span station `s`: slender
+/// and deepest just ahead of the trailing edge, growing out of the lower skin
+/// from 42% of the chord and running `tail` metres past the trailing edge to a
+/// point. Its front stays with the wing; from chord fraction `xf` back it goes
+/// in `flap` and rides down with it (all of it stays if there is none). Depth
+/// about 7% of the local chord (0.85 m inboard, 0.4 m outboard) and width
+/// about 0.7 to 0.5 m are estimates from photographs; the old ones were round
+/// pods hung below the skin with blunt fronts.
+fn canoe(wf: &Foil, fixed: &mut Mesh, flap: Option<&mut Mesh>, s: f32, xf: f32, tail: f32) {
+    let k = (wf.at)(s);
+    let side = k.cdir.cross(k.up).normalize();
+    let (xs, xe) = (0.42f32, 1.0 + tail / k.c);
+    let dm = (0.068 * k.c).clamp(0.35, 0.85);
+    let wm = 0.16 + 0.22 * dm;
+    // Fullness along it: an ogive out of the skin, parallel, then drawn to a point.
+    let fullness = |xc: f32| -> f32 {
+        let u = ((xc - xs) / (xe - xs)).clamp(0.0, 1.0);
+        if u < 0.4 {
+            (u / 0.4 * FRAC_PI_2).sin().powf(0.8)
+        } else if u < 0.62 {
+            1.0
+        } else {
+            let v = (u - 0.62) / 0.38;
+            1.0 - v * v
+        }
+    };
+    // The line it hangs from: the lower skin, then the trailing edge carried on aft.
+    let spine = |xc: f32| -> Vec3 {
+        if xc <= 1.0 { wf.pt(s, xc, -1.0, -1.0) } else { wf.pt(s, 1.0, -1.0, -1.0) + k.cdir * ((xc - 1.0) * k.c) }
+    };
+    // How far its top reaches up: into the wing ahead of the trailing edge
+    // (never through the upper skin), a low rounded back behind it.
+    let top = |xc: f32, d: f32| -> f32 {
+        if xc < 1.0 {
+            let th = (wf.pt(s, xc, 1.0, -1.0) - wf.pt(s, xc, -1.0, -1.0)).length();
+            (th * 0.4).min(0.06).max(0.2 * d * smoothstep(0.9, 1.0, xc))
+        } else {
+            0.2 * d + 0.015 * fullness(xc).sqrt()
+        }
+    };
+    const NR: usize = 20;
+    let ring = |xc: f32| -> Vec<SP> {
+        let f = fullness(xc);
+        let (d, w) = (dm * f, wm * f.powf(0.6));
+        let hu = top(xc, d);
+        let c = spine(xc);
+        (0..=NR)
+            .map(|j| {
+                let a = j as f32 / NR as f32 * TAU;
+                let (sn, cs) = a.sin_cos();
+                let e = |v: f32| v.signum() * v.abs().powf(2.0 / 2.6);
+                let y = if cs >= 0.0 { hu } else { d } * e(cs);
+                (c + side * (w * e(sn)) + k.up * y, [s + a * 0.1, xc * k.c], 0.0)
+            })
+            .collect()
+    };
+    let rows = |a: f32, b: f32, n: usize| -> Vec<Vec<SP>> {
+        (0..=n).map(|i| { let t = i as f32 / n as f32; ring(a + (b - a) * (0.5 - 0.5 * (t * PI).cos())) }).collect()
+    };
+    let cap = |m: &mut Mesh, xc: f32, dir: f32| {
+        let r = ring(xc);
+        let pts: Vec<Vec3> = r[..NR].iter().map(|p| p.0).collect();
+        let c = pts.iter().copied().sum::<Vec3>() / NR as f32;
+        m.fan(&GREY_SKIN, c, &pts, k.cdir * dir);
+    };
+    let xf = xf.min(xe);
+    let mut a = Mesh::default();
+    a.grid(&GREY_SKIN, &rows(xs, xf, 18), true, true);
+    if let Some(fl) = flap {
+        if xf < xe {
+            cap(&mut a, xf, 1.0);
+            let mut b = Mesh::default();
+            b.grid(&GREY_SKIN, &rows(xf, xe, 16), true, true);
+            cap(&mut b, xf, -1.0);
+            fl.append(&b);
+        }
+    }
+    fixed.append(&a);
+}
+
 fn wings(b: &mut Builder) {
     let f = wing_foil();
     let skin = GREY_SKIN.pat(pat::WING);
@@ -718,32 +979,9 @@ fn wings(b: &mut Builder) {
         inspection_plate(&mut w, p + n * 0.003, n, Vec3::Z, 0.13, 8);
     }
 
-    // Flap track fairings ("canoes") under the wing: the front of each fixed,
-    // the back riding down with its flap.
-    let canoe = |wf: &Foil, m_fixed: &mut Mesh, m_flap: &mut Mesh, s: f32, xf: f32| {
-        let k = (wf.at)(s);
-        let path = |xc: f32| -> Vec3 {
-            let base = if xc <= 1.0 { wf.pt(s, xc, -1.0, -1.0) } else { wf.pt(s, 1.0, -1.0, -1.0) + k.cdir * ((xc - 1.0) * k.c) };
-            base
-        };
-        // Deep and blunt, tapering to a point a fifth of a chord past the trailing edge.
-        let r = |xc: f32| -> f32 {
-            let t = ((xc - 0.45) / 0.77).clamp(0.0, 1.0);
-            0.52 * (t * PI).sin().max(0.0).powf(0.4) * (1.0 - 0.3 * t)
-        };
-        let sample = |a: f32, bb: f32, n: usize| -> (Vec<Vec3>, Vec<f32>) {
-            let xs: Vec<f32> = (0..=n).map(|i| a + (bb - a) * i as f32 / n as f32).collect();
-            (xs.iter().map(|&x| path(x) - k.up * r(x) * 0.55).collect(), xs.iter().map(|&x| r(x).max(0.02)).collect())
-        };
-        let (p1, r1) = sample(0.45, xf, 12);
-        m_fixed.tube(&GREY_SKIN, &p1, &|t| r1[((t * 12.0).round() as usize).min(12)], 14, false);
-        let (p2, r2) = sample(xf, 1.22, 12);
-        m_flap.tube(&GREY_SKIN, &p2, &|t| r2[((t * 12.0).round() as usize).min(12)], 14, true);
-    };
-
     // Flaps: triple-slotted, running back and down on their tracks (a hinge
     // well below the wing gives the motion).
-    for (span, xf, name, tracks) in [(IB_FLAP, XF[0], ["left inboard flap", "right inboard flap"], [5.8f32, 9.6]), (OB_FLAP, XF[2], ["left outboard flap", "right outboard flap"], [16.0, 22.5])] {
+    for (span, xf, name, tracks) in [(IB_FLAP, XF[0], ["left inboard flap", "right inboard flap"], [6.6f32, 9.7]), (OB_FLAP, XF[2], ["left outboard flap", "right outboard flap"], [16.0, 22.5])] {
         let mut fl = Mesh::default();
         let (s0, s1) = (span[0] + 0.03, span[1] - 0.03);
         let ns = ((s1 - s0) * 2.0).ceil() as usize;
@@ -759,7 +997,7 @@ fn wings(b: &mut Builder) {
             });
         }
         for t in tracks {
-            canoe(&f, &mut w, &mut fl, t, xf);
+            canoe(&f, &mut w, Some(&mut fl), t, xf, 0.2 * wing_sect(t).c + 0.4);
         }
         let sm = (s0 + s1) * 0.5;
         let k = wing_sect(sm);
@@ -768,12 +1006,12 @@ fn wings(b: &mut Builder) {
         let (l, r) = b.pair(name, [G_LWING, G_RWING], fl, |_| Anim::hinge(Drive::new(Input::Flaps, 30f32.to_radians())), pivot, axis, [None, None]);
         b.role(l, Role::Flap(0)).role(r, Role::Flap(1));
     }
-    // A fairing under each engine pylon's back end, and the outboard canoe.
+    // A fairing under each engine pylon's back end, ending at the trailing
+    // edge (an aileron or flap moves behind it), and the outboard canoe.
     for e in ENGINES {
-        let mut dummy = Mesh::default();
-        canoe(&f, &mut w, &mut dummy, e[0], 0.95);
+        canoe(&f, &mut w, None, e[0], 1.0, 0.0);
     }
-    canoe(&f, &mut w, &mut Mesh::default(), 27.5, 0.98);
+    canoe(&f, &mut w, None, 27.5, 1.0, 0.0);
 
     // Ailerons.
     for (span, xf, name) in [(IB_AIL, XF[1], ["left inboard aileron", "right inboard aileron"]), (OB_AIL, XF[3], ["left outboard aileron", "right outboard aileron"])] {
@@ -1446,20 +1684,57 @@ const fn main_leg(x: f64, z: f64, name: &'static str, kick: f64) -> Leg {
         k: 2.6e6,
         c: 4.5e5,
         nf_max: 8.0e6,
-        steer: 0.0,
+        // the body gear steers (up to 13° against the nose wheel's 70°)
+        steer: if z > 1.0 { -0.19 } else { 0.0 },
         brakes: true,
-        side_k: 8.0e5,
-        side_mu: 0.8,
-        roll_k: 1.5e4,
+        mu: 0.8,
         roll_mu: 0.015,
-        brake_k: 4.0e5,
         brake_mu: 0.5,
         fold_vn: 5.0,
         fold_kick: DVec3::new(0.3, 0.0, kick),
         name,
+        // H49x19.0-22 at 200 psi, nose 49x17 at 200 psi (Boeing D6-58326-1 sec. 7.2, option 2); anti-skid
+        tyre: Tyre { wheels: 4, pressure: 1380.0, caster: 0.0, oleo: true, antiskid: true },
     }
 }
 
+/// The surface-element rig (aero.rs). Sources and estimates:
+///
+/// - tail planforms from this model's `tail()`, which match Jenkinson, Simpkin
+///   & Rhodes, Civil Jet Aircraft Design (1999), Data A, table 3 (747-400):
+///   horizontal tail 136.6 m², span 22.08 m, taper 0.265, sweep 32°, arm
+///   32.5 m; fin 77.1 m², height 10.16 m, taper 0.33, sweep 45°, arm 30 m;
+///   fuselage 68.63 × 6.5 m;
+/// - the wing's section from the aircraft's own polar (`Spec`), the Krueger
+///   flaps' extra lift from its `stall_slat`;
+/// - controls: trimmable stabiliser, elevators, inboard (all-speed) and
+///   outboard (flaps-out only) ailerons, roll spoilers, a yaw damper, a rudder ratio changer; their
+///   travel is an estimate for the type (elevator 20° up / 15° down,
+///   ailerons 20°, outboard 25° up / 15° down, rudder 30°, spoilers 45°);
+/// - fuselage coefficients from Raymer, Aircraft Design, eq. 16.25 and 16.26.
+pub static RIG: crate::aero::Rig = crate::aero::Rig {
+    wing_foil: crate::aero::Foil2d { cl_a: 6.0, a0: -0.04, cl_max: 1.43, cd0: 0.0055, cm0: -0.03 },
+    wing_strips: 14,
+    oswald: 0.82,
+    flap: crate::aero::Ctrl { span: [IB_FLAP[0] as f64, OB_FLAP[1] as f64], chord: 0.30, travel: [0.0, 0.5236] },
+    flap_dcl_max: 1.2,
+    aileron_chord: 0.20,
+    aileron_travel: [0.4363, 0.2618],
+    outboard_lock: true,
+    aileron_in: crate::aero::Ctrl { span: [IB_AIL[0] as f64, IB_AIL[1] as f64], chord: 0.25, travel: [0.3491, 0.3491] },
+    spoiler: crate::aero::Ctrl { span: [8.0, 24.0], chord: 0.15, travel: [0.0, 0.7854] },
+    roll_spoiler: 1.0,
+    slat_dcl_max: 0.2,
+    htail: crate::aero::Planform { root: DVec3::new(0.0, 2.23, 28.03), tip: DVec3::new(11.085, 3.59, 36.43), chord: [9.86, 2.65], incidence: [0.0, 0.0] },
+    elevator: crate::aero::Ctrl { span: [1.1, 10.9], chord: 0.25, travel: [0.3491, 0.2618] },
+    trim: [0.0524, 0.2269],
+    trim_stab: true,
+    fin: crate::aero::Planform { root: DVec3::new(0.0, 4.2, 26.05), tip: DVec3::new(0.0, 14.36, 36.33), chord: [12.03, 3.70], incidence: [0.0, 0.0] },
+    rudder: crate::aero::Ctrl { span: [0.0, 10.16], chord: 0.30, travel: [0.5236, 0.5236] },
+    fuse: crate::aero::Fuse { cm_a: 0.65, cn_b: -0.11, cl_b: 0.0, cy_b: -0.3, cl_a: 0.0 },
+    fcs: crate::aero::Fcs { damp: [0.0, 0.0, 3.0], damp_auth: 0.3, gear_q: 15000.0, ..crate::aero::Fcs::NONE },
+    ..crate::aero::Rig::BASE
+};
 /// Paint schemes for the aircraft picker (`aircraft::liveries`), drawn by
 /// plane.wgsl `livery747` in the style `colours[0][3]` names. All are
 /// FICTIONAL airlines (no real carrier's name, colours or emblem):
@@ -1563,15 +1838,13 @@ pub static SPEC: Spec = Spec {
             nf_max: 4.0e6,
             steer: 1.0,
             brakes: false,
-            side_k: 3.0e5,
-            side_mu: 0.8,
-            roll_k: 1.0e4,
+            mu: 0.8,
             roll_mu: 0.015,
-            brake_k: 0.0,
             brake_mu: 0.0,
             fold_vn: 3.8,
             fold_kick: DVec3::new(-0.4, 0.0, 0.0),
             name: "NOSE GEAR",
+            tyre: Tyre { wheels: 2, pressure: 1380.0, caster: 0.0, oleo: true, antiskid: true },
         },
         main_leg(-5.5, 0.22, "LEFT WING GEAR", 0.3),
         main_leg(5.5, 0.22, "RIGHT WING GEAR", -0.3),
@@ -1615,6 +1888,7 @@ pub static SPEC: Spec = Spec {
     slats_at: 1,
     lever: None,
     gear_rate: 1.0 / 16.0,
+    electric_actuators: false,
     // VMO 365 kt, MMO 0.92.
     vne: 365.0 * KT,
     mmo: 0.92,
@@ -1653,10 +1927,13 @@ pub static SPEC: Spec = Spec {
         stall_drop: 0.5,
         stall_yaw: 0.8,
     },
+    rig: Some(&RIG),
     cruise: 128.6,
     approach: (80.0, 6),
     cam_dist: 85.0,
     shadow_r: 38.0,
+    rotor: None,
+    floats: false,
     sound: Sound::Jet,
 };
 

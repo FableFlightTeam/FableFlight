@@ -359,6 +359,12 @@ fn shade_building(in: VOut) -> GOut {
     let ks = snow_top(in.P, normalize(in.N), 0.55, 0.8);
     albedo = mix(albedo, SNOW_ALBEDO, ks);
     extra *= 1.0 - ks;
+    // Hoar frost on a cold morning (morning.rs), lasting on the shady pitch.
+    if (frost_on()) {
+      let kf = frost_k(frost_lit(N, sh)) * 0.8 * smoothstep(0.35, 0.7, dot(normalize(in.N), l.upn)) * (1.0 - ks);
+      albedo = mix(albedo, max(albedo, FROST_C), kf);
+      extra *= 1.0 - 0.6 * kf;
+    }
   } else if (kind == 4u) {
     let dk = in.sty.y | (in.sty.z << 8u);
     let rs = road_surface(in.uv.x, in.uv.y, f32(in.sty.x) * 0.25, dk, 1000.0, 0.0, max(fw.x, fw.y));

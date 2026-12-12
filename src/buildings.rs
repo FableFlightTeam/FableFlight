@@ -117,6 +117,9 @@ pub struct BuildingData {
     pub cells: Vec<crate::trees::NearCell>,
     /// tree indices sorted by cell
     pub near_idx: Vec<u32>,
+    /// the houses' chimneys and the clear yards by rural buildings (smoke.rs)
+    pub chimneys: Vec<Chimney>,
+    pub yards: Vec<Yard>,
 }
 
 pub const ATLAS: usize = 512;
@@ -313,6 +316,29 @@ pub struct Mesh {
     pub far: Vec<u32>,
     pub radius: f32,
     fine_verts: usize,
+    /// the houses' chimneys and the yards by rural buildings (smoke.rs)
+    pub chimneys: Vec<Chimney>,
+    pub yards: Vec<Yard>,
+}
+
+/// A house's chimney, for its smoke (smoke.rs): the top of the stack drawn
+/// (relative to the tile centre), the building's seed, and how built up the
+/// neighbourhood is (0..255: the share of the ground under buildings).
+#[derive(Clone, Copy, Debug)]
+pub struct Chimney {
+    pub top: Vec3,
+    pub seed: u32,
+    pub cover: u8,
+}
+
+/// A spot in the open beside a building in the country (a farmyard, the
+/// bottom of a garden), on the ground (relative to the tile centre), where a
+/// bonfire may be lit (smoke.rs). Its tile units, for checking it is clear.
+#[derive(Clone, Copy, Debug)]
+pub struct Yard {
+    pub at: Vec3,
+    pub seed: u32,
+    pub uv: [f32; 2],
 }
 impl Mesh {
     /// Whether there is still room for close-up detail in this tile.
@@ -1843,12 +1869,19 @@ fn building(cx: &Ctx, m: &mut Mesh, all: &[crate::sources::BuildingPoly], rels: 
         if !flat && matches!(st.kind, Kind::House | Kind::Row) {
             // Chimneys: more of them, and tidier, where there is money.
             let nch = if matches!(cx.region, Region::Mena | Region::SeAsia | Region::Africa | Region::SAsia) { 0 } else { (hash(seed, 40) < 0.35 + 0.45 * st.wealth) as u32 + (st.wealth > 0.7 && hash(seed, 41) < 0.4) as u32 };
+            let mut smoking = false;
             for k in 0..nch {
                 let (cu, cv) = ((hash(seed, 42 + k) - 0.5) * hl * 1.3, (hash(seed, 44 + k) - 0.5) * hw * 0.7);
                 let p = sh.c + sh.u * cu + sh.v * cv;
                 if in_ring_m(p, &sh.rings[0]) {
                     let z = top + st.roof.h(cu, cv, hl, hw);
                     m.boxm(cx, true, p, sh.u * 0.32, sh.v * 0.42, z - 0.6, top + rmax + 0.7, kcol(mixc([140, 82, 64], st.wall, 0.4), K_PLAIN), psty, Some(kcol([40, 36, 34], K_PLAIN)));
+                    // (One fire to a house: its first chimney.)
+                    if !smoking {
+                        smoking = true;
+                        let cover = (hoods.at(cx, cen).cover * 255.0).clamp(0.0, 255.0) as u8;
+                        m.chimneys.push(Chimney { top: cx.pos_m(p, top + rmax + 0.7), seed, cover });
+                    }
                 }
             }
         } else if st.kind == Kind::Industrial && !flat {
@@ -1865,6 +1898,16 @@ fn building(cx: &Ctx, m: &mut Mesh, all: &[crate::sources::BuildingPoly], rels: 
     }
 
     wall_dressing(cx, m, &sh, &st, seed8, seed, base, top);
+    // A yard in the open beside some buildings in the country, where a bonfire
+    // may be lit (checked clear of buildings and streets once the tile is built).
+    if !rel.multi && matches!(st.kind, Kind::House | Kind::Shed | Kind::Industrial) && hash(seed, 90) < 0.3 && hoods.at(cx, cen).cover < 0.1 {
+        let a = hash(seed, 91) * std::f32::consts::TAU;
+        let p = sh.c + Vec2::new(a.cos(), a.sin()) * (hl.max(hw) + 14.0 + 16.0 * hash(seed, 92));
+        let uv = cx.units(p);
+        if (0.0..cx.ext).contains(&uv[0]) && (0.0..cx.ext).contains(&uv[1]) {
+            m.yards.push(Yard { at: cx.pos_m(p, gmin), seed, uv });
+        }
+    }
     let far = Far { rect, area, tiers: &tiers, base, top, hidden_roof, wall, wsty, seed8, w8, hp };
     far_version(cx, m, &sh, &st, &far);
 
@@ -2185,18 +2228,35 @@ pub fn build(src: &Sources, id: TileId) -> Result<BuildingData> {
     // building), and would stand on the carriageway. Parts raised well above the
     // ground (an arcade or a bridge building over the street) are left alone.
     let street = crate::roads::surface_mask(&vt, ext, cx.unit_m);
+    // Where a hand-made scenery pack has the buildings (scenery.rs), OSM's give way.
+    let near_pack = crate::scenery::packs().iter().any(|p| p.local_of(cx.lat, cx.lon).length() < 8_000.0);
     for bi in order {
         let b = &vt.buildings[bi];
         let on_street = rels[bi].lo < 3.0 && on_road(&street, &b.rings[0], ext);
-        if !on_street {
-            if let Some(f) = building(&cx, &mut m, &vt.buildings, &rels, bi, &hoods, &landuse) {
-                footprints.push(f);
-                groups.push(sort_group(rels[bi].hi));
-                raster(&mut built, RASTER, ext, &b.rings[..1], 1);
-            }
+        let in_pack = near_pack && {
+            let r = &b.rings[0];
+            let c = r.iter().fold([0.0f32; 2], |a, p| [a[0] + p[0], a[1] + p[1]]);
+            let n = r.len().max(1) as f64;
+            let (la, lo) = id.lat_lon(c[0] as f64 / n / ext as f64, c[1] as f64 / n / ext as f64);
+            crate::scenery::masked(la.to_degrees(), lo.to_degrees())
+        };
+        if !on_street
+            && !in_pack
+            && let Some(f) = building(&cx, &mut m, &vt.buildings, &rels, bi, &hoods, &landuse)
+        {
+            footprints.push(f);
+            groups.push(sort_group(rels[bi].hi));
+            raster(&mut built, RASTER, ext, &b.rings[..1], 1);
         }
     }
     let bld_end = [m.main.len(), m.det.len(), m.fine.len(), m.far.len()];
+    // The yards must be clear: no building on them, no street.
+    let clear = |uv: [f32; 2]| {
+        let k = RASTER as f32 / ext;
+        let (x, y) = ((uv[0] * k) as usize, (uv[1] * k) as usize);
+        x < RASTER && y < RASTER && built[y * RASTER + x] == 0 && street[y * RASTER + x] == 0
+    };
+    m.yards.retain(|y| clear(y.uv));
 
     let mut roads = crate::roads::build(&cx, &vt, src, &mut m, &mut footprints, &built);
     let parked = crate::roads::park_cars(&cx, &roads.net, &hoods, &built);
@@ -2265,6 +2325,8 @@ pub fn build(src: &Sources, id: TileId) -> Result<BuildingData> {
         under: grown.under,
         cells: grown.cells,
         near_idx: grown.near_idx,
+        chimneys: m.chimneys,
+        yards: m.yards,
     })
 }
 

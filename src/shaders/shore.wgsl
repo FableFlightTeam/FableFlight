@@ -2,7 +2,8 @@
 // packed x | y << 16; NONE where no land has been found yet.
 struct U { step: u32, n: u32, texel: f32, maxd: f32 };
 @group(0) @binding(0) var<uniform> P: U;
-// Our water from above: r = ground drawn here, g = water height (-1e4 where none).
+// Our water from above: r = ground drawn here, g = water height (-1e4 where
+// none), b = the ground's height.
 @group(0) @binding(1) var t_mask: texture_2d<f32>;
 @group(0) @binding(2) var<storage, read> src: array<u32>;
 @group(0) @binding(3) var<storage, read_write> dst: array<u32>;
@@ -139,21 +140,52 @@ fn breaker_height(p: vec2i) -> f32 {
   return max(swell, wind);
 }
 
+// How steep the coast is behind the nearest land: 0 for a beach or a low
+// shore, 1 for a cliff. The land's rise above the water is looked for a short
+// way inland (the seabed off a cliff drops as fast, so the waves reach it
+// unbroken and only wash its foot); the steepest of a few spans counts.
+fn cliff(p: vec2i, s: vec2i) -> f32 {
+  let n = i32(P.n);
+  let here = textureLoad(t_mask, p, 0);
+  if (here.g < -5000.0) { return 0.0; }
+  let dir = vec2f(s - p);
+  let l = length(dir);
+  if (l < 0.5) { return 0.0; }
+  let u = dir / l;
+  var steep = 0.0;
+  // spans inland of the shoreline (m)
+  var runs = array<f32, 6>(6.0, 12.0, 20.0, 32.0, 48.0, 72.0);
+  for (var k = 0; k < 6; k++) {
+    let q = vec2i(floor(vec2f(s) + 0.5 + u * (runs[k] / P.texel)));
+    if (any(q < vec2i(0)) || any(q >= vec2i(n))) { break; }
+    let m = textureLoad(t_mask, q, 0);
+    if (m.r < 0.5 || m.g > -5000.0) { continue; }
+    let rise = m.b - here.g;
+    let across = length(vec2f(q - s)) * P.texel + 0.5 * P.texel;
+    steep = max(steep, min(rise / across, rise / 12.0));
+  }
+  return smoothstep(0.18, 0.6, steep);
+}
+
 // The field: distance to the nearest land (m, from the land texel's edge),
 // direction away from it (east, north; texture rows run north to south), and
-// how tall the breakers come in there (m).
+// how tall the breakers come in there (m); and beside it (the texture is two
+// squares wide), how steep that land is (`cliff`).
 @compute @workgroup_size(8, 8) fn resolve(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= P.n || id.y >= P.n) { return; }
   let p = vec2i(id.xy);
   let s = src[id.y * P.n + id.x];
   var o = vec4f(P.maxd, 0.0, 0.0, breaker_height(p));
+  var c = 0.0;
   if (s != NONE) {
     let v = vec2f(p - seed_pos(s));
     let l = length(v);
     o.x = min(max(l - 0.5, 0.0) * P.texel, P.maxd);
     if (l > 0.0) { o = vec4f(o.x, v.x / l, -v.y / l, o.w); }
+    c = cliff(p, seed_pos(s));
   }
   textureStore(out, p, o);
+  textureStore(out, p + vec2i(i32(P.n), 0), vec4f(c, 0.0, 0.0, 1.0));
 }
 
 // The next mip level: the mean of four.

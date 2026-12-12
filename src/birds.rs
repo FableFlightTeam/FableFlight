@@ -28,6 +28,42 @@
 //!
 //! Real birds see an aircraft coming and dive out of its way (most strikes are
 //! birds that did not), so these do too, if they are alert.
+//!
+//! What they do, beyond wandering about:
+//! - gulls follow the ferries (and less often the ships and motor boats,
+//!   boats.rs `lures`), hanging over the wake astern and now and then
+//!   dropping to the water; they gather and circle over the harbours, and
+//!   wheel about over the shore for a while before moving on. A boat has
+//!   gulls or not by its own seed, so the same ferry always does;
+//! - starlings' murmurations happen over a roost: reedbeds (the map's
+//!   wetland) first, else farmland or grass, never over water, woods or
+//!   towns' paving. The birds stream in from several directions, swirl over
+//!   it from about half an hour before sunset, and pour down into it once
+//!   the sun is a couple of degrees below the horizon (then they are gone).
+//!   A few hundred to 1,500 birds by setting (real ones run to tens of
+//!   thousands: a thousand specks already read as the dark, folding cloud);
+//! - migrating geese fly in V skeins (large flocks in two Vs), the arms
+//!   swaying a little and the wingbeats running back along each arm (as in
+//!   Portugal et al. 2014, "Upwash exploitation and downwash avoidance by
+//!   flap phasing in ibis formation flight", Nature 505:399-402), headed by
+//!   flyway: roughly south (to south-west in Europe) in autumn and north in
+//!   spring.
+//!
+//! Strikes: every bird drawn can strike, the ambient ones above included,
+//! with the same test and the same result as before (a thud, a burst of
+//! feathers, a note; no damage). At most one strike every 1.5 s counts,
+//! so a flight through a murmuration gives a strike or two, not dozens.
+//!
+//! Cost: only birds within 60 m of the camera or of the aircraft's path
+//! (300 m ahead) steer every frame, the others within 250 m of the camera
+//! every other frame, the rest every fourth (beyond 700 m every eighth;
+//! staggered), gliding on along
+//! their velocity in between; the strike test sweeps the whole way since
+//! the last steer, so none slips through. Flocks are culled whole against
+//! the view; those wholly beyond the near distance get one instance a bird
+//! with no banking worked out, and a murmuration's starlings get moving
+//! wings within 80 m only. Nothing is allocated per frame once the flocks
+//! are made.
 
 use crate::geo;
 use crate::graphics::Level;
@@ -89,7 +125,7 @@ pub const SPECIES: [Species; 5] = [
 
 /// The pieces of each species, in the order of their mesh ids.
 pub const PIECES: [&str; 6] = ["body", "left inner", "left outer", "right inner", "right outer", "far"];
-/// First mesh id of the birds in the instanced-solid library (main.rs `solids`).
+/// First mesh id of the birds in the instanced-solid library (game/setup.rs `solids`).
 pub const BASE: u32 = crate::airmodels::BASE + crate::airmodels::COUNT as u32;
 
 fn mesh_id(k: Kind, piece: usize) -> u32 {
@@ -142,13 +178,44 @@ pub fn caps(level: Level) -> (usize, usize) {
     }
 }
 
+/// The most starlings in a murmuration, by setting (on top of `caps`).
+pub fn murmuration_cap(level: Level) -> usize {
+    match level {
+        Level::Off => 0,
+        Level::Low => 250,
+        Level::Medium => 700,
+        Level::High | Level::Ultra => 1500,
+    }
+}
+
+/// A boat gulls may follow (boats.rs `Boats::lures`).
+#[derive(Clone, Copy, Debug)]
+pub struct Lure {
+    /// the boat's own (it stays the same while the boat is about)
+    pub id: u64,
+    /// amidships at the waterline (planet frame), and its velocity (m/s)
+    pub p: DVec3,
+    pub v: DVec3,
+    /// length (m)
+    pub len: f64,
+    /// how likely it is to have gulls after it, 0..1
+    pub pull: f64,
+}
+
+/// Slower than this (m/s) a boat is stopped: gulls take up with none, and
+/// those with it wait over it.
+const UNDER_WAY: f64 = 1.5;
+/// Gulls start out after boats within this of the camera (m).
+const LURE_NEAR: f64 = 4000.0;
+
 // ---------------------------------------------------------------- where and when
 
 /// What a place is like when a flock is wanted there.
 #[derive(Clone, Copy, Debug)]
 pub struct Place {
-    /// latitude (degrees)
+    /// latitude and longitude (degrees)
     pub lat: f64,
+    pub lon: f64,
     /// day of the year (0 = January 1st) and local solar hour
     pub doy: f64,
     pub hour: f64,
@@ -184,7 +251,7 @@ pub fn migrating(p: &Place) -> Option<bool> {
 /// Starlings gather over their roosts at dusk from October to mid-March.
 pub fn murmuration_time(p: &Place) -> bool {
     let d = north_doy(p);
-    (d >= 273.0 || d <= 74.0) && p.hour > 13.0 && (-0.05..0.14).contains(&p.sun)
+    (d >= 273.0 || d <= 74.0) && p.hour > 13.0 && (SETTLE_SUN + 0.01..0.14).contains(&p.sun)
 }
 
 /// How likely each species is to be the next flock here (unnormalised), and
@@ -213,11 +280,20 @@ pub fn weights(p: &Place) -> ([f64; 5], bool) {
 }
 
 /// The heading (degrees from north) migrating geese keep: towards the
-/// equator and west in autumn, back in spring.
+/// equator in autumn, back in spring. By flyway (rounded): in Europe south-
+/// west to the Atlantic coasts and back north-east, in the Americas about
+/// south and north along the great flyways, in Asia a little west of south.
 pub fn migration_heading(p: &Place, autumn: bool) -> f64 {
+    let north = if p.lon < -30.0 {
+        0.0
+    } else if p.lon < 60.0 {
+        35.0
+    } else {
+        20.0
+    };
     match (p.lat >= 0.0, autumn) {
-        (true, true) => 215.0,
-        (true, false) => 35.0,
+        (true, true) => north + 180.0,
+        (true, false) => north,
         (false, true) => 20.0,
         (false, false) => 200.0,
     }
@@ -266,6 +342,8 @@ pub struct Bird {
     /// where it was in the aircraft's frame last time (for the strike test)
     prev_rel: Option<DVec3>,
     pub alive: bool,
+    /// its own 0..1: where it is in its wandering, circling and swoops
+    k: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -292,6 +370,16 @@ pub struct Flock {
     pub birds: Vec<Bird>,
     age: f64,
     seed: f64,
+    /// gulls: the boat they are following (`Lure::id`)
+    pub follow: Option<u64>,
+    /// gulls wheeling over `anchor` (a harbour, a stretch of shore), and
+    /// for how much longer (s; a harbour's for good)
+    pub circling: bool,
+    circle_left: f64,
+    /// a murmuration going down into its roost: for how long it has been (s)
+    settle: Option<f64>,
+    /// the furthest bird from the centre (m), for culling the flock whole
+    radius: f64,
 }
 
 /// What a strike was: how fast the bird hit (m/s), what it was, and where
@@ -440,6 +528,14 @@ pub struct Env<'a> {
     pub thermal: &'a dyn Fn(DVec3, f64) -> f64,
     /// wind (planet frame, m/s) at a point and height above the ground
     pub wind: &'a dyn Fn(DVec3, f64) -> DVec3,
+    /// towards the sun (planet frame, unit)
+    pub sun: DVec3,
+    /// what covers the ground at a point (sources.rs LC_*; 0 nothing
+    /// mapped, 15 water), if known
+    pub cover: &'a dyn Fn(DVec3) -> Option<u8>,
+    /// the boats gulls may follow, and the harbours, round the camera
+    pub boats: &'a [Lure],
+    pub harbours: &'a [DVec3],
 }
 
 /// Flocks are kept between these distances from the camera (m).
@@ -453,6 +549,25 @@ const SPAWN_EVERY: f64 = 1.5;
 const SEE_AHEAD: f64 = 4.0;
 const SEE_NEAR: f64 = 40.0;
 const G: f64 = 9.81;
+/// Birds further than these from the camera and from the aircraft (m)
+/// steer only every `LOD`th frame, gliding on between.
+const NEAR_CAM: f64 = 250.0;
+const NEAR_PLANE: f64 = 300.0;
+const LOD: u64 = 4;
+/// Every frame within this of the camera, or of the aircraft's path ahead (m);
+/// every other frame out to NEAR_CAM.
+const NEAR_EVERY: f64 = 60.0;
+const NEAR_PATH: f64 = 60.0;
+/// Beyond this (m) a bird is a speck of a few pixels: it steers every 2 LOD-th frame.
+const FAR_CAM: f64 = 700.0;
+/// The least time between two strikes that count (s).
+const STRIKE_GAP: f64 = 1.5;
+/// A murmuration goes down into its roost once the sun is this low (sine
+/// of its elevation, about -2°), or after this long (s), the birds one
+/// after another over `SETTLE_SPAN` seconds.
+const SETTLE_SUN: f64 = -0.035;
+const SETTLE_AGE: f64 = 2400.0;
+const SETTLE_SPAN: f64 = 100.0;
 
 pub struct Birds {
     pub flocks: Vec<Flock>,
@@ -466,12 +581,60 @@ pub struct Birds {
     /// jumped (a respawn, a new start): flocks left behind are dropped
     last_cam: Option<DVec3>,
     settled: f64,
+    /// frames stepped (for the far birds' turns), and how long until a
+    /// strike counts again (s)
+    tick: u64,
+    strike_gap: f64,
+    /// boats under way near and how many of them have gulls' interest (for the log)
+    lures: (usize, usize),
 }
 
 impl Default for Birds {
     fn default() -> Self {
-        Self { flocks: Vec::new(), rng: Rng(0x9E37_79B9_7F4A_7C15), next_spawn: 0.5, time: 0.0, forced: Vec::new(), last_cam: None, settled: 0.0 }
+        Self { flocks: Vec::new(), rng: Rng(0x9E37_79B9_7F4A_7C15), next_spawn: 0.5, time: 0.0, forced: Vec::new(), last_cam: None, settled: 0.0, tick: 0, strike_gap: 0.0, lures: (0, 0) }
     }
+}
+
+/// Whether a boat has gulls after it: by its own seed, so it always does or never.
+fn pulls(l: &Lure) -> bool {
+    let mut h = l.id ^ 0x5851_F42D_4C95_7F2D;
+    h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    h ^= h >> 31;
+    ((h >> 11) as f64 / (1u64 << 53) as f64) < l.pull
+}
+
+/// Horizontal distance (m) from a to b, and the way (unit, level at b).
+fn flat(a: DVec3, b: DVec3) -> (f64, DVec3) {
+    let u = up_at(b);
+    let d = b - a;
+    let d = d - u * d.dot(u);
+    let l = d.length();
+    (l, if l > 1e-6 { d / l } else { DVec3::ZERO })
+}
+
+/// Where starlings would roost near `c`: the best of a dozen points within
+/// a kilometre or so, reedbeds (the map's wetland) first, then farmland,
+/// grass and scrub, unmapped land last; never water, woods, bare ground,
+/// paving or pitches.
+fn find_roost(c: DVec3, env: &Env, rng: &mut Rng) -> Option<DVec3> {
+    use crate::sources::{LC_FARM, LC_GRASS, LC_SCRUB, LC_WET};
+    let mut best = (0.0, None);
+    for k in 0..12 {
+        let p = if k == 0 { c } else { c + bearing(c, rng.range(0.0, 360.0)) * rng.range(200.0, 1200.0) };
+        let score = match (env.cover)(p) {
+            Some(LC_WET) => 3.0,
+            Some(LC_FARM) => 2.0,
+            Some(LC_GRASS) => 1.5,
+            Some(LC_SCRUB) => 1.0,
+            Some(0) => 0.6,
+            _ => 0.0,
+        } + rng.f() * 0.1;
+        if score > best.0 + 0.1 {
+            best = (score, Some(p));
+        }
+    }
+    best.1
 }
 
 fn up_at(p: DVec3) -> DVec3 {
@@ -504,6 +667,46 @@ impl Birds {
         self.flocks.iter().map(|f| f.birds.len()).sum()
     }
 
+    /// The nearest flock to `p` doing something (0 gulls after a boat, 1
+    /// over a harbour, 2 a murmuration, 3 a skein of geese, -1 any): its
+    /// centre and its way (planet frame), for --bird-view.
+    pub fn view_target(&self, kind: i32, p: DVec3) -> Option<(DVec3, DVec3)> {
+        let f = self
+            .flocks
+            .iter()
+            .filter(|f| match kind {
+                0 => f.follow.is_some(),
+                1 => f.circling && f.circle_left.is_infinite(),
+                2 => f.murmuration,
+                3 => f.migrating,
+                _ => true,
+            })
+            .min_by(|a, b| a.c.distance(p).total_cmp(&b.c.distance(p)))?;
+        let way = if f.v.length_squared() > 1.0 { f.v } else { bearing(f.c, f.heading.to_degrees()) };
+        Some((f.c, way.normalize()))
+    }
+
+    /// For the log: what the flocks are doing.
+    pub fn census(&self) -> String {
+        let n = |p: &dyn Fn(&Flock) -> bool| self.flocks.iter().filter(|f| p(f)).map(|f| f.birds.len()).sum::<usize>();
+        format!(
+            "{} gulls after boats ({} of {} boats under way near would have them), {} over harbours, {} wheeling over the shore, {} in a murmuration{}, {} geese in skeins",
+            n(&|f| f.follow.is_some()),
+            self.lures.1,
+            self.lures.0,
+            n(&|f| f.circling && f.circle_left.is_infinite()),
+            n(&|f| f.circling && f.circle_left.is_finite()),
+            n(&|f| f.murmuration),
+            if self.flocks.iter().any(|f| f.settle.is_some()) { " (going down to roost)" } else { "" },
+            n(&|f| f.migrating),
+        ) + &self
+            .flocks
+            .iter()
+            .filter(|f| f.follow.is_some() || f.circling || f.murmuration)
+            .map(|f| format!("; {} {} at {:.0} m up, {:.0} m across, {:.0} m/s", f.birds.len(), f.kind.spec().name, alt(f.c) - f.ground, 2.0 * f.radius, f.v.length()))
+            .collect::<String>()
+    }
+
     /// Starts a flock of `kind` at `c` (planet frame, at the height wanted).
     fn spawn(&mut self, kind: Kind, c: DVec3, place: &Place, murm: bool, ground: f64, birds_left: usize) -> Option<Flock> {
         let sp = kind.spec();
@@ -513,7 +716,7 @@ impl Birds {
         let on_the_move = kind == Kind::Goose && season.is_some() && r.f() < 0.8;
         let (lo, hi) = if kind == Kind::Goose && !on_the_move { (40.0, 250.0) } else { (lo, hi) };
         let agl_goal = if kind == Kind::Buzzard { r.range(120.0, 300.0) } else { r.range(lo, (lo + hi) * 0.5) };
-        let n = if murm { r.int(200, 600) } else { r.int(sp.flock.0, sp.flock.1) }.min(birds_left);
+        let n = if murm { (birds_left as f64 * r.range(0.6, 1.0)) as usize } else { r.int(sp.flock.0, sp.flock.1) }.min(birds_left);
         if n == 0 {
             return None;
         }
@@ -525,19 +728,34 @@ impl Birds {
         let mut birds = Vec::with_capacity(n);
         // (Geese: one arm of the V is usually longer than the other.)
         let long_left = r.f() < 0.5;
+        // A murmuration's birds come in from round about in a few streams.
+        let streams = 5 + r.int(0, 3);
+        let a0 = r.range(0.0, std::f64::consts::TAU);
+        let mut radius = 0.0f64;
         for i in 0..n {
             let slot = match kind {
-                Kind::Goose if on_the_move => v_slot(i, sp.span, long_left),
+                Kind::Goose if on_the_move => skein_slot(i, n, sp.span, long_left),
                 Kind::Buzzard => DVec3::new(r.range(-30.0, 30.0), r.range(-30.0, 30.0), r.range(-15.0, 15.0)),
                 _ => {
-                    let rad = if murm { 90.0 } else { 4.0 + 3.0 * (n as f64).sqrt() };
-                    DVec3::new(r.range(-rad, rad), r.range(-rad, rad), r.range(-0.35, 0.35) * rad)
+                    // (A murmuration packed close, as the real ones are: 60 m across for 1,500.)
+                    let rad = if murm { 15.0 + 1.2 * (n as f64).sqrt() } else { 4.0 + 3.0 * (n as f64).sqrt() };
+                    // (A murmuration is wide but not so tall.)
+                    DVec3::new(r.range(-rad, rad), r.range(-rad, rad), r.range(-0.35, 0.35) * rad.min(90.0))
                 }
             };
-            let p = c + e * slot.x + nn * slot.y + u * slot.z;
+            let (p, bv) = if murm {
+                let k = i % streams;
+                let a = a0 + k as f64 * std::f64::consts::TAU / streams as f64 + r.range(-0.15, 0.15);
+                let out = e * a.sin() + nn * a.cos();
+                let along = 250.0 + 1300.0 * (i / streams) as f64 / (n / streams).max(1) as f64 + r.range(-40.0, 40.0);
+                (c + out * along + e * r.range(-25.0, 25.0) + nn * r.range(-25.0, 25.0) + u * r.range(-20.0, 20.0), -out * sp.speed)
+            } else {
+                (c + e * slot.x + nn * slot.y + u * slot.z, if v.length() > 0.0 { v } else { fwd * sp.speed })
+            };
+            radius = radius.max(p.distance(c));
             birds.push(Bird {
                 p,
-                v: if v.length() > 0.0 { v } else { fwd * sp.speed },
+                v: bv,
                 slot,
                 phase: r.range(0.0, std::f64::consts::TAU),
                 flapping: r.f() > sp.glide,
@@ -545,13 +763,25 @@ impl Birds {
                 bank: 0.0,
                 flee: 0.0,
                 flee_v: DVec3::ZERO,
-                alert: r.range(0.55, 1.0),
+                // (Starlings in a murmuration watch for falcons: all but a few scatter.)
+                alert: if murm { r.range(0.9, 1.0) } else { r.range(0.55, 1.0) },
                 noticed: false,
                 prev_rel: None,
                 alive: true,
+                k: r.f(),
             });
         }
-        Some(Flock { kind, murmuration: murm, migrating: on_the_move, steady: on_the_move, c, v, heading, turn: 0.0, agl_goal, ground, climbing: true, anchor: c, birds, age: 0.0, seed: r.f() })
+        Some(Flock { kind, murmuration: murm, migrating: on_the_move, steady: on_the_move, c, v, heading, turn: 0.0, agl_goal, ground, climbing: true, anchor: c, birds, age: 0.0, seed: r.f(), follow: None, circling: false, circle_left: 0.0, settle: None, radius })
+    }
+
+    /// Starts gulls over a harbour or the shore at `anchor`, wheeling there
+    /// for `secs` seconds (forever: a harbour's). They start out at `c`.
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_circling(&mut self, c: DVec3, anchor: DVec3, place: &Place, ground: f64, birds_left: usize, secs: f64) -> Option<Flock> {
+        let mut f = self.spawn(Kind::Gull, c, place, false, ground, birds_left)?;
+        lift_flock(&mut f, self.rng.range(25.0, 70.0));
+        (f.circling, f.circle_left, f.anchor) = (true, secs, anchor);
+        Some(f)
     }
 
     /// Advances the birds by `dt` seconds around the camera `cam`; returns
@@ -562,6 +792,9 @@ impl Birds {
             return strikes;
         }
         self.time += dt;
+        self.tick = self.tick.wrapping_add(1);
+        self.lures = (env.boats.len(), env.boats.iter().filter(|l| pulls(l)).count());
+        self.strike_gap = (self.strike_gap - dt).max(0.0);
         // The camera jumped (a respawn, a new place): start afresh there.
         if self.last_cam.is_some_and(|p| p.distance(cam) > 1000.0) {
             self.flocks.clear();
@@ -569,23 +802,42 @@ impl Birds {
         }
         self.last_cam = Some(cam);
         self.settled += dt;
-        let (max_flocks, max_birds) = caps(level);
+        let (max_flocks, _) = caps(level);
         // Flocks too far away go; so does everything when the birds are off.
         self.flocks.retain(|f| max_flocks > 0 && f.c.distance(cam) < GONE && f.birds.iter().any(|b| b.alive));
         self.next_spawn -= dt;
         if self.next_spawn <= 0.0 {
             self.next_spawn = SPAWN_EVERY;
-            self.try_spawn(cam, max_flocks, max_birds, plane, env);
+            self.join_boats(env);
+            self.try_spawn(cam, level, plane, env);
         }
-        let t = self.time;
+        let (t, tick) = (self.time, self.tick);
         for f in &mut self.flocks {
-            step_flock(f, dt, t, plane, env, &mut self.rng, &mut strikes);
+            step_flock(f, dt, t, tick, cam, plane, env, &mut self.rng, &mut self.strike_gap, &mut strikes);
         }
         strikes
     }
 
-    fn try_spawn(&mut self, cam: DVec3, max_flocks: usize, max_birds: usize, plane: &Aircraft, env: &Env) {
-        let used = self.count();
+    /// Gulls wandering near a boat with none after it take up with it.
+    fn join_boats(&mut self, env: &Env) {
+        for l in env.boats.iter().filter(|l| pulls(l) && l.v.length() >= UNDER_WAY) {
+            if self.flocks.iter().any(|f| f.follow == Some(l.id)) {
+                continue;
+            }
+            let rng = &mut self.rng;
+            if let Some(f) = self.flocks.iter_mut().find(|f| f.kind == Kind::Gull && f.follow.is_none() && !(f.circling && f.circle_left.is_infinite()) && flat(f.c, l.p).0 < 700.0) {
+                follow_boat(f, l, rng);
+            }
+        }
+    }
+
+    fn try_spawn(&mut self, cam: DVec3, level: Level, plane: &Aircraft, env: &Env) {
+        let (max_flocks, max_birds) = caps(level);
+        // (A murmuration, the gulls after the boats and over the harbours
+        // have their own allowances.)
+        let own = |f: &Flock| f.murmuration || f.follow.is_some() || (f.circling && f.circle_left.is_infinite());
+        let used: usize = self.flocks.iter().filter(|f| !own(f)).map(|f| f.birds.len()).sum();
+        let ordinary = self.flocks.iter().filter(|f| !own(f)).count();
         // Flocks asked for: placed as soon as the ground under them is known.
         if let Some(&(kind, km, brg, agl)) = self.forced.first().filter(|_| self.settled > 2.0) {
             // (No bearing: on the aircraft's path, climbing or descending with it.)
@@ -593,7 +845,7 @@ impl Birds {
             let c = if on_path { plane.pos + plane.vel.normalize() * km * 1000.0 } else { cam.normalize() * geo::R + bearing(cam, brg) * km * 1000.0 };
             if let (Some(g), Some(place)) = ((env.ground)(c), (env.place)(c)) {
                 let murm = kind == Kind::Starling && murmuration_time(&place);
-                if let Some(mut f) = self.spawn(kind, c, &place, murm, g, 800) {
+                if let Some(mut f) = self.spawn(kind, c, &place, murm, g, if murm { murmuration_cap(level).max(200) } else { 800 }) {
                     // At the height asked for, else at the aircraft's (or on its path).
                     lift_flock(&mut f, agl.unwrap_or(if on_path { alt(c) } else { alt(plane.pos) } - g));
                     // (Flying the aircraft's way, so that it catches them up
@@ -614,7 +866,50 @@ impl Birds {
             }
             return;
         }
-        if self.flocks.len() >= max_flocks || used >= max_birds {
+        if max_flocks == 0 {
+            return;
+        }
+        let day = |p: DVec3| up_at(p).dot(env.sun) > -0.03;
+        let gulls = Kind::Gull.spec().flock.1;
+        // Gulls after a boat: out of sight first (no nearer the camera than
+        // the flocks are started), then flying in to it.
+        let followers = self.flocks.iter().filter(|f| f.follow.is_some()).count();
+        if followers < (max_flocks / 3).max(1) {
+            for l in env.boats {
+                let (d, way) = flat(cam, l.p);
+                if !pulls(l) || l.v.length() < UNDER_WAY || d > LURE_NEAR || !day(l.p) || self.flocks.iter().any(|f| f.follow == Some(l.id)) {
+                    continue;
+                }
+                let c = if d < SPAWN_NEAR { l.p + way * (SPAWN_NEAR - d) } else { l.p };
+                let (Some(g), Some(place)) = ((env.ground)(c), (env.place)(c)) else { continue };
+                if let Some(mut f) = self.spawn(Kind::Gull, c, &place, false, g, gulls) {
+                    follow_boat(&mut f, l, &mut self.rng);
+                    // (At the height wanted over the boat's water, whatever the ground where they start.)
+                    let goal = f.agl_goal;
+                    lift_flock(&mut f, alt(l.p) + goal - g);
+                    f.agl_goal = goal;
+                    self.flocks.push(f);
+                    return;
+                }
+            }
+        }
+        // Gulls over the harbours (two at a time at most), likewise flying in.
+        let harbour_flocks = self.flocks.iter().filter(|f| f.circling && f.circle_left.is_infinite()).count();
+        if harbour_flocks < 2 {
+            for &h in env.harbours {
+                if !day(h) || self.flocks.iter().any(|f| f.circling && flat(f.anchor, h).0 < 800.0) {
+                    continue;
+                }
+                let (d, way) = flat(cam, h);
+                let c = if d < SPAWN_NEAR { h + way * (SPAWN_NEAR - d) } else { h };
+                let (Some(g), Some(place)) = ((env.ground)(c), (env.place)(c)) else { continue };
+                if let Some(f) = self.spawn_circling(c, h, &place, g, gulls, f64::INFINITY) {
+                    self.flocks.push(f);
+                    return;
+                }
+            }
+        }
+        if ordinary >= max_flocks || used >= max_birds {
             return;
         }
         let r = &mut self.rng;
@@ -636,11 +931,29 @@ impl Birds {
             }
             pick -= w[k as usize];
         }
-        // One murmuration at a time is plenty.
-        let murm = murm && kind == Kind::Starling && !self.flocks.iter().any(|f| f.murmuration);
+        // One murmuration at a time is plenty, and only over a roost.
+        let murm = murm && kind == Kind::Starling && !self.flocks.iter().any(|f| f.murmuration) && up_at(c).dot(env.sun) > SETTLE_SUN + 0.01;
+        let roost = if murm { find_roost(c, env, &mut self.rng) } else { None };
+        let (murm, c) = match roost {
+            Some(p) => (true, p),
+            None => (false, c),
+        };
+        let g = if murm { (env.ground)(c).unwrap_or(g) } else { g };
+        // Gulls on the shore wheel about over it for a while.
+        if kind == Kind::Gull && (0.1..0.9).contains(&place.water) && self.rng.f() < 0.6 {
+            let secs = self.rng.range(60.0, 240.0);
+            if let Some(f) = self.spawn_circling(c, c, &place, g, max_birds - used, secs) {
+                self.flocks.push(f);
+            }
+            return;
+        }
         // Buzzards start where a thermal is.
         let c = if kind == Kind::Buzzard { find_thermal(c, 150.0, env).unwrap_or(c) } else { c };
-        if let Some(f) = self.spawn(kind, c, &place, murm, g, max_birds - used) {
+        let left = if murm { murmuration_cap(level) } else { max_birds - used };
+        if let Some(f) = self.spawn(kind, c, &place, murm, g, left) {
+            if f.murmuration {
+                log::info!("birds: a murmuration of {} starlings over ground of class {:?}", f.birds.len(), (env.cover)(c));
+            }
             self.flocks.push(f);
         }
     }
@@ -653,7 +966,26 @@ impl Birds {
         for f in &self.flocks {
             let sp = f.kind.spec();
             let far = if f.murmuration { 3000.0 } else { sp.far };
-            if f.c.distance(cam) > far + 400.0 {
+            let rel_c = f.c - cam;
+            let dc = rel_c.length();
+            if dc - f.radius > far || !visible(rel_c, f.radius + sp.span) {
+                continue;
+            }
+            let reach = m.reach[f.kind as usize];
+            // All beyond the near distance: a speck a bird, the view tested once.
+            // (A murmuration's starlings get their wings nearer only: a few pixels across beyond.)
+            let near_d = if f.murmuration { 200.0 } else { NEAR_SPANS } * sp.span;
+            if dc - f.radius > near_d {
+                let up = up_at(f.c);
+                let check = dc + f.radius > far;
+                for b in f.birds.iter().filter(|b| b.alive) {
+                    let rel = b.p - cam;
+                    let d = rel.length();
+                    if check && d > far {
+                        continue;
+                    }
+                    out.push((mesh_id(f.kind, 5), inst(speck(b, rel, d, up, px, reach))));
+                }
                 continue;
             }
             for b in f.birds.iter().filter(|b| b.alive) {
@@ -662,13 +994,13 @@ impl Birds {
                 if d > far || !visible(rel, sp.span) {
                     continue;
                 }
-                let (base, near) = frame(b, rel, d, sp, px, m.reach[f.kind as usize]);
+                let (base, near) = frame(b, rel, d, near_d, px, reach);
                 if !near {
                     out.push((mesh_id(f.kind, 5), inst(base)));
                     continue;
                 }
                 out.push((mesh_id(f.kind, 0), inst(base)));
-                let (a_in, a_out) = wing_angles(b, sp, f.kind == Kind::Buzzard && f.climbing);
+                let (a_in, a_out) = wing_angles(b, sp, (f.kind == Kind::Buzzard && f.climbing) || (f.circling && !b.flapping));
                 let piv = &m.pivots[f.kind as usize];
                 // Left wing up is a turn about the backward axis by minus the angle.
                 for (side, sign) in [(0usize, -1.0f32), (2, 1.0)] {
@@ -679,6 +1011,17 @@ impl Birds {
                 }
             }
         }
+    }
+}
+
+/// Gulls take up with a boat: spread over its wake astern, each its own
+/// spot to drift about (across, along: -1..1; up: m).
+fn follow_boat(f: &mut Flock, l: &Lure, rng: &mut Rng) {
+    f.follow = Some(l.id);
+    (f.circling, f.steady) = (false, false);
+    f.agl_goal = rng.range(12.0, 30.0);
+    for b in &mut f.birds {
+        b.slot = DVec3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-6.0, 8.0));
     }
 }
 
@@ -711,6 +1054,21 @@ pub fn v_slot(i: usize, span: f64, long_left: bool) -> DVec3 {
     DVec3::new(side * rank * step * half.sin(), -rank * step * half.cos(), 0.15 * rank)
 }
 
+/// A goose's place in a skein: one V, or for a big flock two, the second
+/// behind and off the first's short arm, a little higher.
+pub fn skein_slot(i: usize, n: usize, span: f64, long_left: bool) -> DVec3 {
+    if n <= 16 {
+        return v_slot(i, span, long_left);
+    }
+    let first = (n * 11).div_ceil(20);
+    if i < first {
+        v_slot(i, span, long_left)
+    } else {
+        let side = if long_left { 1.0 } else { -1.0 };
+        v_slot(i - first, span, !long_left) + DVec3::new(side * 22.0, -40.0, 5.0)
+    }
+}
+
 /// Looks for a working thermal within about a kilometre of `c` at `agl`.
 fn find_thermal(c: DVec3, agl: f64, env: &Env) -> Option<DVec3> {
     let mut best = (0.4, None);
@@ -724,7 +1082,9 @@ fn find_thermal(c: DVec3, agl: f64, env: &Env) -> Option<DVec3> {
     best.1
 }
 
-fn step_flock(f: &mut Flock, dt: f64, t: f64, plane: &Aircraft, env: &Env, rng: &mut Rng, strikes: &mut Vec<Strike>) {
+#[allow(clippy::too_many_arguments)]
+fn step_flock(f: &mut Flock, dt: f64, t: f64, tick: u64, cam: DVec3, plane: &Aircraft, env: &Env, rng: &mut Rng, gap: &mut f64, strikes: &mut Vec<Strike>) {
+    use std::f64::consts::{PI, TAU};
     let sp = f.kind.spec();
     f.age += dt;
     let (e, n, u) = geo::enu(f.c);
@@ -733,14 +1093,38 @@ fn step_flock(f: &mut Flock, dt: f64, t: f64, plane: &Aircraft, env: &Env, rng: 
     }
     let agl = alt(f.c) - f.ground;
     let wind = (env.wind)(f.c, agl.max(5.0));
+    // The boat the gulls follow, if it is still about (under way, near).
+    let boat = f.follow.and_then(|id| env.boats.iter().find(|l| l.id == id).copied());
+    if f.follow.is_some() && boat.is_none() {
+        // Lost it: they wheel about where they are for a while, then wander off.
+        f.follow = None;
+        (f.circling, f.circle_left, f.anchor) = (true, rng.range(40.0, 120.0), f.c);
+    }
+    // A murmuration goes down to its roost once the sun has set.
+    if f.murmuration {
+        match &mut f.settle {
+            Some(s) => *s += dt,
+            None if up_at(f.c).dot(env.sun) < SETTLE_SUN || f.age > SETTLE_AGE => f.settle = Some(0.0),
+            None => {}
+        }
+    }
     // The flock's centre.
     let climb;
-    if f.kind == Kind::Buzzard {
+    let waiting = boat.is_some_and(|l| l.v.length() < UNDER_WAY);
+    if let Some(l) = boat {
+        // Over the wake astern, keeping up with the boat (over it, while it is stopped).
+        let fwd = l.v.normalize_or_zero();
+        let back = if waiting { 0.0 } else { 0.5 * l.len + 15.0 };
+        let goal = l.p - fwd * back + u * f.agl_goal;
+        f.v = l.v + ((goal - f.c) * 0.25).clamp_length_max(sp.speed);
+        f.heading = fwd.dot(e).atan2(fwd.dot(n));
+        climb = 0.0;
+    } else if f.kind == Kind::Buzzard {
         let lift = (env.thermal)(f.c, agl);
         if f.climbing && (lift < 0.3 || agl > 900.0) {
             // Topped out, or the thermal died: glide off to the next one.
             f.climbing = false;
-            f.heading = rng.range(0.0, std::f64::consts::TAU);
+            f.heading = rng.range(0.0, TAU);
         } else if !f.climbing && lift > 0.8 && agl < 800.0 {
             f.climbing = true;
         }
@@ -755,6 +1139,17 @@ fn step_flock(f: &mut Flock, dt: f64, t: f64, plane: &Aircraft, env: &Env, rng: 
                 let d = p - f.c;
                 f.heading = d.dot(e).atan2(d.dot(n));
             }
+        }
+    } else if f.circling {
+        // Wheeling over the harbour or the shore: drifting a little
+        // downwind, drawn back over it.
+        let (d, way) = flat(f.c, f.anchor);
+        f.v = wind * 0.3 + way * (d * 0.03).min(8.0);
+        climb = ((f.agl_goal - agl) * 0.2).clamp(-2.0, 2.0);
+        f.circle_left -= dt;
+        if f.circle_left <= 0.0 {
+            f.circling = false;
+            f.heading = rng.range(0.0, TAU);
         }
     } else if f.murmuration {
         // Wheeling about the roost, the whole flock swinging back and forth.
@@ -774,6 +1169,10 @@ fn step_flock(f: &mut Flock, dt: f64, t: f64, plane: &Aircraft, env: &Env, rng: 
         }
         f.v = (e * f.heading.sin() + n * f.heading.cos()) * sp.speed + wind;
         climb = ((f.agl_goal - agl) * 0.25).clamp(-3.0, 3.0);
+        // Gulls take to wheeling about now and then.
+        if f.kind == Kind::Gull && rng.f() < dt / 120.0 {
+            (f.circling, f.circle_left, f.anchor) = (true, rng.range(40.0, 150.0), f.c);
+        }
     }
     // Never into the ground.
     let climb = if agl < 8.0 { climb.max(3.0) } else { climb };
@@ -782,43 +1181,118 @@ fn step_flock(f: &mut Flock, dt: f64, t: f64, plane: &Aircraft, env: &Env, rng: 
     let fwd_h = e * f.heading.sin() + n * f.heading.cos();
     let right_h = fwd_h.cross(u);
     let formation = f.kind == Kind::Goose && f.migrating;
+    // (A goose's rank back along its arm of the V, for the wave of wingbeats.)
+    let rank_of = |s: DVec3| -s.y / (1.4 * sp.span * 0.866);
+    let lead_phase = f.birds.first().map_or(0.0, |b| b.phase);
     let speed = sp.speed;
     let to_plane = plane.rot.inverse();
+    let ahead_dir = plane.vel.normalize_or_zero();
     let n_birds = f.birds.len();
+    let flap_step = TAU * sp.flap_hz * dt;
+    let murm = Murmur::at(t, f.seed);
+    let mut r2 = 0.0f64;
     for i in 0..n_birds {
-        let target = {
-            let b = &f.birds[i];
+        // Far from the camera and the aircraft: steer every LOD-th frame
+        // (each its own), gliding on along the velocity in between.
+        let sdt = {
+            let b = &mut f.birds[i];
             if !b.alive {
                 continue;
             }
-            match f.kind {
-                Kind::Buzzard if f.climbing => {
-                    // Each its own circle, 25-55 m across, over the thermal.
-                    let r = 25.0 + 30.0 * ((b.slot.x + 30.0) / 60.0);
-                    let w = speed / r * if b.slot.y > 0.0 { 1.0 } else { -1.0 };
-                    let a = t * w + b.slot.y;
-                    f.c + (e * a.cos() + n * a.sin()) * r + u * b.slot.z
+            // Every frame: those close to the camera or anywhere near the
+            // aircraft's path (they may have to dive, or be struck); every
+            // other frame the rest near the camera; every LOD-th the far ones.
+            let d2 = b.p.distance_squared(cam);
+            let r = b.p - plane.pos;
+            let ahead = r.dot(ahead_dir);
+            let in_path = plane.flying && (r.length_squared() < NEAR_PATH * NEAR_PATH || ((-NEAR_PATH..NEAR_PLANE).contains(&ahead) && (r - ahead_dir * ahead).length_squared() < NEAR_PATH * NEAR_PATH));
+            let every = if in_path || d2 < NEAR_EVERY * NEAR_EVERY {
+                1
+            } else if d2 < NEAR_CAM * NEAR_CAM {
+                2
+            } else if d2 < FAR_CAM * FAR_CAM {
+                LOD
+            } else {
+                2 * LOD
+            };
+            if every > 1 && (tick + i as u64) % every != 0 {
+                b.p += b.v * dt;
+                if formation && i > 0 {
+                    b.phase = (lead_phase - 0.9 * rank_of(b.slot)).rem_euclid(TAU);
+                } else if b.flapping || b.flee > 0.0 {
+                    b.phase = (b.phase + flap_step) % TAU;
                 }
-                _ => {
-                    let s = if formation {
-                        right_h * b.slot.x + fwd_h * b.slot.y + u * b.slot.z
-                    } else if f.murmuration {
-                        murmur_slot(b.slot, t, f.seed, e, n, u)
-                    } else {
-                        // A loose flock: each keeps near its place, which wanders a little.
-                        let w = (t * 0.3 + b.slot.x * 0.1).sin();
-                        e * (b.slot.x + 3.0 * w) + n * (b.slot.y + 3.0 * (t * 0.27 + b.slot.y).cos()) + u * b.slot.z
-                    };
-                    f.c + s
+                r2 = r2.max(b.p.distance_squared(f.c));
+                continue;
+            }
+            dt * every as f64
+        };
+        // Settling into the roost: one after another, down into the reeds.
+        let settling = f.settle.is_some_and(|s| s > SETTLE_SPAN * i as f64 / n_birds as f64);
+        let target = {
+            let b = &f.birds[i];
+            if settling {
+                let at = f.anchor.normalize() * (geo::R + f.ground - 3.0);
+                at + e * (0.15 * b.slot.x) + n * (0.15 * b.slot.y)
+            } else if let Some(l) = boat.filter(|_| !waiting) {
+                // Spread over the wake astern, drifting fore and aft and
+                // from side to side, and now and then dropping to the water.
+                let fwd = l.v.normalize_or_zero();
+                let right = fwd.cross(u);
+                let k = b.k;
+                let x = b.slot.x * (0.3 * l.len.min(60.0) + 8.0) + 7.0 * (t * 0.23 + k * 9.0).sin();
+                let y = b.slot.y * (0.3 * l.len.min(80.0) + 10.0) + 10.0 * (t * 0.17 + k * 5.0).sin();
+                let swoop = (t / 23.0 + k).fract();
+                let dip = if swoop < 0.15 { (swoop / 0.15 * PI).sin() } else { 0.0 };
+                let z = b.slot.z + 3.0 * (t * 0.31 + k * 7.0).sin();
+                let z = z - (f.agl_goal + z - 2.0) * dip;
+                f.c + right * x + fwd * y + u * z
+            } else if f.circling || waiting {
+                // Each round its own circle, 18-48 m across, mostly the same way round.
+                let r = 18.0 + 30.0 * b.k;
+                let way = if (f.seed < 0.5) != (b.k > 0.85) { 1.0 } else { -1.0 };
+                let a = t * way * speed * 0.85 / r + b.k * 40.0;
+                f.c + e * (a.cos() * r + b.slot.x) + n * (a.sin() * r + b.slot.y) + u * (2.0 * b.slot.z + 4.0 * (a * 0.5).sin())
+            } else {
+                match f.kind {
+                    Kind::Buzzard if f.climbing => {
+                        // Each its own circle, 25-55 m across, over the thermal.
+                        let r = 25.0 + 30.0 * ((b.slot.x + 30.0) / 60.0);
+                        let w = speed / r * if b.slot.y > 0.0 { 1.0 } else { -1.0 };
+                        let a = t * w + b.slot.y;
+                        f.c + (e * a.cos() + n * a.sin()) * r + u * b.slot.z
+                    }
+                    _ => {
+                        let s = if formation {
+                            // The arms sway a little, a wave running back along them.
+                            let rank = rank_of(b.slot);
+                            let sx = b.slot.x + 0.6 * (t * 0.37 + rank * 0.7).sin();
+                            let sz = b.slot.z + 0.7 * (t * 0.6 - rank * 0.6).sin();
+                            right_h * sx + fwd_h * b.slot.y + u * sz
+                        } else if f.murmuration {
+                            murmur_slot(b.slot, &murm, e, n, u)
+                        } else {
+                            // A loose flock: each keeps near its place, which wanders a little.
+                            let w = (t * 0.3 + b.slot.x * 0.1).sin();
+                            e * (b.slot.x + 3.0 * w) + n * (b.slot.y + 3.0 * (t * 0.27 + b.slot.y).cos()) + u * b.slot.z
+                        };
+                        f.c + s
+                    }
                 }
             }
         };
-        // Never below a few metres off the ground.
+        // Never below a few metres off the ground (but into the roost).
         let tg = alt(target) - f.ground;
-        let target = if tg < 4.0 { target + u * (4.0 - tg) } else { target };
+        let target = if tg < 4.0 && !settling { target + u * (4.0 - tg) } else { target };
         let b = &mut f.birds[i];
-        let mut want = (target - b.p) * 0.6 + f.v + u * climb;
-        if alt(b.p) - f.ground < 3.0 {
+        let mut want = (target - b.p) * 0.6 + if settling { DVec3::ZERO } else { f.v + u * climb };
+        let low = alt(b.p) - f.ground;
+        if settling && low < 2.5 {
+            // Gone down into the roost for the night.
+            b.alive = false;
+            continue;
+        }
+        if low < 3.0 && !settling {
             want += u * 4.0;
         }
         // Flocking birds keep a little apart from one neighbour.
@@ -828,7 +1302,7 @@ fn step_flock(f: &mut Flock, dt: f64, t: f64, plane: &Aircraft, env: &Env, rng: 
             let b = &mut f.birds[i];
             let d = b.p - other;
             let gap = sp.span * if f.murmuration { 1.5 } else { 2.5 };
-            if d.length() < gap && d.length() > 1e-3 {
+            if d.length_squared() < gap * gap && d.length_squared() > 1e-6 {
                 want += d.normalize() * (gap - d.length()) * 3.0;
             }
         }
@@ -858,64 +1332,99 @@ fn step_flock(f: &mut Flock, dt: f64, t: f64, plane: &Aircraft, env: &Env, rng: 
             }
         }
         if b.flee > 0.0 {
-            b.flee -= dt;
+            b.flee -= sdt;
             want = b.flee_v + wind;
         }
         // Steer: limited acceleration, about the cruising airspeed.
         let air = want - wind;
         let air = air.clamp_length(speed * 0.6, speed * 1.5);
         let goal = air + wind;
-        let dv = (goal - b.v).clamp_length_max(sp.accel * dt * if b.flee > 0.0 { 2.0 } else { 1.0 });
+        let dv = (goal - b.v).clamp_length_max(sp.accel * sdt * if b.flee > 0.0 { 2.0 } else { 1.0 });
         let v0 = b.v;
         b.v += dv;
         let p0 = b.p;
         b.p += b.v * dt;
         // Bank into the turn: a = v x dv / |v|, tan(bank) = a / g.
         let fwd = (b.v - wind).normalize_or_zero();
-        let lat = (b.v - v0).dot(fwd.cross(up_at(b.p))) / dt;
+        let lat = (b.v - v0).dot(fwd.cross(up_at(b.p))) / sdt;
         let goal_bank = (lat / G).atan().clamp(-1.0, 1.0);
-        b.bank += (goal_bank - b.bank) * (dt * 4.0).min(1.0);
+        b.bank += (goal_bank - b.bank) * (sdt * 4.0).min(1.0);
         // Wingbeats: bouts of flapping and gliding, more flapping to climb.
-        b.bout -= dt;
+        b.bout -= sdt;
         if b.bout <= 0.0 {
             let climbing = (b.v - v0).dot(up_at(b.p)) > 0.0 || climb > 1.0;
-            b.flapping = if f.kind == Kind::Buzzard { !f.climbing && rng.f() < 0.15 } else { climbing || rng.f() > sp.glide };
-            b.bout = if b.flapping { rng.range(1.0, 4.0) } else { rng.range(1.0, 4.0) * sp.glide / (1.0 - sp.glide).max(0.1) };
+            let glide = if f.follow.is_some() || f.circling { 0.75 } else { sp.glide };
+            b.flapping = if f.kind == Kind::Buzzard { !f.climbing && rng.f() < 0.15 } else { climbing || rng.f() > glide };
+            b.bout = if b.flapping { rng.range(1.0, 4.0) } else { rng.range(1.0, 4.0) * glide / (1.0 - glide).max(0.1) };
         }
-        if b.flapping || b.flee > 0.0 {
-            b.phase = (b.phase + std::f64::consts::TAU * sp.flap_hz * dt) % std::f64::consts::TAU;
+        if formation && i > 0 && b.flee <= 0.0 {
+            // In a V each beats a little after the one ahead of it.
+            b.phase = (lead_phase - 0.9 * rank_of(b.slot)).rem_euclid(TAU);
+        } else if b.flapping || b.flee > 0.0 {
+            b.phase = (b.phase + flap_step) % TAU;
         }
         // Struck by the aircraft?
-        if plane.flying && b.p.distance(plane.pos) < 200.0 {
+        if plane.flying && b.p.distance_squared(plane.pos) < 200.0 * 200.0 {
             let rel = to_plane * (b.p - plane.pos);
             let prev = b.prev_rel.unwrap_or(to_plane * (p0 - plane.pos));
-            if let Some(at) = plane.shape.hit(prev, rel, sp.span * 0.2) {
-                b.alive = false;
-                strikes.push(Strike { speed: (plane.vel - b.v).length(), kind: f.kind, at: at.as_vec3() });
+            // (One strike counts every STRIKE_GAP seconds; the others brush past.)
+            if *gap <= 0.0 {
+                if let Some(at) = plane.shape.hit(prev, rel, sp.span * 0.2) {
+                    b.alive = false;
+                    *gap = STRIKE_GAP;
+                    strikes.push(Strike { speed: (plane.vel - b.v).length(), kind: f.kind, at: at.as_vec3() });
+                }
             }
             b.prev_rel = Some(rel);
         } else {
             b.prev_rel = None;
         }
+        r2 = r2.max(b.p.distance_squared(f.c));
     }
+    f.radius = r2.sqrt();
     f.birds.retain(|b| b.alive);
 }
 
 /// A starling's place in a murmuration: its spot in a loose ball, swept by
 /// slow folds and turns of the whole shape, so waves run through it.
-fn murmur_slot(s: DVec3, t: f64, seed: f64, e: DVec3, n: DVec3, u: DVec3) -> DVec3 {
-    let a = t * 0.35 + seed * 7.0;
-    // Squashed into a sheet that tilts and turns, swelling and thinning.
-    let sx = s.x * (1.0 + 0.6 * (a * 0.8).sin());
-    let sy = s.y * (0.5 + 0.4 * (a * 0.6 + 1.0).cos());
-    let sz = s.z * 1.6 + 25.0 * ((s.x * 0.03 + a).sin());
-    let yaw = a * 0.4;
-    let (cy, syw) = (yaw.cos(), yaw.sin());
-    let x = sx * cy - sy * syw;
-    let y = sx * syw + sy * cy;
+fn murmur_slot(s: DVec3, m: &Murmur, e: DVec3, n: DVec3, u: DVec3) -> DVec3 {
+    let sx = s.x * m.kx;
+    let sy = s.y * m.ky;
+    let sz = s.z * 1.6 + 10.0 * fast_sin(s.x * 0.05 + m.a);
+    let x = sx * m.cy - sy * m.sy;
+    let y = sx * m.sy + sy * m.cy;
     // A wave travelling across it.
-    let wave = 12.0 * (x * 0.04 - t * 1.6).sin();
+    let wave = 6.0 * fast_sin(x * 0.06 - m.t * 1.6);
     e * x + n * y + u * (sz + wave)
+}
+
+/// A murmuration's shape this frame (`murmur_slot`), worked out once for
+/// all its birds: squashed into a sheet that tilts and turns, swelling and
+/// thinning.
+struct Murmur {
+    a: f64,
+    t: f64,
+    kx: f64,
+    ky: f64,
+    cy: f64,
+    sy: f64,
+}
+
+impl Murmur {
+    fn at(t: f64, seed: f64) -> Self {
+        let a = t * 0.35 + seed * 7.0;
+        let yaw = a * 0.4;
+        Murmur { a, t, kx: 1.0 + 0.6 * (a * 0.8).sin(), ky: 0.5 + 0.4 * (a * 0.6 + 1.0).cos(), cy: yaw.cos(), sy: yaw.sin() }
+    }
+}
+
+/// sin(x) to within about 0.1% (a parabola and its correction), for the
+/// many birds of a murmuration.
+fn fast_sin(x: f64) -> f64 {
+    use std::f64::consts::{PI, TAU};
+    let x = x - TAU * (x / TAU + 0.5).floor();
+    let y = 4.0 / PI * x - 4.0 / (PI * PI) * x * x.abs();
+    0.225 * (y * y.abs() - y) + y
 }
 
 /// The wings' angles (rad, tip up): the inner segment at the shoulder, the
@@ -942,7 +1451,7 @@ pub fn flap(phase: f64, sp: &Species) -> (f64, f64) {
 /// The body's model matrix (camera-relative) and whether it is near enough
 /// to draw with moving wings. It is drawn no smaller than about three pixels
 /// across, so flocks stay visible as specks.
-fn frame(b: &Bird, rel: DVec3, d: f64, sp: &Species, px: f64, reach: f32) -> (Mat4, bool) {
+fn frame(b: &Bird, rel: DVec3, d: f64, near_d: f64, px: f64, reach: f32) -> (Mat4, bool) {
     let up0 = up_at(b.p);
     let fwd = if b.v.length_squared() > 1e-6 { b.v.normalize() } else { up0.any_orthonormal_vector() };
     let right = fwd.cross(up0);
@@ -950,7 +1459,7 @@ fn frame(b: &Bird, rel: DVec3, d: f64, sp: &Species, px: f64, reach: f32) -> (Ma
     let up = right.cross(fwd);
     let q = DQuat::from_axis_angle(fwd, b.bank);
     let (right, up) = (q * right, q * up);
-    let near = d < 320.0 * sp.span;
+    let near = d < near_d;
     // (The eye picks out a bird a screen cannot draw: never under about three
     // pixels across, or the anti-aliasing all but wipes it out.)
     let scale = (3.0 * px * d / (2.0 * reach.max(0.05) as f64)).clamp(1.0, 8.0);
@@ -961,6 +1470,24 @@ fn frame(b: &Bird, rel: DVec3, d: f64, sp: &Species, px: f64, reach: f32) -> (Ma
         rel.as_vec3().extend(1.0),
     );
     (m, near)
+}
+
+/// Within this many wingspans a bird is drawn with its wings moving.
+const NEAR_SPANS: f64 = 320.0;
+
+/// A far bird's model matrix (camera-relative): one speck, level (no bank),
+/// `up` the flock's, no smaller than about three pixels across (`frame`).
+fn speck(b: &Bird, rel: DVec3, d: f64, up: DVec3, px: f64, reach: f32) -> Mat4 {
+    let fwd = b.v.normalize_or(up.any_orthonormal_vector());
+    let right = fwd.cross(up).normalize_or(up.any_orthonormal_vector());
+    let up = right.cross(fwd);
+    let scale = (3.0 * px * d / (2.0 * reach.max(0.05) as f64)).clamp(1.0, 8.0);
+    Mat4::from_cols(
+        (right * scale).as_vec3().extend(0.0),
+        (up * scale).as_vec3().extend(0.0),
+        (-fwd * scale).as_vec3().extend(0.0),
+        rel.as_vec3().extend(1.0),
+    )
 }
 
 /// A turn of `a` radians about the body's backward axis through `pivot`.
@@ -985,7 +1512,7 @@ mod tests {
     use super::*;
 
     fn place() -> Place {
-        Place { lat: 50.0, doy: 160.0, hour: 13.0, sun: 0.8, water: 0.0, convection: 0.8, rain: 0.0 }
+        Place { lat: 50.0, lon: 5.0, doy: 160.0, hour: 13.0, sun: 0.8, water: 0.0, convection: 0.8, rain: 0.0 }
     }
 
     #[test]
@@ -1094,6 +1621,11 @@ mod tests {
     }
 
     type FlatEnv = (Box<dyn Fn(DVec3) -> Option<Place>>, Box<dyn Fn(DVec3) -> Option<f64>>, Box<dyn Fn(DVec3, f64) -> f64>, Box<dyn Fn(DVec3, f64) -> DVec3>);
+    /// Farmland everywhere.
+    fn farm(_: DVec3) -> Option<u8> {
+        Some(crate::sources::LC_FARM)
+    }
+
     /// Flat ground `h` metres up, the sunny summer afternoon of `place`, no wind, no thermals.
     fn env_flat(h: f64) -> FlatEnv {
         (Box::new(|_| Some(place())), Box::new(move |_| Some(h)), Box::new(|_, _| 0.0), Box::new(|_, _| DVec3::ZERO))
@@ -1102,7 +1634,7 @@ mod tests {
     #[test]
     fn birds_keep_off_the_ground_and_spawn_in_range() {
         let (pl, gr, th, wi) = env_flat(300.0);
-        let env = Env { place: &*pl, ground: &*gr, thermal: &*th, wind: &*wi };
+        let env = Env { place: &*pl, ground: &*gr, thermal: &*th, wind: &*wi, sun: DVec3::Z, cover: &farm, boats: &[], harbours: &[] };
         let cam = geo::lla_to_pos(50f64.to_radians(), 5f64.to_radians(), 800.0);
         let shape = Shape::default();
         let plane = Aircraft { pos: cam, vel: DVec3::ZERO, rot: DQuat::IDENTITY, shape: &shape, flying: false };
@@ -1134,7 +1666,7 @@ mod tests {
     #[test]
     fn birds_dive_out_of_the_way_and_strikes_are_found() {
         let (pl, gr, th, wi) = env_flat(0.0);
-        let env = Env { place: &*pl, ground: &*gr, thermal: &*th, wind: &*wi };
+        let env = Env { place: &*pl, ground: &*gr, thermal: &*th, wind: &*wi, sun: DVec3::Z, cover: &farm, boats: &[], harbours: &[] };
         let c = geo::lla_to_pos(50f64.to_radians(), 5f64.to_radians(), 0.0);
         let (e, n, u) = geo::enu(c);
         let mut b = Birds::default();
@@ -1165,14 +1697,14 @@ mod tests {
         let mut alert = mk(1.0, &f);
         let mut hits = Vec::new();
         for k in 0..150 {
-            step_flock(&mut alert, 0.03, k as f64 * 0.03, &plane0(k as f64 * 0.03), &env, &mut b.rng, &mut hits);
+            step_flock(&mut alert, 0.03, k as f64 * 0.03, k, c, &plane0(k as f64 * 0.03), &env, &mut b.rng, &mut 0.0, &mut hits);
         }
         assert!(hits.is_empty(), "{hits:?}");
         assert!(alt(alert.birds[0].p) < 100.0 - 5.0, "it dived: {:.1} m", alt(alert.birds[0].p));
         // One that never sees it is struck, on the nose or the wing's leading edge.
         let mut blind = mk(0.0, &f);
         for k in 0..150 {
-            step_flock(&mut blind, 0.03, k as f64 * 0.03, &plane0(k as f64 * 0.03), &env, &mut b.rng, &mut hits);
+            step_flock(&mut blind, 0.03, k as f64 * 0.03, k, c, &plane0(k as f64 * 0.03), &env, &mut b.rng, &mut 0.0, &mut hits);
         }
         assert_eq!(hits.len(), 1);
         assert!(blind.birds.is_empty());
@@ -1237,5 +1769,241 @@ mod tests {
         let s = |kind, speed| thud(&Strike { speed, kind, at: Vec3::ZERO });
         assert!(s(Kind::Goose, 70.0) > s(Kind::Starling, 70.0));
         assert!(s(Kind::Gull, 120.0) > s(Kind::Gull, 40.0));
+    }
+
+    /// An aircraft parked out of the way (no strikes, no fleeing).
+    fn parked(shape: &Shape) -> Aircraft<'_> {
+        Aircraft { pos: DVec3::ZERO, vel: DVec3::ZERO, rot: DQuat::IDENTITY, shape, flying: false }
+    }
+
+    /// The sun at `s` (sine of its elevation) over `p`.
+    fn sun_at(p: DVec3, s: f64) -> DVec3 {
+        let (e, _, u) = geo::enu(p);
+        u * s + e * (1.0 - s * s).sqrt()
+    }
+
+    #[test]
+    fn gulls_follow_a_ferry() {
+        let (pl, gr, th, wi) = env_flat(0.0);
+        let pl = Box::new(|_| Some(Place { water: 0.6, ..place() }));
+        let cam = geo::lla_to_pos(50f64.to_radians(), 5f64.to_radians(), 300.0);
+        let (_, n, _) = geo::enu(cam);
+        let shape = Shape::default();
+        let plane = parked(&shape);
+        // A ferry 1.5 km off steaming north at 7 m/s, gulls sure to follow it.
+        let mut ferry = Lure { id: 7, p: cam.normalize() * geo::R - n * 1500.0, v: n * 7.0, len: 60.0, pull: 1.0 };
+        let sun = sun_at(cam, 0.7);
+        let mut b = Birds::default();
+        for _ in 0..(150.0 / 0.05) as usize {
+            ferry.p += ferry.v * 0.05;
+            let boats = [ferry];
+            let env = Env { place: &*pl, ground: &*gr, thermal: &*th, wind: &*wi, sun, cover: &farm, boats: &boats, harbours: &[] };
+            b.step(0.05, cam, Level::High, &plane, &env);
+        }
+        let f = b.flocks.iter().find(|f| f.follow == Some(7)).expect("gulls after the ferry");
+        assert_eq!(f.kind, Kind::Gull);
+        // Over the wake astern, low over the water, keeping up.
+        let stern = ferry.p - n * 30.0;
+        for bird in &f.birds {
+            let d = bird.p - stern;
+            assert!(d.dot(n) < 40.0 && d.dot(n) > -90.0 && (d - n * d.dot(n)).length() < 70.0, "{d:?}");
+            assert!(alt(bird.p) > 1.0 && alt(bird.p) < 50.0, "{:.1}", alt(bird.p));
+            assert!((bird.v.dot(n) - 7.0).abs() < 8.0);
+        }
+        // The ferry stops at its pier: they wait, wheeling over it.
+        ferry.v = DVec3::ZERO;
+        for _ in 0..(40.0 / 0.05) as usize {
+            let boats = [ferry];
+            let env = Env { place: &*pl, ground: &*gr, thermal: &*th, wind: &*wi, sun, cover: &farm, boats: &boats, harbours: &[] };
+            b.step(0.05, cam, Level::High, &plane, &env);
+        }
+        let f = b.flocks.iter().find(|f| f.follow == Some(7)).expect("still with the ferry");
+        assert!(f.birds.iter().all(|bird| flat(bird.p, ferry.p).0 < 110.0));
+        // A boat that pulls nobody is left alone; the ferry gone, they wheel about and go.
+        assert!(!pulls(&Lure { pull: 0.0, ..ferry }));
+        let env = Env { place: &*pl, ground: &*gr, thermal: &*th, wind: &*wi, sun, cover: &farm, boats: &[], harbours: &[] };
+        b.step(0.05, cam, Level::High, &plane, &env);
+        assert!(b.flocks.iter().all(|f| f.follow.is_none()));
+        assert!(b.flocks.iter().any(|f| f.kind == Kind::Gull && f.circling && f.circle_left.is_finite()));
+    }
+
+    #[test]
+    fn gulls_wheel_over_the_harbour() {
+        let (pl, gr, th, wi) = env_flat(0.0);
+        let cam = geo::lla_to_pos(50f64.to_radians(), 5f64.to_radians(), 300.0);
+        let (e, _, _) = geo::enu(cam);
+        let harbour = cam.normalize() * geo::R + e * 2000.0;
+        let shape = Shape::default();
+        let plane = parked(&shape);
+        let env = Env { place: &*pl, ground: &*gr, thermal: &*th, wind: &*wi, sun: sun_at(cam, 0.7), cover: &farm, boats: &[], harbours: &[harbour] };
+        let mut b = Birds::default();
+        for _ in 0..(240.0 / 0.05) as usize {
+            b.step(0.05, cam, Level::High, &plane, &env);
+        }
+        let f = b.flocks.iter().find(|f| f.circling && f.circle_left.is_infinite()).expect("gulls over the harbour");
+        assert_eq!(f.kind, Kind::Gull);
+        assert!(flat(f.c, harbour).0 < 120.0, "{:.0} m off", flat(f.c, harbour).0);
+        for bird in &f.birds {
+            assert!(flat(bird.p, harbour).0 < 200.0 && alt(bird.p) > 5.0 && alt(bird.p) < 150.0);
+        }
+        // A harbour right by the camera: they start out of sight and fly in.
+        let close = cam.normalize() * geo::R + e * 300.0;
+        let env_c = Env { harbours: &[close], ..env };
+        let mut c = Birds::default();
+        for _ in 0..(300.0 / 0.05) as usize {
+            c.step(0.05, cam, Level::High, &plane, &env_c);
+        }
+        let f = c.flocks.iter().find(|f| f.circling && f.circle_left.is_infinite()).expect("gulls over the near harbour");
+        assert!(flat(f.c, close).0 < 120.0, "{:.0} m off", flat(f.c, close).0);
+        for bird in &f.birds {
+            assert!(bird.p.distance(f.c) < 120.0, "{:.0} m from the centre", bird.p.distance(f.c));
+        }
+        // Only one flock for the one harbour, and none at night.
+        assert_eq!(b.flocks.iter().filter(|f| f.circling && f.circle_left.is_infinite()).count(), 1);
+        let mut night = Birds::default();
+        let env = Env { sun: sun_at(cam, -0.3), ..env };
+        for _ in 0..200 {
+            night.step(0.05, cam, Level::High, &plane, &env);
+        }
+        assert!(!night.flocks.iter().any(|f| f.circling && f.circle_left.is_infinite()));
+    }
+
+    #[test]
+    fn murmuration_over_its_roost_then_down_into_it() {
+        let (_, gr, th, wi) = env_flat(10.0);
+        // A November dusk.
+        let dusk = Place { doy: 320.0, hour: 16.3, sun: 0.04, ..place() };
+        let pl: Box<dyn Fn(DVec3) -> Option<Place>> = Box::new(move |_| Some(dusk));
+        let cam = geo::lla_to_pos(50f64.to_radians(), 5f64.to_radians(), 400.0);
+        let shape = Shape::default();
+        let plane = parked(&shape);
+        let reeds = |_: DVec3| Some(crate::sources::LC_WET);
+        let env = Env { place: &*pl, ground: &*gr, thermal: &*th, wind: &*wi, sun: sun_at(cam, 0.04), cover: &reeds, boats: &[], harbours: &[] };
+        let mut b = Birds::default();
+        let mut found = false;
+        for _ in 0..(200.0 / 0.05) as usize {
+            b.step(0.05, cam, Level::High, &plane, &env);
+            found |= b.flocks.iter().any(|f| f.murmuration);
+        }
+        assert!(found);
+        let f = b.flocks.iter().find(|f| f.murmuration).unwrap();
+        assert!(f.birds.len() >= 900 && f.birds.len() <= murmuration_cap(Level::High), "{}", f.birds.len());
+        // Gathered over the roost by now (most within half a kilometre), none in the ground.
+        let near = f.birds.iter().filter(|b| flat(b.p, f.anchor).0 < 600.0).count();
+        assert!(near * 10 > f.birds.len() * 8, "{near} of {}", f.birds.len());
+        assert!(f.birds.iter().all(|b| alt(b.p) > 10.0 + 1.0));
+        // The ordinary flocks keep their own allowance.
+        let others: usize = b.flocks.iter().filter(|f| !f.murmuration).map(|f| f.birds.len()).sum();
+        assert!(others <= caps(Level::High).1);
+        // Over water, woods or towns: no murmuration.
+        let water = |_: DVec3| Some(15u8);
+        let env_w = Env { cover: &water, ..env };
+        let mut w = Birds::default();
+        for _ in 0..(120.0 / 0.05) as usize {
+            w.step(0.05, cam, Level::High, &plane, &env_w);
+        }
+        assert!(!w.flocks.iter().any(|f| f.murmuration));
+        // The sun sets: within a few minutes they are all down in the reeds.
+        let env = Env { sun: sun_at(cam, -0.05), ..env };
+        for _ in 0..(240.0 / 0.05) as usize {
+            b.step(0.05, cam, Level::High, &plane, &env);
+        }
+        assert!(!b.flocks.iter().any(|f| f.murmuration));
+    }
+
+    #[test]
+    fn fast_sine() {
+        for k in -2000..2000 {
+            let x = k as f64 * 0.013;
+            assert!((fast_sin(x) - x.sin()).abs() < 0.002, "{x}");
+        }
+    }
+
+    #[test]
+    fn skeins_and_flyways() {
+        let span = Kind::Goose.spec().span;
+        // Small: one V. Large: two, the second clear of the first.
+        assert_eq!(skein_slot(5, 12, span, true), v_slot(5, span, true));
+        let slots: Vec<_> = (0..30).map(|i| skein_slot(i, 30, span, true)).collect();
+        for (i, a) in slots.iter().enumerate() {
+            for b in &slots[i + 1..] {
+                assert!(a.distance(*b) > span, "{a} {b}");
+            }
+        }
+        assert!(slots[17..].iter().all(|s| s.y < -30.0));
+        // Autumn: about south (south-west in Europe); spring: about north.
+        let p = |lon| Place { lon, doy: 290.0, ..place() };
+        assert_eq!(migration_heading(&p(-90.0), true), 180.0);
+        assert_eq!(migration_heading(&p(5.0), true), 215.0);
+        assert_eq!(migration_heading(&p(5.0), false), 35.0);
+        assert_eq!(migration_heading(&p(120.0), false), 20.0);
+    }
+
+    #[test]
+    fn strikes_are_spaced_out() {
+        // A wall of birds the aircraft flies straight through: one strike counts at a time.
+        let (pl, gr, th, wi) = env_flat(0.0);
+        let env = Env { place: &*pl, ground: &*gr, thermal: &*th, wind: &*wi, sun: DVec3::Z, cover: &farm, boats: &[], harbours: &[] };
+        let c = geo::lla_to_pos(50f64.to_radians(), 5f64.to_radians(), 0.0);
+        let (e, n, u) = geo::enu(c);
+        let mut b = Birds::default();
+        let mut f = b.spawn(Kind::Starling, c, &place(), false, 0.0, 60).unwrap();
+        lift_flock(&mut f, 100.0);
+        for (i, bird) in f.birds.iter_mut().enumerate() {
+            (bird.alert, bird.slot) = (0.0, DVec3::new((i % 6) as f64 - 2.5, 0.0, (i / 6) as f64 * 0.4 - 2.0));
+            bird.p = f.c + e * bird.slot.x + u * bird.slot.z;
+        }
+        (f.heading, f.turn, f.steady) = (0.0, 0.0, true);
+        let rot = DQuat::from_mat3(&glam::DMat3::from_cols(e, u, -n));
+        let shape = Shape { balls: (0..8).map(|k| (Vec3::new(0.0, 0.0, -3.5 + k as f32), 1.5)).collect(), panels: vec![([Vec3::new(-5.0, 0.0, -1.0), Vec3::new(5.0, 0.0, -1.0), Vec3::new(5.0, 0.0, 0.5), Vec3::new(-5.0, 0.0, 0.5)], 2.0)] };
+        let at = f.c;
+        let mut run = |spaced: bool| {
+            let mut f = f.clone();
+            let mut hits = Vec::new();
+            let mut gap = 0.0;
+            for k in 0..200u64 {
+                let t = k as f64 * 0.02;
+                let plane = Aircraft { pos: at - n * (60.0 - 60.0 * t), vel: n * 60.0, rot, shape: &shape, flying: true };
+                gap = if spaced { (gap - 0.02f64).max(0.0) } else { 0.0 };
+                step_flock(&mut f, 0.02, t, k, at, &plane, &env, &mut b.rng, &mut gap, &mut hits);
+            }
+            hits.len()
+        };
+        // Many would be struck; one counts.
+        assert!(run(false) > 4);
+        assert_eq!(run(true), 1);
+    }
+
+    /// The cost of a murmuration (cargo test --release -- --ignored --nocapture murmuration_cost).
+    #[test]
+    #[ignore]
+    fn murmuration_cost() {
+        let (_, gr, th, wi) = env_flat(10.0);
+        let dusk = Place { doy: 320.0, hour: 16.3, sun: 0.04, ..place() };
+        let pl: Box<dyn Fn(DVec3) -> Option<Place>> = Box::new(move |_| Some(dusk));
+        let cam = geo::lla_to_pos(50f64.to_radians(), 5f64.to_radians(), 400.0);
+        let shape = Shape::default();
+        let plane = parked(&shape);
+        let reeds = |_: DVec3| Some(crate::sources::LC_WET);
+        let env = Env { place: &*pl, ground: &*gr, thermal: &*th, wind: &*wi, sun: sun_at(cam, 0.04), cover: &reeds, boats: &[], harbours: &[] };
+        let mut b = Birds::default();
+        for _ in 0..(200.0 / 0.016) as usize {
+            b.step(0.016, cam, Level::High, &plane, &env);
+        }
+        let mut out = Vec::with_capacity(20000);
+        let all = |_: DVec3, _: f64| true;
+        let t0 = std::time::Instant::now();
+        let frames = 600;
+        for _ in 0..frames {
+            b.step(0.016, cam, Level::High, &plane, &env);
+        }
+        let step = t0.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+        let t1 = std::time::Instant::now();
+        for _ in 0..frames {
+            out.clear();
+            b.instances(cam, 0.001, &all, &mut out);
+        }
+        let inst = t1.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+        println!("{} birds in {} flocks: step {step:.3} ms, instances {inst:.3} ms ({} drawn)", b.count(), b.flocks.len(), out.len());
     }
 }

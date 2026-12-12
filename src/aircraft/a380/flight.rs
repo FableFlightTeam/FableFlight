@@ -1,8 +1,9 @@
 //! The A380-841's `Spec` (Trent 970-84, weight variant WV008): mass,
 //! engines, aerodynamics, limits and handling, tuned against published
 //! performance. The tests `performance_is_an_a380`, `an_a380_stands_on_its_gear`,
-//! `an_a380_takes_off_and_climbs`, `an_a380_approaches_and_lands` and
-//! `an_a380_cannot_overstress_in_normal_law` in plane.rs check it (`cargo test a380`). Geometry (contacts, gear, eye, tail
+//! `an_a380_takes_off_and_climbs`, `an_a380_approaches_and_lands`,
+//! `an_a380_cannot_overstress_in_normal_law` and `an_a380_is_protected` in
+//! plane.rs and `handling_of_an_a380*` in plane/modes.rs check it (`cargo test a380`). Geometry (contacts, gear, eye, tail
 //! break points) comes from `dims`, which lists the airframe's sources.
 //!
 //! Tags: [pub] published by Airbus or the authorities, [der] derived from a
@@ -93,9 +94,10 @@
 //! C-130) at 448 t: Ixx = (b/2)² m Rx², Iyy = (L/2)² m Ry², Izz =
 //! ((b + L)/4)² m Rz²: roll 52, pitch 68.6, yaw 132 x 10⁶ kg m². The same rule gives
 //! the 747's published Heffley & Jewell inertias within 12%; the FBW model's
-//! empty-weight figures are roll 73, pitch 82, yaw 120 x 10⁶ (here only the ground
-//! reactions and the gyroscopic coupling use them: the aerodynamic moments
-//! are angular accelerations, `Handling`).
+//! empty-weight figures are roll 73, pitch 82, yaw 120 x 10⁶. Fuel sits
+//! 0.6 m aft of the reference CG on average [est: the wing tanks behind the
+//! swept wing's root and the trim tank in the tailplane], so full tanks put
+//! the CG at about 38% MAC at MTOW.
 //!
 //! The landing gear carries the reference mass by wheel count: each wing
 //! gear (4 wheels) two thirds of what each body gear (6) carries, which is
@@ -155,24 +157,30 @@
 //!
 //! # Handling
 //!
-//! The 747's response model (`Handling`) with its roll authority set for
-//! [AFC]'s normal law: full sidestick gives about 15°/s. `fbw_g` 2.5 makes
-//! the stick ask for load, +2.5 g to -1 g (the shared clamp's lower limit is
-//! -0.4 times the upper) [FC]. Auto-trim holds the speed hands off.
+//! It flies on the surface-element model (aero.rs, docs/aero.md): `RIG`,
+//! its geometry from `dims`, its sections, flaps and slats fitted so that
+//! the strips stall where the polar above says (the 1 g stall on the
+//! strips at sea level comes within 2% of it in every configuration: 142 /
+//! 170 kt clean at 395 / 575 t, 133 kt CONF 2 at 500 t, 149 / 142 / 139 kt
+//! CONF 1+F / 2 / 3 at MTOW, 112-114 kt FULL at 395 t) and the approach is
+//! flown near 5 degrees angle of attack. `LAW`, the Airbus normal law the
+//! A350 and the A320 fly (`Plane::airbus_law`), commands the strips through
+//! the flight control system's dynamic inversion: the sidestick asks for
+//! load (+2.5 / -1 g clean, +2 / 0 g with slats or flaps) and roll rate (15
+//! deg/s), let go it holds the flight path and the bank, and its
+//! protections keep it inside the angle of attack, speed, attitude and
+//! bank limits; it trims the stabiliser itself. The `Handling` gains below
+//! are the older whole-aircraft model's, left for reference: with a rig
+//! they no longer fly it.
 //!
-//! The shared clamp limits the angle of attack the stick asks for, not the
-//! load, and the pitch damping (which falls with the true airspeed's rise at
-//! height) and the stick's direct pitch moment move what it gets: with the
-//! 747's damping a full pull at 7,000 m, 320 KIAS, light, overshot to 3.2 g
-//! (3.5 after a full push) and broke a wing. The pitch damping is raised
-//! (`pitch_d` 7.5, `ad_min` 0.6 [est]) so that full back stick, from any
-//! speed, height and weight the test `an_a380_cannot_overstress_in_normal_law`
-//! tries, peaks under 2.7 g, under the 2.8 g where the shared damage model
-//! starts to fatigue the spar (`g_limit` + 0.2); the price is a held load
-//! some 10-15% short of 2.5 g low down (2.3 g at 300 KIAS, 10,000 ft;
-//! about 2.0 g at 250 KIAS) and of -1 g pushing (-0.75 g), and a pitch
-//! response more damped on the approach than the 747's. `roll_ctl` 0.8
-//! puts the roll rate back at 15°/s under the higher damping floor.
+//! What is estimated in the rig: the wing's section (lift slope, zero-lift
+//! angle, cl_max, cm0 -0.08 for an aft-loaded supercritical section), the
+//! tailplane's rigging (4 degrees leading edge up against the stabiliser's
+//! trim, which then reads about 3 degrees nose up in the cruise), the
+//! stabiliser's range (3.5 nose down to 14 nose up), the share of the
+//! lifting-line downwash at the tail (0.8: its tailplane sits some 4 m
+//! above the wing's plane), the fuselage's coefficients (the A350's) and
+//! the control travel.
 //!
 //! # Reference targets and measured results
 //!
@@ -186,27 +194,30 @@
 //! | V2 >= 1.13 VS1g, CONF 2 | 500 t | ~150 kt (PPR) | 151 kt |
 //! | Best L/D, green dot | 500 t | ~20; ~235 kt (PPR) | 19.7 at 255 kt EAS |
 //! | Static thrust | 4 engines | 4 x 334.29 kN (E012) | 1,337 kN, 0.237 of MTOW |
-//! | Ground standing | 448 / 575 t | nose 5.7-7.0%, wing/body per strut 0.667 (AC p291) | nose 7.2 / 7.1%, 0.67 / 0.66; level |
-//! | Take-off, CONF 2, TOGA | 575 t | field 2,900 m (AC p135) = 1.15 x distance to 35 ft | VR 158; off after 2,212 m at 166 KIAS (166 kt GS < 204 tyre limit); 35 ft at 2,565 m: x 1.15 = 2,950 m; 8.6° most on the runway |
-//! | Climb | 575 t, 1,000 to 10,000 ft at 250 KIAS | ~1,500-2,500 fpm (SKY) [est] | 1,906 fpm average |
-//! | Time to initial cruise level | 575 t, brake release to FL300 (250 KIAS, 300 KIAS, M0.84) | ~20-30 min [est] | 30.1 min, 11.4 t |
-//! | Cruise | 450 t, FL350, M0.85 | 12 t/h (QF, forums); alpha ~2-3° | 12.0 t/h, 490 KTAS, 291 KIAS, alpha 2.5°, L/D 18.7, N1 93% |
-//! | Range at that burn (Breguet, cruise only) | MTOW, 52 t payload, 21 t reserves | 7,950 nm with climb and descent (AC p132) | 8,675 nm |
-//! | The same | 568.6 t to 373 t (QF LAX-SYD) | 6,957 air nm flown at M0.84 | 7,719 nm |
-//! | Climb left at M0.85 | 450 t FL350 / 350 t FL430 / 575 t FL300 / 575 t FL430 | ceiling: ~300 fpm left near the optimum; 43,100 ft limit (FC) | 417 / 342 / 152 / -949 fpm |
-//! | Flat out | 448 t, FL350 | past MMO 0.89, short of MD 0.96 | M0.887 (just under MMO), intact |
-//! | Spool | flight idle to 90% thrust | <= 8 s (CS 25.119) | 6.4 s |
-//! | Roll | full sidestick, 250 KIAS | 15°/s (AFC, normal law) | 15.0°/s |
-//! | Pitch | full sidestick, 300 KIAS, 10,000 ft | +2.5 / -1 g (FC) | 2.31 / -0.74 g held (2.37 / -0.77 peak) |
-//! | Pitch, worst case | full back stick (and full forward then back) at 200-340 KIAS, 600-12,000 m, 330-575 t, clean, CONF 2 and FULL | no fatigue: under 2.8 g | 2.66 g at most (330 t, 7,000 m, 320 KIAS, after a full push); no fatigue |
-//! | Trim | hands off, 250 KIAS, 10,000 ft, 3 min | holds the speed | 250-253 KIAS, +18 m, wings level |
-//! | Approach | 394 t, CONF FULL, gear, 3°, VLS + 5 | ~2-3° nose up [est] | 141 kt, alpha 5.2°, pitch 2.3°, N1 56%, L/D 7.9 |
-//! | Landing, brakes and spoilers | 394 t, from 50 ft at VLS 138 kt | 1,155 m: the 1,925 m field length x 0.6 (AC p142) | 322 m air + 823 m roll = 1,145 m; touch-down 134 KIAS at 543 fpm |
-//! | Landing, + inboard reversers | same | shorter | 322 + 749 = 1,071 m |
-//! | The game's final | 448 t, CONF FULL, 3° hands off | above VLS (147 kt here) | 149 kt, alpha 5.4°, throttle 0.47 |
-//! | `--fly-check a380` | 448 t; CONF 1 take-off, rotating at 133 kt to 10° | (generic check) | off after 1,593 m at 165 kt, 106 m up 20 s later |
-//! | `--fly-check`, power off | 448 t, 1,500 m, slowing to the stall | VS1g clean 152 kt [est above] | stalls at 152 KIAS, 13.3° |
-//! | `--fly-check`, TOGA held level | 448 t, 1,500 m | (no high-speed protection modelled) | runs past VMO to ~400 KIAS and flutters apart (the 747: ~440 KIAS, the same) |
+//! | Ground standing | 448 / 575 t | nose 5.7-7.0%, wing/body per strut 0.667 (AC p291) | nose 7.2 / 6.7%, 0.67 / 0.66; level |
+//! | Strips' 1 g stall against the polar | sea level, every configuration | the polar's (above) | within 2%: clean 142 / 170 kt at 395 / 575 t; CONF 2 133 kt at 500 t; 1+F / 2 / 3 149 / 142 / 139 kt at MTOW; FULL 112-114 kt at 395 t |
+//! | Take-off, CONF 2, TOGA | 575 t | field 2,900 m (AC p135) = 1.15 x distance to 35 ft | VR 158; off after 2,045 m at 159 KIAS (159 kt GS < 204 tyre limit); 35 ft at 2,393 m: x 1.15 = 2,752 m; 9.9° most on the runway |
+//! | Climb | 575 t, 1,000 to 10,000 ft at 250 KIAS | ~1,500-2,500 fpm (SKY) [est] | 1,889 fpm average |
+//! | Time to initial cruise level | 575 t, brake release to FL300 (250 KIAS, 300 KIAS, M0.84) | ~20-30 min [est] | 31.8 min, 11.9 t |
+//! | Cruise | 450 t, FL350, M0.85 | 12 t/h (QF, forums); alpha ~2-3° | 12.2 t/h, 490 KTAS, 291 KIAS, alpha 2.3°, L/D 18.3, N1 94% |
+//! | Range at that burn (Breguet, cruise only) | MTOW, 52 t payload, 21 t reserves | 7,950 nm with climb and descent (AC p132) | 8,535 nm |
+//! | The same | 568.6 t to 373 t (QF LAX-SYD) | 6,957 air nm flown at M0.84 | 7,594 nm |
+//! | Climb left at M0.85 | 450 t FL350 / 350 t FL430 / 575 t FL300 / 575 t FL430 | ceiling: ~300 fpm left near the optimum; 43,100 ft limit (FC) | 355 / 290 / 88 / -982 fpm |
+//! | Flat out | 448 t, FL350 | past MMO 0.89, short of MD 0.96 | M0.884 (just under MMO), intact |
+//! | Spool | flight idle to 90% thrust | <= 8 s (CS 25.119) | 6.3 s |
+//! | Roll | full sidestick, 250 KIAS | 15°/s (AFC, normal law) | 16.3°/s; the bank stops at 66.9° (67) |
+//! | Pitch | full sidestick, 300 KIAS, 10,000 ft | +2.5 / -1 g (FC), pitch +30 / -15° | 2.34 g at most back (20° nose up); forward, the attitude protection holds it to 0.18 g (9° nose down) |
+//! | Pitch, worst case | full back stick (and full forward then back) at 200-340 KIAS, 600-12,000 m, 330-575 t, clean, CONF 2 and FULL | no fatigue (from 2.85 g) | 2.80 g at most (330 t, 1,500 m, 340 KIAS, after a full push); no fatigue |
+//! | Protections | power off, full back stick, clean and FULL; TOGA, full forward stick | cannot be stalled; under VMO + 16 kt (the A350's law) | never stalls (alpha 1.3-1.7° short of the strips' stall); 353 KIAS at most |
+//! | Hands off | 250 KIAS, 10,000 ft, 3 min | holds the path and the speed | 252 KIAS, +0 m, wings level |
+//! | Approach | 394 t, CONF FULL, gear, 3°, VLS + 5 | ~2-3° nose up [est] | 144 kt, alpha 4.7°, pitch 1.7°, N1 61%, L/D 7.1 |
+//! | Landing, brakes and spoilers | 394 t, from 50 ft at VLS 138 kt, flared on the sink rate | 1,155 m: the 1,925 m field length x 0.6 (AC p142) | 535 m air + 621 m roll = 1,156 m; touch-down 130 KIAS at 138 fpm |
+//! | Landing, + inboard reversers | same | shorter | 535 + 580 = 1,115 m |
+//! | The game's final | 448 t, CONF FULL, 3° hands off | above VLS (147 kt here) | 150 kt, alpha 5.3°, throttle 0.54 |
+//! | Handling (modes.rs) | M0.85 FL350; 150 kt CONF FULL | MIL-F-8785C Level 1, class III | short period and phugoid without overshoot (the law's), Dutch roll 2.9 / 3.7 s at ζ 0.43 / 0.41 |
+//! | `--fly-check a380` | 448 t; CONF 1 take-off, rotating at 133 kt to 10° | (generic check) | off after 1,672 m at 168 kt, 76 m up 20 s later |
+//! | `--fly-check`, power off | 448 t, 1,500 m, slowing to the stall | (normal law: α-prot) | "stalls" at 168 KIAS, 11.2°: the law's α protection holding it, as the A350's (166 kt, 10.7°) |
+//! | `--fly-check`, TOGA held level | 448 t, 1,500 m | the high-speed protection | 353 KIAS at most (VMO 340 + 13), intact |
 //!
 //! # Simulator limitations and remaining discrepancies
 //!
@@ -218,40 +229,44 @@
 //!   and scales their total; `reverse` is sized for the inboard pair's net
 //!   effect, but the gauges and the sound show four engines spooling up.
 //! - Fuel flow is linear in thrust (see "Engines"): cruise matched, take-off
-//!   flow 37% high and the approach's higher still; Breguet ranges come out about 9-11%
+//!   flow 37% high and the approach's higher still; Breguet ranges come out about 7-9%
 //!   long against the AC's chart and Qantas's route (cruise only, at the
 //!   optimum height, no step climbs, winds or ageing).
 //! - No thrust ratings (TOGA / FLX / MCT / CL): full throttle is TOGA at any
 //!   height, so the climb has a little more thrust than the real one's
 //!   climb rating, and nothing derates the take-off.
-//! - Fly-by-wire: only the load-factor clamp exists (`fbw_g`), the same
-//!   +2.5 / -1 g with the flaps out where the real one has 0 / +2 g; no
-//!   alpha protection or alpha floor, no bank (67°) or pitch (+30 / -15°)
-//!   limits, no high-speed protection: the stall is the shared model's, at
-//!   CLmax as above. Normal law's flight-path stability is the shared
-//!   auto-trim. The clamp is on the angle of attack asked for, not on g:
-//!   the held load varies with speed and height, 2.0-2.6 g for full back
-//!   stick (see "Handling"), never into the fatigue range.
-//! - At full thrust held level low down nothing stops it running past VMO
-//!   (340 kt) to the shared flutter speed (VMO + 50 kt): at 1,500 m TOGA
-//!   gives some 690 kN against 350 kN of drag at 400 KIAS, so a real one
-//!   would overspeed too, its high-speed protection and the crew pulling
-//!   the power back where this one has neither. The 747 does the same in
-//!   the same check: a shared limitation, left alone.
+//! - Fly-by-wire: the shared normal law (`LAW`), with the A350's α-prot,
+//!   α-max and high-speed protection margins, not A380 figures; no α-floor
+//!   and no autothrust. The strips model plain flaps: the Fowler flaps are
+//!   an effective 57 degrees on 30% of the chord, and the lift they add, and
+//!   the lift the spoilers dump, sit on the strips' quarter chords, far
+//!   forward on the deep inboard wing, where the real flaps' lift acts well
+//!   aft. So flaps pitch it nose up rather than down: on the take-off roll
+//!   at MTOW in CONF 2, trimmed as the checklist has it (`spawn_ground`),
+//!   the nose leg carries a sixth of its static load by 100 kt and none
+//!   from about 140 kt, and hands off it rotates by itself from about 145 kt
+//!   (VR 158).
+//! - Landing: it touches down on its body gear, which stands 3.4 m behind
+//!   the CG, and the nose comes down hard. At MLW (394 t) it lands whole
+//!   with the brakes on from the touch-down (nose wheel closing at about 3.3
+//!   m/s against the leg's 3.8); at its 448 t reference mass, with the brakes
+//!   on from the moment the mains touch, the nose leg breaks (closing at
+//!   some 6 m/s); with the brakes held off until the nose wheel is down (as
+//!   a pilot, or the autobrake's delay, would) it comes down at about 3.3 m/s
+//!   and holds. A forward push after touch-down makes it worse.
 //! - The flap lever's CONF 1 is the slats (and droop noses) alone; CONF
 //!   1+F's automatic retraction at 212 kt is not modelled; the slats run
 //!   at the shared rate and add no drag of their own. VFE CONF 1 (263 kt)
-//!   and VLE (250 kt / M0.55) show on the PFD's VMAX but are not enforced
-//!   (no flap or gear damage for them), nor the 204 kt tyre limit.
-//! - No Mach effect on the lift curve or CLmax (no buffet boundary but the
-//!   Mach buffet the shared code shakes near MMO); flat out at FL350 it
-//!   settles just under MMO (M0.887) where the real one can be driven past
-//!   it toward MD.
+//!   and VLE (250 kt / M0.55) show on the PFD's VMAX; VFE tears the flaps
+//!   off past it as for every type, VLE and the 204 kt tyre limit are not
+//!   enforced.
 //! - Brakes: one pedal pressure, no autobrake (LO / 2 / 3 / HI / RTO), no
-//!   brake-to-vacate, no anti-skid modelling beyond the friction limit.
-//! - Body gear steering is not modelled (the nose wheel alone steers, ±70°).
+//!   brake-to-vacate; anti-skid as the shared ground model has it.
+//! - Body wheel steering: the body gears turn whole against the nose wheel
+//!   (`main_leg`), where only their aft axles steer on the real aircraft;
+//!   the angle is an estimate.
 use super::dims::*;
-use crate::aircraft::{Engine, Fan, Handling, Hole, Hull, Leg, Part, Sound, Spec, Tail};
+use crate::aircraft::{Engine, Fan, Handling, Hole, Hull, Law, Leg, Part, Sound, Spec, Tail, Tyre};
 use glam::DVec3;
 
 const KT: f64 = 1.0 / 1.94384;
@@ -309,23 +324,111 @@ const fn main_leg(x: f32, z: f32, wheels: f64, braked: f64, name: &'static str, 
         k: W_REF * (1.0 - NOSE_SHARE) * wheels / 20.0 / MAIN_SQUAT as f64,
         c: 6.0e5 * wheels / 4.0,
         nf_max: 1.2e7 * wheels / 4.0,
-        steer: 0.0,
+        // body wheel steering: the body gears' aft axles turn against the
+        // nose wheel, taxiing slowly [pub AC p72: NWS and BWS; the angle (AMM
+        // 32-54) is not public: about 15° against the nose wheel's 70°, est]
+        steer: if wheels > 4.0 { -0.21 } else { 0.0 },
         brakes: true,
-        side_k: 1.0e6 * wheels / 4.0,
-        side_mu: 0.8,
-        roll_k: 2.0e4 * wheels / 4.0,
+        mu: 0.8,
         roll_mu: 0.015,
-        brake_k: 5.0e5 * braked / 4.0,
         // the braked wheels' share of the leg's load at the tyres' friction limit
         brake_mu: 0.45 * braked / wheels,
         fold_vn: 5.0,
         fold_kick: DVec3::new(0.3, 0.0, kick),
         name,
+        // 1400x530R23 at 1.5 MPa (218 psi) on WV008 [pub AC p302, the ACR
+        // table's tyre pressure]; anti-skid on every braked wheel [pub AC p72]
+        tyre: Tyre { wheels: wheels as u8, pressure: 1500.0, caster: 0.0, oleo: true, antiskid: true },
     }
 }
 
+/// Its normal law (`Law`, `Plane::airbus_law`): the Airbus family's, which
+/// [AFC] describes for the A380 (load factor in pitch, roll rate in roll,
+/// protections). The limits are [FC]'s: +2.5 / -1 g clean, +2 / 0 g with
+/// slats or flaps out; pitch +30 / -15 degrees; bank 67 degrees at most (45
+/// with a protection engaged), held to 33 with the stick let go; 15 deg/s at
+/// full stick. α-prot and α-max at 1.12 and 1.04 times the 1 g stall speed
+/// and the high-speed protection's margins (VMO + 6 kt / MMO + 0.01, the
+/// stick's nose-down authority gone 16 kt past) are the A350's estimates
+/// (`a350::LAW`), not A380 figures. No `auto_flap`: this lever has its own
+/// notches for CONF 1 and 1+F (`CONF_NAMES`), and 1+F's retraction by itself
+/// at 212 kt is not modelled.
+pub static LAW: Law = Law {
+    g_min: [-1.0, 0.0],
+    g_flaps: 2.0,
+    v_prot: 1.12,
+    v_max: 1.04,
+    hsp: [6.0 * KT, 16.0 * KT],
+    hsp_g: 0.1,
+    pitch_max: [0.5236, 0.2618],
+    roll_rate: 0.2618,
+    bank_hold: 0.5760,
+    bank_max: [1.1694, 0.7854],
+    auto_flap: None,
+};
+
+/// The surface-element rig (aero.rs, docs/aero.md), flown through the
+/// normal law (`LAW`) by the flight control system's dynamic inversion. The
+/// geometry is `dims`': the wing from `wing_sect` (the `Spec`); the flaps
+/// (`FLAPS`, 4.44-25.70 m out) and ailerons (`AILERONS`, 26.30-34.75 m, 23%
+/// of the chord) and the eight spoilers (`SPOILERS`, 6.86-25.10 m, 50
+/// degrees); the tailplane's quarter-chord line from its leading and
+/// trailing edges (`STAB_LE`, `STAB_TE`: 9.78 m chord on the centreline,
+/// 3.72 m at the 15.19 m tip, 205 m² against the published 205.6 m²) and its
+/// dihedral, the elevators 2.10-14.95 m out at 28% of the chord; the fin's
+/// (`FIN_LE`, `FIN_TE`, `FIN_H`: 14.08 m and 4.40 m chords, 135 m² to the
+/// root line inside the tail cone against the published 122.3 m²), the
+/// rudders 0.60-14.10 m up at 32%. Estimates, fitted to the polar the
+/// `Spec` gives (see "Aerodynamics", which the tests hold the rig to): the
+/// sections, the flaps' effective chord and travel (the strips model a plain
+/// flap; the A380's are single-slotted Fowler flaps, whose lift the extra
+/// travel and the flap lift increment stand in for), the slats' and droop
+/// noses' extra lift, the surfaces' travel (elevators 30 up / 20 down,
+/// rudder and ailerons 30, the stabiliser 2 nose down to 14 nose up, as
+/// the A350's), the fuselage's share.
+pub static RIG: crate::aero::Rig = crate::aero::Rig {
+    // a supercritical section: aft-loaded (nose-down cm0)
+    wing_foil: crate::aero::Foil2d { cl_a: 6.0, a0: 0.0, cl_max: 1.25, cd0: 0.0055, cm0: -0.08 },
+    wing_strips: 14,
+    oswald: 0.92,
+    flap: crate::aero::Ctrl { span: [FLAPS[0][0] as f64, FLAPS[2][1] as f64], chord: 0.30, travel: [0.0, 1.0] },
+    flap_dcl_max: 1.05,
+    aileron_chord: 1.0 - XF_AIL as f64,
+    aileron_travel: [0.5236, 0.5236],
+    spoiler: crate::aero::Ctrl { span: [SPOILERS[0][0] as f64, SPOILERS[7][1] as f64], chord: 0.12, travel: [0.0, 0.8727] },
+    roll_spoiler: 0.6,
+    slat_dcl_max: 0.32,
+    htail: crate::aero::Planform {
+        root: DVec3::new(0.0, by(STAB_ROOT_H) as f64, bz(STAB_LE[0] + 0.25 * (STAB_TE[0] - STAB_LE[0])) as f64),
+        tip: DVec3::new(STAB_SPAN as f64, by(STAB_ROOT_H + STAB_DIHEDRAL * STAB_SPAN) as f64, bz(STAB_LE[1] + 0.25 * (STAB_TE[1] - STAB_LE[1])) as f64),
+        chord: [(STAB_TE[0] - STAB_LE[0]) as f64, (STAB_TE[1] - STAB_LE[1]) as f64],
+        incidence: [0.0698, 0.0698],
+    },
+    elevator: crate::aero::Ctrl { span: [ELEVATORS[0][0] as f64, ELEVATORS[1][1] as f64], chord: 1.0 - ELEV_HINGE as f64, travel: [0.5236, 0.3491] },
+    trim: [0.0611, 0.2443],
+    trim_stab: true,
+    fin: crate::aero::Planform {
+        root: DVec3::new(0.0, by(FIN_ROOT_H) as f64, bz(FIN_LE[0] + 0.25 * (FIN_TE[0] - FIN_LE[0])) as f64),
+        tip: DVec3::new(0.0, by(FIN_ROOT_H + FIN_H) as f64, bz(FIN_LE[1] + 0.25 * (FIN_TE[1] - FIN_LE[1])) as f64),
+        chord: [(FIN_TE[0] - FIN_LE[0]) as f64, (FIN_TE[1] - FIN_LE[1]) as f64],
+        incidence: [0.0, 0.0],
+    },
+    rudder: crate::aero::Ctrl { span: [RUDDERS[0][0] as f64, RUDDERS[1][1] as f64], chord: 1.0 - RUDDER_HINGE as f64, travel: [0.5236, 0.5236] },
+    fuse: crate::aero::Fuse { cm_a: 0.6, cn_b: -0.10, cl_b: 0.0, cy_b: -0.3, cl_a: 0.0 },
+    downwash: 0.8,
+    // The normal law (`LAW`) commands the load and the roll rate (taking
+    // over from the stick after lift-off); the pedals command sideslip with
+    // the yaw damped (turn coordination); the flare is flown on angle of
+    // attack, from what it was at 50 ft (`flare_alpha` at full stick, an
+    // estimate), as the A350's. `alpha_max` is only the floor's reference:
+    // `LAW` sets the ceiling.
+    fcs: crate::aero::Fcs { g_law: true, alpha_max: 0.22, roll_rate: 0.2618, beta_cmd: 0.1396, flare_alpha: 0.12, ..crate::aero::Fcs::NONE },
+    ..crate::aero::Rig::BASE
+};
+
 pub static SPEC: Spec = Spec {
-    id: 11,
+    id: 14,
+    rig: Some(&RIG),
     name: "Airbus A380-800",
     keys: &["a380", "a380-800", "a388", "superjumbo"],
     blurb: "Double-deck four-engine airliner, 450 t. Heavy, but fly-by-wire smooth: the sidestick asks for g, 2.5 at most. Mach 0.85 cruise; CONF 2 to take off, rotating at about 140 kt (160 at 575 t); CONF FULL and about 150 kt on final (143 at its 394 t landing weight). / speedbrake, Z reversers (inboard engines only).",
@@ -410,15 +513,15 @@ pub static SPEC: Spec = Spec {
             nf_max: 6.0e6,
             steer: 1.0,
             brakes: false,
-            side_k: 4.0e5,
-            side_mu: 0.8,
-            roll_k: 1.0e4,
+            mu: 0.8,
             roll_mu: 0.015,
-            brake_k: 0.0,
             brake_mu: 0.0,
             fold_vn: 3.8,
             fold_kick: DVec3::new(-0.4, 0.0, 0.0),
             name: "NOSE GEAR",
+            // twin 1270x455R22; the pressure is not in the AC [est: about the
+            // A350's nose tyres', 1.2 MPa]
+            tyre: Tyre { wheels: 2, pressure: 1200.0, caster: 0.0, oleo: true, antiskid: false },
         },
         main_leg(-WING_TRACK * 0.5, WING_AXLE.z, 4.0, 4.0, "LEFT WING GEAR", 0.3),
         main_leg(WING_TRACK * 0.5, WING_AXLE.z, 4.0, 4.0, "RIGHT WING GEAR", -0.3),
@@ -442,7 +545,7 @@ pub static SPEC: Spec = Spec {
     payload: [36_000.0, MZFW - OEW, 0.5],
     mac: MAC as f64,
     cg: [CG_MAC as f64, 0.29, 0.44],
-    fuel_arm: 1.0,
+    fuel_arm: 0.6,
     // Pitch, yaw, roll [est: Roskam's radii of gyration at 448 t].
     inertia: DVec3::new(68.6e6, 132.0e6, 52.0e6),
     wing_area: WING_AREA as f64,
@@ -471,20 +574,24 @@ pub static SPEC: Spec = Spec {
     slats_at: 1,
     lever: None,
     gear_rate: 1.0 / 12.0,
+    // (hydraulic gear and flaps, not electric)
+    electric_actuators: false,
     vne: VMO_KT * KT,
     mmo: MMO,
     // [est] flutter sets in 50 kt past VMO, as on the 747.
     flutter_v: (VMO_KT + 50.0) * KT,
     inlet_mach: 0.0,
     dry_mach: 0.0,
-    // Limit load 2.5 g clean [sec FC], ultimate 1.5 times it (3.75 g). As
-    // the 747's, `g_limit` sits 0.1 g over the limit load: the shared damage
-    // model fatigues the spar from 0.2 g past it (2.8 g here), a margin over
-    // normal law's peaks (under 2.7 g, see "Handling").
-    g_limit: 2.6,
+    // Limit load 2.5 g clean [sec FC], ultimate 1.5 times it (3.75 g). The
+    // shared damage model fatigues the spar from 0.2 g past `g_limit`: 2.85 g
+    // here [est, between the limit and the ultimate load], a margin over
+    // normal law's peaks, which reach 2.8 g only in the harshest case
+    // `an_a380_cannot_overstress_in_normal_law` tries (full forward then
+    // full back stick at VMO, light).
+    g_limit: 2.65,
     g_break: 3.8,
-    // Normal law: the sidestick asks for load factor, +2.5 g to -1 g (the
-    // shared clamp is -0.4 times the top: exactly -1 g).
+    // Normal law: the sidestick asks for no more than 2.5 g clean (the rest
+    // of its limits: `LAW`).
     fbw_g: 2.5,
     // Nose wheel steering ±70° [pub AC p149].
     steer_max: 1.22,
@@ -508,7 +615,7 @@ pub static SPEC: Spec = Spec {
         q_ref: 11_000.0,
         a_max: 1.5,
         damp_v: 68.0,
-        // (raised from the 747's 0.3 with `pitch_d` and `roll_ctl`: see "Handling")
+        // (the older whole-aircraft model's gains: with `RIG` they no longer fly it)
         ad_min: 0.6,
         ad_max: 1.5,
         pitch_k: 3.0,
@@ -533,5 +640,7 @@ pub static SPEC: Spec = Spec {
     approach: (150.0 * KT, 5),
     cam_dist: 95.0,
     shadow_r: 44.0,
+    rotor: None,
+    floats: false,
     sound: Sound::Jet,
 };

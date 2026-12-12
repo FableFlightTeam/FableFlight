@@ -400,7 +400,7 @@ pub fn flatten(src: &Sources, origin: DVec3, pos: &mut [Vec3], lla: &mut [[f64; 
     let mut any = false;
     let tiles = vector_around(src, origin, lla, |vt, local| {
         let urban = vt.buildings.len() > 150;
-        for l in &vt.roads {
+        for l in vt.roads.iter().filter(|l| crate::roads::rail_drawn(l)) {
             let kind = match l.brunnel {
                 2 => continue,
                 1 => BRIDGE,

@@ -29,9 +29,11 @@ const CLS_SKY: u32 = 14u;
 
 const CREFL_S: f32 = 20000.0;
 
-@vertex fn vs_cls(@builtin(vertex_index) i: u32, @builtin(instance_index) inst: u32) -> FsIn {
+struct ClsFsIn { @invariant @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+
+@vertex fn vs_cls(@builtin(vertex_index) i: u32, @builtin(instance_index) inst: u32) -> ClsFsIn {
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
-  return FsIn(vec4f(p * 2.0 - 1.0, f32(inst) / 15.0, 1.0), vec2f(p.x, 1.0 - p.y));
+  return ClsFsIn(vec4f(p * 2.0 - 1.0, f32(inst) / 15.0, 1.0), vec2f(p.x, 1.0 - p.y));
 }
 
 // Lookup precomputed reflected cloud premultiplied radiance (.rgb) and cover (.a).
@@ -57,6 +59,13 @@ fn apply_ap(col: vec3f, uv: vec2f, dist: f32) -> vec3f {
   if (dist <= 150.0) { return col; }
   let sc = sample_ap(uv, dist);
   return col * sc.T + sc.L;
+}
+// The valley mist on a cold morning (common.wgsl mist_along), in front of
+// what is at P (camera-relative, dist = |P|); the haze goes over it.
+fn apply_mist(col: vec3f, P: vec3f, dist: f32) -> vec3f {
+  if (!mist_on()) { return col; }
+  let m = mist_along(P, P / max(dist, 1e-3), dist);
+  return col * m.a + m.rgb;
 }
 
 // Wave texture lookup at the mip that matches the pixel footprint (fp, metres).
@@ -202,24 +211,73 @@ fn sea_glint(Ls: vec3f, V: vec3f, N: vec3f, Tx: vec3f, Ty: vec3f, cv: vec3f) -> 
 }
 
 // ------------------------------------------------------------ breakers
-struct ShoreAt { d0: f32, d: f32, dir: vec2f, w: f32, hb: f32 };
+// cliff: how steep the coast is (0 a beach .. 1 a cliff; shore.wgsl `cliff`)
+struct ShoreAt { d0: f32, d: f32, dir: vec2f, w: f32, hb: f32, cliff: f32 };
 fn shore_at(P: vec3f) -> ShoreAt {
-  var o = ShoreAt(G.shore.z, G.shore.z, vec2f(0.0), 0.0, 0.0);
+  var o = ShoreAt(G.shore.z, G.shore.z, vec2f(0.0), 0.0, 0.0, 0.0);
   if (G.shore.x < 0.5) { return o; }
   let q = G.shore_vp * vec4f(P, 1.0);
   let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
   let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)) * G.shore.w;
   if (edge <= 0.0) { return o; }
-  let f0 = textureSampleLevel(t_shore, s_clamp, uv, 0.0);
+  // The texture holds two squares side by side (shore.rs): kept half a
+  // texel of the level read from the seam between them.
+  let n = f32(textureDimensions(t_shore).y);
+  let f0 = textureSampleLevel(t_shore, s_clamp, vec2f(clamp(uv.x, 0.5 / n, 1.0 - 0.5 / n) * 0.5, uv.y), 0.0);
   if (f0.x >= G.shore.z - 2.0) { return o; }
   let lod = clamp(log2((0.35 * f0.x + 15.0) / G.shore.y), 0.0, 6.0);
-  let f = textureSampleLevel(t_shore, s_clamp, uv, lod);
+  let hm = 0.5 * exp2(ceil(lod)) / n;
+  let ux = clamp(uv.x, hm, 1.0 - hm) * 0.5;
+  let f = textureSampleLevel(t_shore, s_clamp, vec2f(ux, uv.y), lod);
   let sl = length(f.yz);
   o.d0 = f0.x;
   o.d = f.x;
   o.dir = select(vec2f(0.0), f.yz / sl, sl > 1e-3);
   o.w = 1.0 - smoothstep(edge * 0.75, edge, f0.x);
   o.hb = max(f.w, 0.0);
+  o.cliff = clamp(textureSampleLevel(t_shore, s_clamp, vec2f(ux + 0.5, uv.y), max(lod, 2.0)).x, 0.0, 1.0);
+  return o;
+}
+
+// ------------------------------------------------------------ boat wakes
+// The boats' trails and Kelvin waves (boatwake.rs): the near square where it
+// reaches, the far one beyond, crossfaded near the near one's edge.
+struct WakeAt { foam: f32, aer: f32, bow: f32, slope: vec2f };
+fn wake_layers(uv: vec2f, base: i32) -> array<vec4f, 2> {
+  let tr = textureSampleLevel(t_wake, s_clamp, uv, base + i32(G.wake[1].w), 0.0);
+  let kv = textureSampleLevel(t_wake, s_clamp, uv, base + 2, 0.0);
+  return array<vec4f, 2>(tr, kv);
+}
+fn wake_at(P: vec3f, e: vec3f, n: vec3f) -> WakeAt {
+  var o = WakeAt(0.0, 0.0, 0.0, vec2f(0.0));
+  if (G.wake[0].w < 0.5) { return o; }
+  let ax = G.wake[0].xyz;
+  let ay = G.wake[1].xyz;
+  let q = vec2f(dot(P, ax), dot(P, ay));
+  let r0 = (q + G.wake[2].xy) / (2.0 * G.wake[3].x);
+  let r1 = (q + G.wake[2].zw) / (2.0 * G.wake[3].y);
+  let m0 = max(abs(r0.x), abs(r0.y));
+  let m1 = max(abs(r1.x), abs(r1.y));
+  if (m1 >= 0.495) { return o; }
+  let w0 = 1.0 - smoothstep(0.38, 0.47, m0);
+  var tr = vec4f(0.0);
+  var kv = vec4f(0.0);
+  if (w0 < 1.0) {
+    let f = wake_layers(vec2f(0.5 + r1.x, 0.5 - r1.y), 3);
+    let edge = 1.0 - smoothstep(0.42, 0.495, m1);
+    tr = f[0] * edge;
+    kv = f[1] * edge;
+  }
+  if (w0 > 0.0) {
+    let f = wake_layers(vec2f(0.5 + r0.x, 0.5 - r0.y), 0);
+    tr = mix(tr, f[0], w0);
+    kv = mix(kv, f[1], w0);
+  }
+  let s = ax * kv.x + ay * kv.y;
+  o.slope = vec2f(dot(s, e), dot(s, n));
+  o.foam = tr.x;
+  o.aer = tr.y;
+  o.bow = tr.z;
   return o;
 }
 
@@ -254,7 +312,7 @@ fn breakers(wc: vec2f, sh: ShoreAt, wclass: f32, fp: f32, t: f32) -> Surf {
   var fk: f32;
   var wmax: f32;
   if (wclass > 2.5) { H0 = min(0.03 + 0.005 * wind, sh.hb + 0.01); T = 1.3 + 0.08 * wind; s = 0.08; fk = 0.3; wmax = 0.3; }
-  else if (wclass > 1.5) { H0 = min(0.05 + 0.014 * wind, sh.hb + 0.01); T = 1.6 + 0.13 * wind; s = 0.06; fk = 0.55; wmax = 0.6; }
+  else if (wclass > 1.1) { H0 = min(0.05 + 0.014 * wind, sh.hb + 0.01); T = 1.6 + 0.13 * wind; s = 0.06; fk = 0.55; wmax = 0.6; }
   else {
     H0 = sh.hb;
     T = min(2.0 + 6.5 * sqrt(H0), 14.0);
@@ -268,6 +326,14 @@ fn breakers(wc: vec2f, sh: ShoreAt, wclass: f32, fp: f32, t: f32) -> Surf {
   let nb = textureSampleLevel(t_noise, s_repeat, vec3f(wc / 2600.0, 0.43), 0.0);
   let na = textureSampleLevel(t_noise, s_repeat, vec3f(wc / 1100.0, 0.77), 0.0);
   s *= mix(0.55, 1.7, smoothstep(0.25, 0.75, nb.r));
+  // Off a cliff the seabed drops about as steeply as the land rises.
+  s = mix(s, 0.5, sh.cliff);
+  // The surf similarity (Iribarren) number: on a steep enough shore the
+  // waves do not break but surge up it and fall back (Battjes 1974: surging
+  // beyond about 3.3), so there is no surf zone, only a wash at the foot.
+  let L0 = 9.81 * T * T / (2.0 * PI);
+  let surge = smoothstep(2.0, 3.3, s / sqrt(max(H0, 0.01) / L0));
+  wmax = mix(wmax, 0.6 + 1.2 * H0, sh.cliff);
   let psi = (na.r - 0.5) * 5.0;
 
   let h0 = 0.08;
@@ -308,6 +374,7 @@ fn breakers(wc: vec2f, sh: ShoreAt, wclass: f32, fp: f32, t: f32) -> Surf {
   let mean = smoothstep(dbm * 1.15 + 0.5, dbm * 0.7, d) * 0.22;
   foam = mix(foam, mean, far);
   foam += 0.18 * smoothstep(dbm * 1.2 + 0.5, dbm * 0.3, d);
+  foam *= 1.0 - 0.85 * surge;
   let us = fract(psi / (2.0 * PI) + t / T);
   let ws = wmax * (0.25 + 0.75 * pow(1.0 - us, 2.0)) * (0.7 + 0.6 * surf_hash(i32(floor(psi / (2.0 * PI) + t / T))));
   let fringe = smoothstep(ws + 0.4 + fp, ws * 0.4, sh.d0);
@@ -316,7 +383,7 @@ fn breakers(wc: vec2f, sh: ShoreAt, wclass: f32, fp: f32, t: f32) -> Surf {
 
   if (env > 0.0) {
     let Hb = mix(H_0, H_1, smoothstep(0.55, 0.85, u));
-    let Hl = min(Hb, 0.78 * h) * env;
+    let Hl = min(Hb, 0.78 * h) * env * (1.0 - 0.6 * surge);
     let back = u < 0.7;
     let wu = select(0.5 + 0.5 * (u - 0.7) / 0.3, 0.5 * u / 0.7, back);
     let dw = select(0.5 / 0.3, 0.5 / 0.7, back);
@@ -356,6 +423,10 @@ struct WaterPre {
   wclass: f32,
   wdir: vec2f,
   wn: vec2f,
+  // boat wakes: foam, aerated water, bow-wave foam
+  wake: vec3f,
+  // distance to the nearest land (m; G.shore.z when none is near)
+  coast: f32,
 };
 
 fn water_pre(P: vec3f, V: vec3f, dist: f32, aux: vec4f) -> WaterPre {
@@ -389,10 +460,25 @@ fn water_pre(P: vec3f, V: vec3f, dist: f32, aux: vec4f) -> WaterPre {
     g2g = mix(g2.g, 0.5, smoothstep(2.5, 10.0, fp));
   }
   let calm = 1.0 - smoothstep(1.5, 7.0, wind);
-  let ruffle = smoothstep(0.28, 0.72, g1r * 0.65 + g2g * 0.45 - 0.02 + 0.2 * (1.0 - st.z) - 0.3 * calm);
+  // Cat's paws: the gusts of the field the aircraft flies through (common.wgsl
+  // gust_band) ruffling the water as they sweep across it, glassy in the lulls
+  // between. Plainest in light airs on lakes; on the open sea in a fresh wind
+  // the whole surface is already roughened and they fade into it.
+  var paws = 0.0;
+  if (gust_on() && dist < GUST_FAR) {
+    let kp = smoothstep(0.5, 2.5, wind) * (1.0 - smoothstep(6.0, 12.0, wind)) * select(0.6, 1.0, wclass > 1.5) * (1.0 - smoothstep(GUST_FADE, GUST_FAR, dist));
+    if (kp > 0.01) { paws = kp * clamp(gust_band(P, max(12.0 * fp, 0.012 * dist)), -2.5, 2.5); }
+  }
+  let ruffle = smoothstep(0.28, 0.72, g1r * 0.65 + g2g * 0.45 - 0.02 + 0.2 * (1.0 - st.z) - 0.3 * calm + 0.35 * paws);
   st.z *= mix(0.3, 1.2, ruffle);
+  // (Where a gust is ruffling it, the short wind waves under the ripples grow too.)
+  st.y *= 1.0 + 0.2 * clamp(paws, -1.0, 1.5);
   st.y *= mix(0.8, 1.1, ruffle);
-  let surf = breakers(wc, shore_at(P), wclass, fp, t);
+  let sh = shore_at(P);
+  let surf = breakers(wc, sh, wclass, fp, t);
+  // A boat's track smooths the ripples for minutes (the slick behind a hull).
+  let wk = wake_at(P, e, n);
+  st.z *= 1.0 - 0.6 * clamp(wk.aer, 0.0, 1.0);
 
   let xo = ocean_coord(P);
   var lod = vec3f(0.0);
@@ -430,7 +516,7 @@ fn water_pre(P: vec3f, V: vec3f, dist: f32, aux: vec4f) -> WaterPre {
   let jxx = 1.0 + jd.x;
   let jyy = 1.0 + jd.y;
   let J = jxx * jyy - jd.z * jd.z;
-  var slope = vec2f(sl.x * jyy - sl.y * jd.z, sl.y * jxx - sl.x * jd.z) / max(J, 0.25) + surf.slope;
+  var slope = vec2f(sl.x * jyy - sl.y * jd.z, sl.y * jxx - sl.x * jd.z) / max(J, 0.25) + surf.slope + wk.slope;
   let smag = length(slope);
   if (smag > 1.5) { slope *= 1.5 / smag; }
   let J01 = (1.0 + jd01.x) * (1.0 + jd01.y) - jd01.z * jd01.z;
@@ -491,10 +577,10 @@ fn water_pre(P: vec3f, V: vec3f, dist: f32, aux: vec4f) -> WaterPre {
   let ks = mix(0.5, 0.12, smoothstep(250.0, 2500.0, dist));
   var Rs = reflect(V, normalize(upn + (Nw - upn) * ks));
   Rs = normalize(Rs + upn * max(0.03 - dot(Rs, upn), 0.0));
-  return WaterPre(l, e, n, N, Tx, Ty, cv, refl, Rs, F, ndv, wc, xo, x0, fp, hgt, surf.h, surf.foam, st, lod[0], J01, wd, wclass, wdir, wn);
+  return WaterPre(l, e, n, N, Tx, Ty, cv, refl, Rs, F, ndv, wc, xo, x0, fp, hgt, surf.h, surf.foam, st, lod[0], J01, wd, wclass, wdir, wn, vec3f(wk.foam, wk.aer, wk.bow), sh.d0);
 }
 
-fn water_post(P: vec3f, V: vec3f, dist: f32, tint: vec3f, wp: WaterPre, ssr_hit: vec4f) -> vec3f {
+fn water_post(P: vec3f, V: vec3f, dist: f32, wp: WaterPre, ssr_hit: vec4f) -> vec3f {
   let plain = G.lite.x < 0.5;
   let l = wp.l;
   let upn = l.upn;
@@ -516,8 +602,17 @@ fn water_post(P: vec3f, V: vec3f, dist: f32, tint: vec3f, wp: WaterPre, ssr_hit:
   var weedy = mix(1.0, 0.82, trop);
   if (wp.wclass > 2.5) { turb = 3.2; body = vec3f(0.045, 0.048, 0.022); weedy = 0.9; }
   else if (wp.wclass > 1.5) { turb = 1.5; body = vec3f(0.012, 0.03, 0.022); weedy = 1.1; }
-  let tl = max(luma(tint), 0.015);
-  body = mix(body, tint / tl * luma(body), 0.4);
+  // The colour is all ours (the satellite photo's sea is a still picture with
+  // its own sun glints, boats and seams): broad patches of clearer and
+  // murkier water, and near the shore the sediment the waves stir up, more
+  // the rougher the sea.
+  let blots = textureSampleLevel(t_noise, s_repeat, vec3f(wp.wc / 4096.0, 0.91), 0.0);
+  turb *= 0.75 + 0.5 * blots.r;
+  body *= 0.85 + 0.3 * blots.g;
+  let stirred = (1.0 - smoothstep(25.0, 420.0, wp.coast)) * (1.0 - smoothstep(5.0, 30.0, wp.wd)) * step(wp.wclass, 1.5);
+  let silt = stirred * (0.4 + 0.12 * min(wind, 15.0));
+  turb += silt * 1.4;
+  body = mix(body, vec3f(0.02, 0.042, 0.03), clamp(silt * 0.35, 0.0, 0.6));
   let ext = vec3f(0.36, 0.052, 0.024) + vec3f(0.22, 0.2, 0.3) * turb;
 
   let Rf = refract(V, wp.N, 0.75);
@@ -526,7 +621,7 @@ fn water_post(P: vec3f, V: vec3f, dist: f32, tint: vec3f, wp: WaterPre, ssr_hit:
   let mu = max(dot(upn, G.sun_dir.xyz), 0.0);
   var under = body * (l.sun * (0.3 + 0.7 * mu) / PI + l.amb) * 3.2 * (vec3f(1.0) - Tv);
   if (plain && luma(Tv) > 0.01) {
-    let bed = mix(vec3f(0.58, 0.51, 0.37), tint * 2.4, 0.4);
+    let bed = vec3f(0.58, 0.51, 0.37);
     let Td = exp(-ext * wp.wd / max(mu, 0.35));
     under += bed * (l.sun * mu * Td / PI + l.amb * Td) * Tv;
   } else if (luma(Tv) > 0.01) {
@@ -546,7 +641,6 @@ fn water_post(P: vec3f, V: vec3f, dist: f32, tint: vec3f, wp: WaterPre, ssr_hit:
       weed = smoothstep(0.52, 0.66, wA.r * weedy) * smoothstep(0.35, 0.6, wB.g + wB.b * 0.4) * smoothstep(0.6, 2.5, wp.wd) * near;
       bed = mix(bed, vec3f(0.02, 0.07, 0.022) * (0.5 + 1.0 * wB.b), weed * 0.92);
     }
-    bed = mix(bed, tint * 2.4, 0.4 * (1.0 - weed));
     var ca = 0.0;
     if (near > 0.0 && wp.wd > 0.1) {
       let c1 = wtex(bp / 6.3 + vec2f(0.03, 0.02) * t, 6.3, wp.fp).b;
@@ -623,6 +717,21 @@ fn water_post(P: vec3f, V: vec3f, dist: f32, tint: vec3f, wp: WaterPre, ssr_hit:
       aer = max(aer, body * fg.x);
       foam = max(foam, clamp(k * (1.0 + 0.9 * fresh) - (1.0 - lc) * (1.0 - k) * 1.8, 0.0, 1.0) * fnear);
     }
+    // Boats' trails: churned white water down the middle, ragged and
+    // streaked along the track, in pale aerated water a little wider; the
+    // bow waves' broken crests.
+    let wf = max(wp.wake.x, wp.wake.z * 1.2);
+    if (wf > 0.01 || wp.wake.y > 0.01) {
+      var lc = 0.5;
+      if (!plain && wp.fp < 3.0) {
+        let wA = textureSampleLevel(t_noise, s_repeat, vec3f(wp.wc / 7.0 + vec2f(0.011, 0.007) * t, 0.31), 0.0);
+        let wB = textureSampleLevel(t_noise, s_repeat, vec3f(wp.wc / 1.9 - vec2f(0.02, 0.013) * t, 0.77), 0.0);
+        lc = mix(wA.g * 0.6 + wB.b * 0.5, 0.5, smoothstep(0.4, 3.0, wp.fp));
+      }
+      let k = clamp(wf, 0.0, 1.0);
+      foam = max(foam, clamp(k * 1.35 - (1.0 - lc) * (1.0 - k) * 1.6 - (0.5 - lc) * 0.4, 0.0, 1.0) * fnear);
+      aer = max(aer, clamp(wp.wake.y, 0.0, 1.0) * 0.75);
+    }
     var bub2_b = 0.5;
     if (!plain && foam > 0.0) {
       let bub2 = textureSampleLevel(t_noise, s_repeat, vec3f(wp.wc / 0.55, 0.6), 0.0);
@@ -643,18 +752,18 @@ fn water_post(P: vec3f, V: vec3f, dist: f32, tint: vec3f, wp: WaterPre, ssr_hit:
   return max(col, vec3f(0.0));
 }
 
-fn water(P: vec3f, V: vec3f, dist: f32, tint: vec3f, aux: vec4f) -> vec3f {
+fn water(P: vec3f, V: vec3f, dist: f32, aux: vec4f) -> vec3f {
   let wp = water_pre(P, V, dist, aux);
   var hit = vec4f(0.0);
   if (G.misc.z > 0.5) { hit = ssr(P, wp.Rs, 0.5); }
-  return water_post(P, V, dist, tint, wp, hit);
+  return water_post(P, V, dist, wp, hit);
 }
 
-fn water_hiz(P: vec3f, V: vec3f, dist: f32, tint: vec3f, aux: vec4f) -> vec3f {
+fn water_hiz(P: vec3f, V: vec3f, dist: f32, aux: vec4f) -> vec3f {
   let wp = water_pre(P, V, dist, aux);
   var hit = vec4f(0.0);
   if (G.misc.z > 0.5) { hit = ssr_hiz(P, wp.Rs, 0.5); }
-  return water_post(P, V, dist, tint, wp, hit);
+  return water_post(P, V, dist, wp, hit);
 }
 
 // ------------------------------------------------------------ split passes
@@ -709,6 +818,8 @@ fn water_hiz(P: vec3f, V: vec3f, dist: f32, tint: vec3f, aux: vec4f) -> vec3f {
     let el = dot(rd, G.up.xyz);
     col += vec3f(0.0004, 0.0008, 0.0019) * night_cam() * (1.0 - 0.4 * max(el, 0.0));
   }
+  // From down in the mist the sky low down is lost in it too.
+  if (mist_on() && G.up.w < G.mist_n.w) { col = apply_mist(col, rd * 20000.0, 20000.0); }
   return vec4f(clamp(col, vec3f(0.0), vec3f(3000.0)), 1.0);
 }
 
@@ -717,13 +828,15 @@ fn water_hiz(P: vec3f, V: vec3f, dist: f32, tint: vec3f, aux: vec4f) -> vec3f {
   let z = textureLoad(t_depth, px, 0);
   let c0 = textureLoad(t_color, px, 0);
   let cov = c0.a;
-  let dist = length(view_ray(in.uv)) / z;
+  let P = view_ray(in.uv) / z;
+  let dist = length(P);
   var col = c0.rgb / cov;
   let aux_a = textureLoad(t_aux, px, 0).a / cov;
   if (aux_a <= 0.004) {
     let share = clamp(textureLoad(t_amb, px, 0).r / cov, 0.0, 1.0);
     col *= 1.0 - share * (1.0 - textureLoad(t_ao, px, 0).r);
   }
+  col = apply_mist(col, P, dist);
   col = apply_ap(col, in.uv, dist);
   return vec4f(clamp(col, vec3f(0.0), vec3f(3000.0)), select(cov, 1.0, cov >= 0.996));
 }
@@ -750,6 +863,7 @@ fn water_hiz(P: vec3f, V: vec3f, dist: f32, tint: vec3f, aux: vec4f) -> vec3f {
     let env = env_reflect_fast(P, R, upn, dist < 2500.0);
     col = max(col + (hit.rgb - env) * min(-aux.a, 1.0) * hit.a, vec3f(0.0));
   }
+  col = apply_mist(col, P, dist);
   col = apply_ap(col, in.uv, dist);
   return vec4f(clamp(col, vec3f(0.0), vec3f(3000.0)), select(cov, 1.0, cov >= 0.996));
 }
@@ -764,7 +878,8 @@ fn water_hiz(P: vec3f, V: vec3f, dist: f32, tint: vec3f, aux: vec4f) -> vec3f {
   let rd = normalize(ray);
   let P = ray / z;
   let dist = length(P);
-  var col = water_hiz(P, rd, dist, c0.rgb / cov, a0 / cov);
+  var col = water_hiz(P, rd, dist, a0 / cov);
+  col = apply_mist(col, P, dist);
   col = apply_ap(col, in.uv, dist);
   return vec4f(clamp(col, vec3f(0.0), vec3f(3000.0)), 1.0);
 }
@@ -803,7 +918,7 @@ fn water_hiz(P: vec3f, V: vec3f, dist: f32, tint: vec3f, aux: vec4f) -> vec3f {
       if (!done_water) {
         let P = ray / z;
         let dist = length(P);
-        var wc = water(P, rd, dist, c0.rgb / cov, aux);
+        var wc = apply_mist(water(P, rd, dist, aux), P, dist);
         if (dist > 150.0) {
           let top = ray_sphere(oc, rd, G.planet.w + ATM_H);
           let t0 = max(top.x, 0.0);
@@ -836,6 +951,7 @@ fn water_hiz(P: vec3f, V: vec3f, dist: f32, tint: vec3f, aux: vec4f) -> vec3f {
         col = max(col + (hit.rgb - env) * min(-aux.a, 1.0) * hit.a, vec3f(0.0));
       }
     }
+    col = apply_mist(col, P, dist);
     if (dist > 150.0) {
       let top = ray_sphere(oc, rd, G.planet.w + ATM_H);
       let t0 = max(top.x, 0.0);
@@ -886,7 +1002,7 @@ fn composite_sample(in: FsIn, z: f32, c0: vec4f, a0: vec4f, amb: f32) -> vec3f {
     col *= 1.0 - share * (1.0 - textureLoad(t_ao, px, 0).r);
   }
   if (aux.a > 0.996) {
-    col = water(P, rd, dist, col, aux);
+    col = water(P, rd, dist, aux);
   }
   else if (aux.a < -0.01 && G.misc.z > 0.5) {
     let Ng = normalize(aux.xyz);
@@ -898,6 +1014,7 @@ fn composite_sample(in: FsIn, z: f32, c0: vec4f, a0: vec4f, amb: f32) -> vec3f {
       col = max(col + (hit.rgb - env) * min(-aux.a, 1.0) * hit.a, vec3f(0.0));
     }
   }
+  col = apply_mist(col, P, dist);
   if (dist > 150.0) {
     let top = ray_sphere(oc, rd, G.planet.w + ATM_H);
     let t0 = max(top.x, 0.0);

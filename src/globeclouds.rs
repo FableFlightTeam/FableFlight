@@ -86,7 +86,7 @@ fn run(src: &crate::sources::Sources, shared: &Mutex<Shared>) {
                             let _ = std::fs::rename(&tmp, &path);
                         }
                     }
-                    Ok(_) => log::info!("globe clouds: could not decode {URL}"),
+                    Ok(_) => log::info!("globe clouds: incomplete or unreadable map from {URL}"),
                     Err(e) => log::info!("globe clouds: {e}"),
                 }
             }
@@ -103,11 +103,32 @@ fn run(src: &crate::sources::Sources, shared: &Mutex<Shared>) {
     }
 }
 
-/// The JPEG as W x H bytes of cloud cover (resized if it comes another size).
+/// Maximum polar-cap margin (rows from either pole) that may be flat grey
+/// before a map is treated as incomplete and discarded (128 rows = 22.5° from
+/// each pole, covering latitudes past 67.5° where geostationary views fade out).
+const MAX_POLAR: usize = H as usize / 8;
+
+/// Rejects truncated JPEGs that `zune-jpeg` would otherwise decode in
+/// best-effort mode with blank bottom rows.
+fn jpeg_complete(data: &[u8]) -> bool {
+    if !data.starts_with(&[0xFF, 0xD8]) {
+        return true;
+    }
+    let Some(end) = data.iter().rposition(|&b| b != 0) else {
+        return false;
+    };
+    data[..=end].ends_with(&[0xFF, 0xD9])
+}
+
+/// The JPEG as W x H bytes of cloud cover (resized if it comes another size),
+/// or `None` if the image is unreadable, truncated, or missing large bands.
 fn decode(data: &[u8]) -> Option<Vec<u8>> {
+    if !jpeg_complete(data) {
+        return None;
+    }
     let img = image::load_from_memory(data).ok()?.to_luma8();
     let img = if img.dimensions() == (W, H) { img } else { image::imageops::resize(&img, W, H, image::imageops::FilterType::Triangle) };
-    Some(cover(img.as_raw()))
+    cover(img.as_raw())
 }
 
 /// Infrared brightness to cloud cover. The map is brightest where it is
@@ -117,17 +138,23 @@ fn decode(data: &[u8]) -> Option<Vec<u8>> {
 /// (22.5° of longitude by 5.6° of latitude), eased over the neighbouring
 /// blocks. What stands out above that is cloud, the coldest (highest, thickest)
 /// tops whitest; thin or low cloud comes out partly see-through.
-fn cover(px: &[u8]) -> Vec<u8> {
+/// Returns `None` if the map is blank or cuts off before the polar caps.
+fn cover(px: &[u8]) -> Option<Vec<u8>> {
     let (w, h) = (W as usize, H as usize);
     // Rows that are one flat grey (the polar caps the source fades out)
-    // take the nearest row with weather in it.
+    // take the nearest row with weather in it. If flat rows extend past
+    // MAX_POLAR from either pole, the map is incomplete: skip clouds rather
+    // than smearing one row across the globe.
     let mut src = px.to_vec();
     let flat = |r: &[u8]| {
         let (lo, hi) = r.iter().fold((255u8, 0u8), |(a, b), &v| (a.min(v), b.max(v)));
         hi - lo < 8
     };
-    let first = (0..h).find(|&y| !flat(&px[y * w..(y + 1) * w])).unwrap_or(0);
-    let last = (0..h).rev().find(|&y| !flat(&px[y * w..(y + 1) * w])).unwrap_or(h - 1);
+    let first = (0..h).find(|&y| !flat(&px[y * w..(y + 1) * w]))?;
+    let last = (0..h).rev().find(|&y| !flat(&px[y * w..(y + 1) * w]))?;
+    if first > MAX_POLAR || (h - 1 - last) > MAX_POLAR {
+        return None;
+    }
     let (lo, hi) = (first + 4, last.saturating_sub(4).max(first + 4));
     for y in 0..h {
         let from = y.clamp(lo, hi);
@@ -181,7 +208,7 @@ fn cover(px: &[u8]) -> Vec<u8> {
             out[y * w + x] = (a * 255.0 + 0.5) as u8;
         }
     }
-    out
+    Some(out)
 }
 
 #[cfg(test)]
@@ -190,7 +217,8 @@ mod tests {
     fn cover_from_brightness() {
         let (w, h) = (super::W as usize, super::H as usize);
         // Clear warm sea (dark) with one cold cloud (white); a pale cold band
-        // in the north with a brighter cloud in it.
+        // in the north with a brighter cloud in it, plus subtle non-flat
+        // weather near the southern edge so the map is complete.
         let mut px = vec![20u8; w * h];
         for y in 0..h / 4 {
             for x in 0..w {
@@ -207,10 +235,45 @@ mod tests {
                 px[y * w + x] = 250;
             }
         }
-        let c = super::cover(&px);
+        // Non-flat cloud patch near the southern polar margin (inside MAX_POLAR).
+        for y in (h - 60)..(h - 40) {
+            for x in 100..200 {
+                px[y * w + x] = 230;
+            }
+        }
+        let c = super::cover(&px).expect("complete map should decode");
         assert_eq!(c[700 * w + 200], 0, "clear sea");
         assert!(c[520 * w + 1050] > 200, "cloud over the sea");
         assert!(c[60 * w + 1500] < 40, "cold clear ground in the north");
         assert!(c[120 * w + 350] > 120, "cloud over the cold north");
+    }
+
+    #[test]
+    fn incomplete_map_is_rejected() {
+        let (w, h) = (super::W as usize, super::H as usize);
+        // All-flat image is rejected.
+        assert!(super::cover(&vec![40u8; w * h]).is_none());
+
+        // Cut off halfway down (southern hemisphere flat) is rejected.
+        let mut half = vec![20u8; w * h];
+        for y in 40..h / 2 {
+            half[y * w + 100] = 200;
+        }
+        assert!(super::cover(&half).is_none());
+
+        // Cut off past MAX_POLAR near the bottom is rejected.
+        let mut partial = vec![20u8; w * h];
+        for y in 40..(h - super::MAX_POLAR - 10) {
+            partial[y * w + 100] = 200;
+        }
+        assert!(super::cover(&partial).is_none());
+    }
+
+    #[test]
+    fn truncated_jpeg_is_rejected() {
+        // Minimal valid JPEG SOI + payload without EOI (0xFF 0xD9).
+        assert!(!super::jpeg_complete(&[0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]));
+        assert!(super::jpeg_complete(&[0xFF, 0xD8, 0xFF, 0xE0, 0xFF, 0xD9]));
+        assert!(super::jpeg_complete(&[0xFF, 0xD8, 0xFF, 0xE0, 0xFF, 0xD9, 0x00, 0x00]));
     }
 }

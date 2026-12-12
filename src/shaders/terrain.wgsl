@@ -360,6 +360,305 @@ fn ground(uv: vec2f, wc: vec2f, img: vec3f, slope: f32, dx: vec2f, dy: vec2f, V:
   return g;
 }
 
+// How much of the ground about uv is wood, paved and rock (x, y, z), blended
+// between the class texels' centres (each texel's class is packed bits, so
+// the mask cannot be filtered; read nearest, the classes show as blocks on
+// coarse tiles).
+fn class_mix(uv: vec2f) -> vec3f {
+  let mdim = vec2f(textureDimensions(t_mask, 0));
+  let g = uv * mdim - 0.5;
+  let i0 = floor(g);
+  let f = g - i0;
+  var w = vec3f(0.0);
+  for (var k = 0u; k < 4u; k++) {
+    let o = vec2f(f32(k & 1u), f32(k >> 1u));
+    let c = u32(round(textureLoad(t_mask, vec2i(clamp(i0 + o, vec2f(0.0), mdim - 1.0)), 0).b * 255.0)) & 15u;
+    let wk = mix(1.0 - f.x, f.x, o.x) * mix(1.0 - f.y, f.y, o.y);
+    w += wk * vec3f(f32(c == GC_WOOD), f32(c == GC_PAVED), f32(c == GC_ROCK));
+  }
+  return w;
+}
+
+// ------------------------------------------------------------ hoar frost
+// White frost on a cold, clear morning (G.morning, morning.rs): on grass,
+// crops, stubble and ploughed soil; less on the dark woods (the frost is on
+// the ground under the trees) and on pale ground (towns, rock, sand: drier
+// and warmer by day). Told from the ground's colour, not its class (whose
+// texels show as blocks on coarse tiles). It lasts longer where the sun has
+// not got to (`lit`, common.wgsl frost_lit) and lies in patches. Kept off
+// what is already as white (snow).
+fn frost_ground(c: vec3f, wc: vec2f, fw: f32, lit: f32) -> vec3f {
+  let f = frost_k(lit);
+  if (f < 0.003) { return c; }
+  let lum = luma(c);
+  let k = 0.9 * smoothstep(0.012, 0.05, lum) * (1.0 - 0.75 * smoothstep(0.18, 0.4, lum));
+  let n1 = snow_noise(wc + 311.0, 170.0, fw);
+  let n2 = snow_noise(wc - 57.0, 5.0, fw);
+  // (none on what is already as white: the lying snow)
+  let fc = FROST_C * (0.9 + 0.2 * n2);
+  let a = clamp(f * k * (0.5 + 0.7 * n1) * (0.8 + 0.4 * n2), 0.0, 0.62) * (1.0 - smoothstep(0.8, 1.0, lum / luma(fc)));
+  return mix(c, fc, a);
+}
+
+// ------------------------------------------------------------ the farming year
+// The cropland through the year (G.fields, season.rs `fields`): a winter
+// cereal sown in the autumn shows a green haze on brown earth through the
+// winter, greens up in the spring, ripens golden in early summer, is cut to
+// pale stubble and ploughed brown again; a spring crop (maize, beet,
+// sunflowers) leaves the field ploughed through the winter and spring,
+// stands green all summer, is harvested in the autumn and ploughed after.
+// Which a field grows is read from the photo, taken as a summer's: golden or
+// straw coloured, a cereal; green, a spring crop; bare earth, either (by its
+// map polygon). Each field keeps its own dates, a fortnight or so either way
+// (by its polygon, and a little by its colour); the harvest and the
+// ploughing come to a whole field at once, by its polygon alone, on a day
+// and at an hour of the day of its own (`farm_past`), or pass by pass where
+// the machines are at work on it (harvest.rs, G.harvest: `harvest_slot`).
+// The photo is only tinted: its hue moved toward the stage's, most of its
+// brightness and all its texture kept. Returns the colour and how much
+// stands on the field for the wind to wave (gust_ground).
+struct Farm { c: vec3f, stand: f32 };
+// The stage's colour, how far the photo's hue is moved to it and its
+// brightness (`l`), how much stands, how fresh the furrows are and how much
+// straw lies in rows on the stubble.
+struct Stage { t: vec3f, a: f32, stand: f32, l: f32, furrow: f32, straw: f32 };
+const F_SOIL = vec3f(0.115, 0.078, 0.052);
+const F_YOUNG = vec3f(0.062, 0.088, 0.038);
+const F_LUSH = vec3f(0.045, 0.086, 0.030);
+const F_RIPE = vec3f(0.235, 0.188, 0.085);
+const F_STUBBLE = vec3f(0.215, 0.188, 0.122);
+const F_TAN = vec3f(0.165, 0.140, 0.078);
+fn stage(t: vec3f, a: f32, stand: f32) -> Stage { return Stage(t, a, stand, 0.35, 0.0, 0.0); }
+fn stage_mix(s0: Stage, s1: Stage, x: f32) -> Stage {
+  return Stage(mix(s0.t, s1.t, x), mix(s0.a, s1.a, x), mix(s0.stand, s1.stand, x), mix(s0.l, s1.l, x), mix(s0.furrow, s1.furrow, x), mix(s0.straw, s1.straw, x));
+}
+// The day of the farming year on a field at `x` (G.fields.x's days), by its
+// polygon's lateness `jf`: harvest.rs `field_day` must match.
+fn farm_day(x: f32, jf: f32) -> f32 {
+  let d0 = x + (jf - 0.5) * 20.0;
+  return d0 - G.fields.z * (1.0 - 2.0 * smoothstep(150.0, 230.0, d0));
+}
+// The hour of the day (local solar time) at which a field's work is done
+// (harvest.rs `field_hour`).
+fn farm_hour(jf: f32) -> f32 { return 10.0 + 8.0 * fract(jf * 7.31); }
+// Whether a field's harvest or ploughing, due on its day `e`, has been
+// done: on the first day whose noon is past `e`, at the field's hour
+// (harvest.rs `past`).
+fn farm_past(e: f32, jf: f32) -> bool {
+  let day = floor(G.fields.x);
+  if (farm_day(day - 0.5, jf) >= e) { return true; }
+  return farm_day(day + 0.5, jf) >= e && fract(G.fields.x) * 24.0 >= farm_hour(jf);
+}
+// A field's harvest and ploughing days (harvest.rs `events`): a winter
+// cereal harvested from late July, ploughed a few weeks to two months
+// after; a spring crop harvested from late September, ploughed by the
+// winter.
+fn farm_events(jf: f32, cereal: bool) -> vec2f {
+  let jp = fract(jf * 3.7 + 0.21);
+  if (cereal) {
+    let h = 200.0 + jf * 22.0;
+    return vec2f(h, h + 22.0 + jp * 40.0);
+  }
+  let h = 268.0 + jf * 35.0;
+  return vec2f(h, min(h + 8.0 + jp * 40.0, 352.0));
+}
+// A winter cereal on day `d` (the photo's lateness in it too) and `de` (the
+// polygon's alone), harvested yet, ploughed yet, its days `ev`.
+fn winter_cereal(d: f32, de: f32, cut: bool, ploughed: bool, ev: vec2f) -> Stage {
+  let haze = mix(F_SOIL, F_YOUNG, 0.45);
+  if (!cut) {
+    if (d < 60.0) { return stage(haze, 0.45, 0.15); }
+    if (d < 120.0) {
+      let x = smoothstep(60.0, 120.0, d);
+      return stage(mix(haze, F_LUSH, x), 0.45, mix(0.15, 1.0, x));
+    }
+    if (de < ev.x - 6.0) { return stage(mix(F_LUSH, F_RIPE, smoothstep(158.0, ev.x - 8.0, de)), 0.45, 1.0); }
+    return stage(F_RIPE, 0.5, 1.0);
+  }
+  // Stubble, the straw in rows till it is baled.
+  if (!ploughed) { return Stage(F_STUBBLE, 0.6, 0.0, 0.5, 0.0, 1.0 - smoothstep(ev.x + 4.0, ev.x + 14.0, de)); }
+  // Ploughed (fresh furrows the darkest), then sown: a green haze by the winter.
+  let fresh = 1.0 - smoothstep(ev.y, ev.y + 20.0, de);
+  let sown = smoothstep(ev.y + 25.0, ev.y + 75.0, de);
+  return Stage(mix(F_SOIL * mix(1.0, 0.8, fresh), F_YOUNG, 0.45 * sown), mix(0.6, 0.8, fresh), 0.15 * sown, mix(0.35, 0.75, fresh), (1.0 - sown) * mix(0.5, 1.0, fresh), 0.0);
+}
+// A spring crop: sown in April and May, harvested in the autumn.
+fn spring_crop(d: f32, de: f32, cut: bool, ploughed: bool, ev: vec2f, j: f32) -> Stage {
+  let sow = 105.0 + j * 30.0;
+  if (!cut) {
+    if (d < sow + 20.0) { return stage(F_SOIL, 0.6, 0.0); }
+    if (d < sow + 70.0) {
+      let x = smoothstep(sow + 20.0, sow + 70.0, d);
+      return stage(mix(F_SOIL, F_LUSH, x), mix(0.6, 0.45, x), x);
+    }
+    return stage(mix(F_LUSH, F_TAN, smoothstep(ev.x - 45.0, ev.x, de)), 0.45, 1.0);
+  }
+  if (!ploughed) { return Stage(F_STUBBLE * 0.8, 0.6, 0.0, 0.45, 0.0, 0.0); }
+  let fresh = 1.0 - smoothstep(ev.y, ev.y + 25.0, de);
+  return Stage(F_SOIL * mix(1.0, 0.8, fresh), mix(0.6, 0.8, fresh), 0.0, mix(0.35, 0.75, fresh), mix(0.5, 1.0, fresh), 0.0);
+}
+// The fields the machines are at work on (harvest.rs `globals`): HARVEST_N
+// slots of three rows: the slot's middle (east, north of the camera, m)
+// and its axis; half its length and width, the width of a pass, the
+// polygon's key (seed << 8 | direction byte); the passes done, how far
+// along the next one is done, which way it goes, and the work (0 a
+// cereal's harvest, 1 a spring crop's, 2 and 3 their ploughing; < 0 the end
+// of the list). For the point `p` (east, north of the camera) on farmland:
+// the work on it (-1: none), how
+// much of the ground there is done, 0..1, and the polygon's seed (`fw`:
+// metres a pixel).
+const HARVEST_N = 8;
+fn harvest_slot(p: vec2f, fw: f32) -> vec3f {
+  for (var i = 0; i < HARVEST_N; i++) {
+    let r2 = G.harvest[i * 3 + 2];
+    if (r2.w < 0.0) { break; }
+    let r0 = G.harvest[i * 3];
+    let r1 = G.harvest[i * 3 + 1];
+    let q = p - r0.xy;
+    let a = dot(q, r0.zw);
+    let b = dot(q, vec2f(-r0.w, r0.z));
+    if (abs(a) > r1.x || abs(b) > r1.y) { continue; }
+    // harvest.rs cuts the slot out of one farmland polygon of the finest
+    // (z14) data, so on farmland inside it the work is that polygon's; the
+    // coarser tiles' masks come from other, simplified polygons with other
+    // seeds, so the slot's own seed dates the stages.
+    let pi = floor((b + r1.y) / r1.z);
+    var done = 0.0;
+    if (pi < r2.x) {
+      done = 1.0;
+    } else if (pi < r2.x + 0.5) {
+      done = smoothstep(-fw, fw, (r2.y - a) * r2.z);
+    }
+    return vec3f(r2.w, done, f32(u32(r1.w) >> 8u));
+  }
+  return vec3f(-1.0, 0.0, 0.0);
+}
+// `P` camera-relative, `wc` the ground's wave coordinates (for the furrows'
+// and the straw rows' pattern), `fw` metres a pixel.
+fn farm_year(uv: vec2f, c: vec3f, P: vec3f, wc: vec2f, fw: f32) -> Farm {
+  var f = Farm(c, 1.0);
+  let k = G.fields.y * G.fields.w;
+  if (k < 0.01) { return f; }
+  let mdim = vec2f(textureDimensions(t_mask, 0));
+  let m = textureLoad(t_mask, vec2i(clamp(floor(uv * mdim), vec2f(0.0), mdim - 1.0)), 0);
+  let b8 = u32(round(m.b * 255.0));
+  if ((b8 & 15u) != GC_FARM) { return f; }
+  // What the photo shows over a few tens of metres: a crop ripe or cut, a green one, bare earth.
+  let lo = textureSampleLevel(t_img, s_clamp, uv, 3.0).rgb;
+  let sum = lo.r + lo.g + lo.b + 0.02;
+  let gex = (2.0 * lo.g - lo.r - lo.b) / sum;
+  let yel = (lo.r + lo.g - 2.0 * lo.b) / sum;
+  let w_green = smoothstep(0.02, 0.08, gex);
+  let w_gold = smoothstep(0.08, 0.14, yel) * smoothstep(0.12, 0.2, sum / 3.0) * (1.0 - w_green);
+  let seed = f32(b8 >> 4u);
+  let bare_cereal = select(0.0, 1.0, (b8 & 16u) != 0u);
+  var w_cereal = w_gold + (1.0 - w_gold - w_green) * bare_cereal;
+  // The field's own dates; spring later here, autumn earlier.
+  // (Continuous over a polygon: no seams inside a field where the photo's colour drifts.)
+  let jf = fract(seed * 0.618);
+  let j = clamp(jf + 0.12 * sin(dot(lo, vec3f(41.0, 67.0, 29.0))), 0.0, 1.0);
+  let d0 = G.fields.x + (j - 0.5) * 20.0;
+  let d = d0 - G.fields.z * (1.0 - 2.0 * smoothstep(150.0, 230.0, d0));
+  let de = farm_day(G.fields.x, jf);
+  let evw = farm_events(jf, true);
+  let evs = farm_events(jf, false);
+  var wcs = winter_cereal(d, de, farm_past(evw.x, jf), farm_past(evw.y, jf), evw);
+  var scs = spring_crop(d, de, farm_past(evs.x, jf), farm_past(evs.y, jf), evs, j);
+  // Where the machines are at work: the stage just before their work and just after.
+  let hs = harvest_slot(vec2f(dot(P, G.east.xyz), dot(P, G.north.xyz)), max(fw, 0.05));
+  if (hs.x >= 0.0) {
+    let mode = u32(hs.x + 0.5);
+    let plough = mode >= 2u;
+    let hj = fract(hs.z * 0.618);
+    if ((mode & 1u) == 0u) {
+      let ev = farm_events(hj, true);
+      let e = select(ev.x, ev.y, plough);
+      wcs = stage_mix(winter_cereal(e - 0.5, e - 0.5, plough, false, ev), winter_cereal(e + 0.5, e + 0.5, true, plough, ev), hs.y);
+      w_cereal = 1.0;
+    } else {
+      let ev = farm_events(hj, false);
+      let e = select(ev.x, ev.y, plough);
+      scs = stage_mix(spring_crop(e - 0.5, e - 0.5, plough, false, ev, j), spring_crop(e + 0.5, e + 0.5, true, plough, ev, j), hs.y);
+      w_cereal = 0.0;
+    }
+  }
+  let t = mix(scs.t, wcs.t, w_cereal);
+  let a = mix(scs.a, wcs.a, w_cereal);
+  // The stage's hue at the photo's brightness, pulled toward the stage's own.
+  let L = mix(luma(c), luma(t), mix(scs.l, wcs.l, w_cereal));
+  f.c = mix(c, t / max(luma(t), 1e-4) * L, a * k);
+  f.stand = mix(1.0, mix(scs.stand, wcs.stand, w_cereal), k);
+  // Near enough: the furrows of a ploughed field along its length (a
+  // plough's width of turned earth, 2.4 m, its 0.42 m furrows), and the
+  // straw the combines leave in rows a header's width (7.5 m) apart.
+  let furrow = mix(scs.furrow, wcs.furrow, w_cereal) * k;
+  let straw = mix(scs.straw, wcs.straw, w_cereal) * k;
+  if ((furrow > 0.01 || straw > 0.01) && fw < 1.5) {
+    let ang = m.a * (255.0 / 256.0) * PI;
+    let across = dot(wc, vec2f(-sin(ang), cos(ang)));
+    let lands = (abs(fract(across / 2.4) - 0.5) * 2.0 - 0.5) * 0.22 * (1.0 - smoothstep(0.5, 1.4, fw));
+    let ridges = cos(TAU * across / 0.42) * 0.2 * (1.0 - smoothstep(0.08, 0.2, fw));
+    let rows = (1.0 - smoothstep(0.55, 0.85, abs(fract(across / 7.5) - 0.5) * 7.5)) * 0.3 * (1.0 - smoothstep(0.6, 1.5, fw));
+    f.c *= 1.0 + furrow * (lands + ridges) + straw * rows;
+  }
+  return f;
+}
+
+// ------------------------------------------------------------ wind on the crops
+// Wind waves over long grass and standing crops: the gust field (common.wgsl
+// gust_band) rolling across presses the stalks over as each gust passes, and
+// pressed over they show their pale sides and heads seen downwind, their
+// shaded faces seen into the wind. Inside the gusts the canopy also ripples in
+// short waves across the wind (honami), carried along by the air just above
+// it (`near`: only fs_inner's tiles, those within DET_FAR, can be near enough
+// for them). Returns what the ground's colour is multiplied by.
+fn gust_ground(P: vec3f, uv: vec2f, img: vec3f, dist: f32, fw: f32, near: bool, stand: f32) -> f32 {
+  if (!gust_on() || dist > GUST_FAR) { return 1.0; }
+  // Nothing standing to wave in the dormant season (season.rs).
+  let live = 1.0 - smoothstep(0.3, 0.9, G.alto.w);
+  let wind = G.gust[1].x;
+  var s = live * smoothstep(1.5, 7.0, wind) * (0.75 + 0.5 * G.gust[1].y) * (1.0 - smoothstep(GUST_FADE, GUST_FAR, dist));
+  if (s < 0.01) { return 1.0; }
+  let mdim = vec2f(textureDimensions(t_mask, 0));
+  let m = textureLoad(t_mask, vec2i(clamp(floor(uv * mdim), vec2f(0.0), mdim - 1.0)), 0);
+  let cls = u32(round(m.b * 255.0)) & 15u;
+  let sum = img.r + img.g + img.b + 0.02;
+  let gex = (2.0 * img.g - img.r - img.b) / sum;
+  let yel = (img.r + img.g - 2.0 * img.b) / sum;
+  var k = 0.0;
+  switch cls {
+    case GC_GRASS: { k = 1.0; }
+    // A crop standing green or ripe, not the bare earth of a ploughed field.
+    // (Nor stubble, nor what the farming year has ploughed: `stand`.)
+    case GC_FARM: { k = max(smoothstep(0.03, 0.1, gex), smoothstep(0.1, 0.16, yel) * smoothstep(0.18, 0.24, sum / 3.0)) * stand; }
+    case GC_WET: { k = 0.7; }
+    case GC_SCRUB: { k = 0.45; }
+    // Mown turf.
+    case GC_PITCH: { k = 0.2; }
+    case 0u: { k = 0.5 * clamp(gex * 9.0 - 0.1, 0.0, 1.0); }
+    default: {}
+  }
+  s *= k;
+  if (s < 0.01) { return 1.0; }
+  let u = clamp(gust_band(P, max(12.0 * fw, 0.012 * dist)), -2.5, 2.5);
+  let wd = gust_dir();
+  let ph = vec2f(dot(P, G.east.xyz), dot(P, G.north.xyz));
+  let look = dot(normalize(ph + vec2f(1e-3, 0.0)), wd);
+  // Seen from above the stalks pressed over all look a little paler; low
+  // over the field it depends on which way they lean.
+  let graze = 1.0 - abs(dot(P, G.up.xyz)) / max(dist, 1e-3);
+  let face = mix(0.6, 0.45 + 0.55 * look, graze);
+  var f = (0.045 + 0.065 * graze) * u * face;
+  // The honami near by, only where the pixels are small enough to show them.
+  let hk = 1.0 - smoothstep(0.12, 0.5, fw);
+  if (near && hk > 0.0) {
+    let ww = vec2f(dot(ph, wd), dot(ph, vec2f(-wd.y, wd.x))) + G.gust[2].xy;
+    let hn = textureSampleLevel(t_wave, s_repeat, ww / vec2f(16.0, 64.0), max(log2(fw * 256.0 / 16.0), 0.0)).a;
+    f += 0.07 * (hn - 0.5) * 2.0 * hk * face * (0.3 + 0.7 * smoothstep(-1.0, 1.5, u));
+  }
+  return 1.0 + s * f;
+}
+
 // ------------------------------------------------------------ material samples
 // c: colour relative to the layer's mean, h: height 0..1, hm: metres,
 // n: world-space normal tilt, cav: cavity.
@@ -673,10 +972,11 @@ struct TopOut { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @locatio
   return vec4f(0.0, in.h, 0.0, 0.0);
 }
 // Where any ground was drawn at all, into the red channel of the shore mask
-// (shore.rs): land there is ground without our water on it.
+// (shore.rs): land there is ground without our water on it. The blue channel
+// takes its height, for how steep the coast is (shore.wgsl `cliff`).
 @fragment fn fs_cover(in: TopOut) -> @location(0) vec4f {
   if (in.skirt > 0.5) { discard; }
-  return vec4f(1.0, 0.0, 0.0, 0.0);
+  return vec4f(1.0, 0.0, in.h, 0.0);
 }
 
 @vertex fn vs(@location(0) pos: vec3f, @location(1) depth: f32, @location(2) nrm: vec3f, @location(3) skirt: f32, @location(4) uv: vec2f) -> VOut {
@@ -904,6 +1204,10 @@ fn city_glow(gq: vec2f, dens: f32, dcx: vec2f, dcy: vec2f, upn: vec3f) -> vec3f 
   if (t > 0.0) { col += glow_dots(gq, dens, J, u32(l0) + 1u) * t; }
   // A quarter of it as the warm light spilt on streets and walls between the points.
   col = col * 0.75 + vec3f(1.0, 0.62, 0.34) * dens * 0.25;
+  // The windows' share of it follows people's day (common.wgsl `life_home`),
+  // the street lamps' does not.
+  let home = life_home(0.0);
+  col *= 0.55 + 0.45 * min(home.x + 0.5 * home.y, 1.4);
   // From orbit (the start screen's globe) a pixel spans whole towns: their
   // average, as smooth as the Black Marble itself.
   let gk = globe_k();
@@ -929,7 +1233,7 @@ fn fs_inner(in: VOut, check_photo: bool) -> GOut {
     let m = textureSampleGrad(t_mask, s_clamp, in.uv, duvx, duvy);
     if (m.r > 0.5) {
       let shore = smoothstep(0.5, 1.0, textureSampleLevel(t_mask, s_clamp, in.uv, 3.0).r);
-      let wclass = round(m.g * 255.0 / 80.0);
+      let wclass = water_class(m.g);
       // Bathymetry is coarse (and missing in bays): never shallower than a plausible shore profile.
       let profile = 0.35 + shore * shore * select(select(9.0, 3.5, wclass > 2.5), 14.0, wclass < 1.5);
       var depth = max(mix(min(in.depth, 1.2), in.depth, shore), profile);
@@ -1039,6 +1343,8 @@ fn fs_inner(in: VOut, check_photo: bool) -> GOut {
     albedo = mix(img, c, fade);
     N = normalize(N + nd * fade);
   }
+  let farm = farm_year(in.uv, season_ground(albedo), in.P, wc, fw);
+  albedo = farm.c * gust_ground(in.P, in.uv, img, dist, fw, true, farm.stand);
   // Snow lying on the ground (snow.rs): from the height above the snow line,
   // the slope and the way the ground faces, broken by noise into tongues and
   // bare patches near the line. Water returned above; roads and runways are
@@ -1058,16 +1364,15 @@ fn fs_inner(in: VOut, check_photo: bool) -> GOut {
         ks = clamp(ks + (s3 - 0.5) * 2.0 * min(ks, 1.0 - ks), 0.0, 1.0);
         // The class from the nearest texel: filtered, the packed bits blend into
         // other classes along every boundary.
-        let mdim = vec2f(textureDimensions(t_mask, 0));
-        let mt = textureLoad(t_mask, vec2i(clamp(floor(in.uv * mdim), vec2f(0.0), mdim - 1.0)), 0);
-        let cls = u32(round(mt.b * 255.0)) & 15u;
+        // (blended between the class texels, not read nearest: no blocks)
+        let cw = class_mix(in.uv);
         // Towns and roads in the photo are partly cleared; in woods the snow on
         // the ground shows between dark trunks and crowns.
-        ks *= select(1.0, 0.85, cls == GC_PAVED);
+        ks *= 1.0 - 0.15 * cw.y;
         // Bare rock in the photo is mostly steep or windswept: it keeps some showing.
-        ks *= select(1.0, 0.8, cls == GC_ROCK);
+        ks *= 1.0 - 0.2 * cw.z;
         var sc = SNOW_ALBEDO * (0.93 + 0.14 * s3);
-        if (cls == GC_WOOD) { sc = mix(img, sc, 0.45); }
+        sc = mix(sc, mix(img, sc, 0.45), cw.x);
         // Dynamic tracks and crash trails carved into the snow (snowtrack.rs):
         // scrape snow away to reveal the ground underneath, compact what remains,
         // pile snow into raised berms along the rims, and bend the normal so the
@@ -1137,7 +1442,12 @@ fn fs_inner(in: VOut, check_photo: bool) -> GOut {
       albedo = mix(albedo, soil, clamp(abs(cr.w) * 1.6 + length(cr.xyz) * 1.5, 0.0, 1.0));
     }
   }
-  var c = shade(in.P, N, albedo);
+  // (shade() unrolled: the frost wants the shadow before the colour is lit)
+  let l = light_at(in.P);
+  var sh = 1.0;
+  if (dot(N, G.sun_dir.xyz) > 0.0 && (l.sun.x + l.sun.y + l.sun.z) > 0.0) { sh = shadow_at(in.P, N); }
+  if (frost_on()) { albedo = frost_ground(albedo, wc0, fw, frost_lit(N, sh)); }
+  var c = shade_lit(in.P, N, albedo, l, sh);
   if (night_at(upn) > 0.0) {
     let lights = textureSampleGrad(t_lights, s_clamp, in.uv, duvx, duvy).r;
     if (lights >= 0.004) {
@@ -1157,6 +1467,7 @@ fn fs_inner(in: VOut, check_photo: bool) -> GOut {
 // Distant tiles completely beyond det_far and outside the 3D tiles zone: no
 // close-up detail, POM, or hex-tiling code -> tiny register count and high GPU occupancy.
 @fragment fn fs_far(in: VOut) -> GOut {
+  let fwp = max(length(dpdx(in.P)), length(dpdy(in.P)));
   let duvx = dpdx(in.uv);
   let duvy = dpdy(in.uv);
   let img = textureSample(t_img, s_aniso, in.uv).rgb;
@@ -1165,13 +1476,14 @@ fn fs_inner(in: VOut, check_photo: bool) -> GOut {
     let m = textureSampleGrad(t_mask, s_clamp, in.uv, duvx, duvy);
     if (m.r > 0.5) {
       let shore = smoothstep(0.5, 1.0, textureSampleLevel(t_mask, s_clamp, in.uv, 3.0).r);
-      let wclass = round(m.g * 255.0 / 80.0);
+      let wclass = water_class(m.g);
       let profile = 0.35 + shore * shore * select(select(9.0, 3.5, wclass > 2.5), 14.0, wclass < 1.5);
       var depth = max(mix(min(in.depth, 1.2), in.depth, shore), profile);
       return GOut(vec4f(img, 1.0), vec4f(max(depth, 0.15), wclass, shore, 1.0), 0.0);
     }
   }
-  var albedo = img;
+  let farm = farm_year(in.uv, season_ground(img), in.P, wave_coord(in.P), fwp);
+  var albedo = farm.c * gust_ground(in.P, in.uv, img, length(in.P), fwp, false, farm.stand);
   let pp = in.P - G.planet.xyz;
   let pr = length(pp);
   let upn = pp / pr;
@@ -1190,13 +1502,10 @@ fn fs_inner(in: VOut, check_photo: bool) -> GOut {
       if (ks > 0.0) {
         let s3 = snow_noise(wc0 - 133.0, 47.0, fw);
         ks = clamp(ks + (s3 - 0.5) * 2.0 * min(ks, 1.0 - ks), 0.0, 1.0);
-        let mdim = vec2f(textureDimensions(t_mask, 0));
-        let mt = textureLoad(t_mask, vec2i(clamp(floor(in.uv * mdim), vec2f(0.0), mdim - 1.0)), 0);
-        let cls = u32(round(mt.b * 255.0)) & 15u;
-        ks *= select(1.0, 0.85, cls == GC_PAVED);
-        ks *= select(1.0, 0.8, cls == GC_ROCK);
+        let cw = class_mix(in.uv);
+        ks *= (1.0 - 0.15 * cw.y) * (1.0 - 0.2 * cw.z);
         var sc = SNOW_ALBEDO * (0.93 + 0.14 * s3);
-        if (cls == GC_WOOD) { sc = mix(img, sc, 0.45); }
+        sc = mix(sc, mix(img, sc, 0.45), cw.x);
         var tr_ao = 1.0;
         let dist = length(in.P);
         if (ks > 0.005 && dist < 1400.0) {
@@ -1261,6 +1570,10 @@ fn fs_inner(in: VOut, check_photo: bool) -> GOut {
     if ((smask & 1u) != 0u) { sh *= shadow_world(in.P, N); }
     if ((smask & 2u) != 0u) { sh *= plane_shadow(in.P, N); }
   }
+  if (frost_on()) {
+    let wc0 = wave_coord(in.P);
+    albedo = frost_ground(albedo, wc0, max(length(dpdx(wc0)), length(dpdy(wc0))), frost_lit(N, sh));
+  }
   var c = shade_lit(in.P, N, albedo, l, sh);
   if (night_at(upn) > 0.0) {
     let lights = textureSampleGrad(t_lights, s_clamp, in.uv, duvx, duvy).r;
@@ -1280,7 +1593,7 @@ fn fs_inner(in: VOut, check_photo: bool) -> GOut {
   let img = textureSample(t_img, s_aniso, in.uv).rgb;
   let m = textureSample(t_mask, s_clamp, in.uv);
   let shore = smoothstep(0.5, 1.0, textureSampleLevel(t_mask, s_clamp, in.uv, 3.0).r);
-  let wclass = round(m.g * 255.0 / 80.0);
+  let wclass = water_class(m.g);
   let profile = 0.35 + shore * shore * select(select(9.0, 3.5, wclass > 2.5), 14.0, wclass < 1.5);
   let depth = max(mix(min(in.depth, 1.2), in.depth, shore), profile);
   return GOut(vec4f(img, 1.0), vec4f(max(depth, 0.15), wclass, shore, 1.0), 0.0);

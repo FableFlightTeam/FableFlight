@@ -46,7 +46,22 @@ struct COut {
   @location(8) air_l: vec3f,
   // trail tangent (for 3D volumetric sun-shadow offset)
   @location(9) tan_v: vec3f,
+  // light coming up from what lies below: the cloud deck, or the ground
+  @location(10) up_c: vec3f,
 };
+
+// Share of the sunlight (and skylight) falling on what lies below a contrail
+// at `alt` that comes back up: a cloud deck under it (stratocumulus and
+// cumulus tops ~0.6-0.75) over the ground's ~0.12. Ice crystals scatter
+// strongly forward, so seen from above a trail is lit mostly by this light
+// passing up through it, and over a bright deck it shines instead of greying it.
+fn contrail_albedo_below(alt: f32) -> f32 {
+  var a = 0.12;
+  let top = G.cloud.y + G.cloud.z * 0.6;
+  if (alt > top) { a = mix(a, 0.68, clamp(G.cloud.x, 0.0, 1.0)); }
+  if (alt > G.alto.y + 200.0) { a = mix(a, 0.55, clamp(G.alto.x, 0.0, 1.0) * 0.8); }
+  return a;
+}
 
 // Generous quad headroom so dramatic billowing puffs & lobes never clip on straight borders.
 const QUAD_PAD = 1.75;
@@ -170,6 +185,8 @@ fn mix_node(a: ContrailNode, b: ContrailNode, t: f32) -> ContrailNode {
   let sky_up = sky_lut(upn);
   let sky_dir = sky_lut(P / dist);
   out.amb_c = sky_up * 0.44 + ms_lut(alt, mu) * G.sun_dir.w * 0.08 + airglow * 1.15 + moon_c * 0.35;
+  let below = max(G.cloud.y + G.cloud.z, 0.0);
+  out.up_c = contrail_albedo_below(alt) * (sun_trans(min(below, alt), mu) * G.sun_dir.w * max(mu, 0.0) + sky_up * 0.9 + moon_c * 0.3);
 
   let h_mid = 0.5 * (max(G.up.w, 0.0) + max(alt, 0.0));
   let ext = atm_ext(atm_density(h_mid));
@@ -287,7 +304,9 @@ fn contrail_density_at(
   let px_w = in.uv.w;
   let k_age = in.props.y;
   let supersat = in.props.z;
-  let seed = in.props.w;
+  // (A negative seed: dust off a field, harvest.rs; earth coloured.)
+  let dust = in.props.w < 0.0;
+  let seed = abs(in.props.w);
   let shear_proj = in.sh.x;
   let stretch = in.sh.y;
   let slant = in.sh.w;
@@ -343,8 +362,13 @@ fn contrail_density_at(
   let sky_fac = 0.74 + 0.26 * max(dot(N, G.up.xyz), -0.4);
 
   let L_sun = in.sun_c * (ms * 1.25 * powder + silver * 0.35);
+  // Light from below, coming up through the trail: forward-peaked toward an
+  // eye above it (a diffuse source, so a gentler peak than the sun's).
+  let cs_up = dot(rd, -G.up.xyz);
+  let ph_up = c_hg(cs_up, 0.55) * 0.75 + 0.05;
+  let L_up = in.up_c * ph_up * exp(-dens_in * d_val * 0.35);
   let L_amb = in.amb_c * sky_fac * (0.68 + 0.32 * exp(-od_sun * 0.45));
-  let L_local = (L_sun + L_amb) * vec3f(0.95, 0.97, 1.0);
+  let L_local = (L_sun + L_amb + L_up) * select(vec3f(0.95, 0.97, 1.0), vec3f(0.62, 0.52, 0.38), dust);
 
   let L_final = L_local * in.air_t + in.air_l;
 

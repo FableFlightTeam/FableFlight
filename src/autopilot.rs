@@ -22,6 +22,8 @@ pub enum Lat {
     Hdg,
     Nav,
     Apr,
+    /// follows the flight plan.
+    Gps,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +59,8 @@ pub struct Autopilot {
     pub spd: f64,
     /// the pitch held in PIT (rad)
     pitch_hold: f64,
+    /// gps track from the plan.
+    pub gps_trk: Option<f64>,
     /// NAV/APR: the course is captured (else HDG flies until it is)
     pub nav_cap: bool,
     /// APR: the glide slope is captured
@@ -68,6 +72,9 @@ pub struct Autopilot {
     /// low-speed protection is lowering the nose, high-speed raising it
     pub slow: bool,
     pub fast: bool,
+    /// what it asked for last step: the pitch and the bank (rad), for the
+    /// flight director bars the displays show
+    pub fd: [f64; 2],
     /// integrators: angle of attack the pitch carries, crosswind correction, pitch trim, power
     i_aoa: f64,
     i_xw: f64,
@@ -77,7 +84,7 @@ pub struct Autopilot {
 
 impl Default for Autopilot {
     fn default() -> Self {
-        Autopilot { on: false, lat: Lat::Roll, vert: Vert::Pitch, hdg: 0.0, alt: 0.0, vs: 0.0, at: false, spd: 0.0, pitch_hold: 0.0, nav_cap: false, gs_cap: false, alt_cap: false, alt_hold: 0.0, slow: false, fast: false, i_aoa: 0.0, i_xw: 0.0, i_pitch: 0.0, i_thr: 0.0 }
+        Autopilot { on: false, lat: Lat::Roll, vert: Vert::Pitch, hdg: 0.0, alt: 0.0, vs: 0.0, at: false, spd: 0.0, pitch_hold: 0.0, gps_trk: None, nav_cap: false, gs_cap: false, alt_cap: false, alt_hold: 0.0, slow: false, fast: false, fd: [0.0; 2], i_aoa: 0.0, i_xw: 0.0, i_pitch: 0.0, i_thr: 0.0 }
     }
 }
 
@@ -143,6 +150,12 @@ const VS_ALT: f64 = 7.5;
 /// Glide slope angle (degrees).
 const GS_DEG: f64 = 3.0;
 
+/// the vertical speed a level change flies at (m/s): 1800 fpm for a jet,
+/// 600 for a light single, about what each manages in a cruise climb.
+pub fn level_rate(spec: &crate::aircraft::Spec) -> f64 {
+    (if spec.is_jet() { 1800.0 } else { 600.0 }) / 196.85
+}
+
 impl Autopilot {
     /// Engages it in ROL and PIT (or keeps the modes chosen beforehand),
     /// taking up the heading, altitude and speed of the moment where unset.
@@ -160,6 +173,18 @@ impl Autopilot {
         if self.spd <= 0.0 {
             self.spd = s.ias;
         }
+    }
+
+    /// the altitude ALT holds (m).
+    pub fn holding(&self) -> f64 {
+        self.alt_hold
+    }
+
+    /// to the preselected altitude at a vertical speed, capturing it (VS, ALT armed).
+    pub fn level_change(&mut self, s: &State, rate: f64) {
+        self.vert = Vert::Vs;
+        self.alt_cap = false;
+        self.vs = if self.alt > s.alt { rate.abs() } else { -rate.abs() };
     }
 
     pub fn disengage(&mut self) {
@@ -233,6 +258,14 @@ impl Autopilot {
         match self.lat {
             Lat::Roll => {}
             Lat::Hdg => want_hdg = Some(self.hdg),
+            // flies a ground track like nav.
+            Lat::Gps => match self.gps_trk {
+                Some(trk) => {
+                    want_hdg = Some(s.hdg + wrap(trk - s.trk));
+                    bank_max = BANK_NAV;
+                }
+                None => want_hdg = Some(self.hdg),
+            },
             Lat::Nav | Lat::Apr => {
                 match course_nav {
                     Some((course, cdi, ils)) if self.lat == Lat::Nav || ils => {
@@ -251,12 +284,19 @@ impl Autopilot {
                             want_hdg = Some(s.hdg + wrap(want_trk - s.trk));
                             bank_max = BANK_NAV;
                         } else {
-                            want_hdg = Some(self.hdg);
+                            // armed: the flight plan's track while there is one, else the bug.
+                            want_hdg = Some(match self.gps_trk {
+                                Some(trk) => s.hdg + wrap(trk - s.trk),
+                                None => self.hdg,
+                            });
                         }
                     }
                     _ => {
                         self.nav_cap = false;
-                        want_hdg = Some(self.hdg);
+                        want_hdg = Some(match self.gps_trk {
+                            Some(trk) => s.hdg + wrap(trk - s.trk),
+                            None => self.hdg,
+                        });
                     }
                 }
             }
@@ -329,11 +369,24 @@ impl Autopilot {
             // (and keeps its learned angle of attack from winding up)
             self.i_aoa = self.i_aoa.min(s.pitch - (s.vs / s.tas.max(15.0)).atan());
         }
+        self.fd = [pitch_want, bank_want];
         let e = pitch_want - s.pitch;
-        self.i_pitch = (self.i_pitch + e * 1.5 / q * dt).clamp(-0.6, 0.6);
-        // (A banked aircraft needs more pull for the same pitch.)
-        let turn = (1.0 / s.bank.cos().max(0.5) - 1.0) * 0.6;
-        let pitch = ((e * 4.0 - s.pitch_rate * 1.5) / q + self.i_pitch + turn).clamp(-1.0, 1.0);
+        let g_law = p.airframe.as_deref().is_some_and(|af| af.rig.fcs.g_law) && p.spec.fbw_g > 1.0;
+        let pitch = if g_law {
+            // Through a fly-by-wire that flies the stick as load factor: ask
+            // it for the pull that turns the nose at the rate wanted (and,
+            // banked, for what holds the turn level), whatever the speed.
+            let level = s.pitch.cos() * s.bank.cos();
+            self.i_pitch = (self.i_pitch + e * 0.5 * dt).clamp(-0.3, 0.3);
+            let n = 1.0 / s.bank.cos().max(0.5) + s.tas.max(30.0) / 9.81 * (e * 0.6) + self.i_pitch;
+            let span = if n >= level { p.spec.fbw_g - level } else { level + 0.4 * p.spec.fbw_g };
+            ((n - level) / span.max(0.5)).clamp(-1.0, 1.0)
+        } else {
+            self.i_pitch = (self.i_pitch + e * 1.5 / q * dt).clamp(-0.6, 0.6);
+            // (A banked aircraft needs more pull for the same pitch.)
+            let turn = (1.0 / s.bank.cos().max(0.5) - 1.0) * 0.6;
+            ((e * 4.0 - s.pitch_rate * 1.5) / q + self.i_pitch + turn).clamp(-1.0, 1.0)
+        };
 
         // ---- autothrottle
         let throttle_set = self.at.then(|| {
@@ -355,8 +408,14 @@ impl Autopilot {
             Lat::Hdg => format!("HDG {:03.0}", self.hdg.rem_euclid(360.0)),
             Lat::Nav if self.nav_cap => "NAV".into(),
             Lat::Apr if self.nav_cap => "LOC".into(),
+            Lat::Nav | Lat::Apr if self.gps_trk.is_some() => "GPS".into(),
             Lat::Nav | Lat::Apr => format!("HDG {:03.0}", self.hdg.rem_euclid(360.0)),
+            Lat::Gps if self.gps_trk.is_some() => "GPS".into(),
+            Lat::Gps => format!("HDG {:03.0}", self.hdg.rem_euclid(360.0)),
         });
+        if self.lat == Lat::Gps && self.gps_trk.is_none() {
+            armed.push("GPS".into());
+        }
         if matches!(self.lat, Lat::Nav | Lat::Apr) && !self.nav_cap {
             armed.push(if self.lat == Lat::Nav { "NAV" } else { "LOC" }.into());
         }
@@ -513,6 +572,26 @@ mod tests {
             assert_eq!(ap.vert, Vert::Alt, "{}: never captured ({:.0} m)", spec.name, s.alt);
             assert!((s.alt - 1600.0).abs() * 3.28 < 50.0, "{}: {:.0} ft", spec.name, s.alt * 3.28);
             assert!(over * 3.28 < 120.0, "{}: overshot by {:.0} ft", spec.name, over * 3.28);
+        }
+    }
+
+    /// a new altitude on the knob: up and back down at the type's level change rate, captured both ways.
+    #[test]
+    fn level_change_up_and_down() {
+        let w = flat();
+        for spec in planes() {
+            let (mut p, mut ap) = cruising(spec, 1200.0);
+            for target in [1800.0, 1200.0] {
+                ap.alt = target;
+                let s = State::of(&p);
+                ap.level_change(&s, level_rate(spec));
+                fly(&mut p, &mut ap, &w, 420.0, None, 0.0, |_, ap, _| ap.vert == Vert::Alt).unwrap_or_else(|e| panic!("{}: let go ({e:?})", spec.name));
+                fly(&mut p, &mut ap, &w, 20.0, None, 0.0, |_, _, _| false).unwrap();
+                let s = State::of(&p);
+                println!("{:16} to {:.0} ft: {:.0} ft {:?}", spec.name, target * 3.28, s.alt * 3.28, ap.vert);
+                assert_eq!(ap.vert, Vert::Alt, "{}: never captured {:.0} ft", spec.name, target * 3.28);
+                assert!((s.alt - target).abs() * 3.28 < 60.0, "{}: {:.0} ft for {:.0}", spec.name, s.alt * 3.28, target * 3.28);
+            }
         }
     }
 

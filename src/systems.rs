@@ -56,6 +56,13 @@ impl Failures {
 
 pub struct Electrics {
     pub master: bool,
+    /// An airliner's electrics (the A350's): its engine-driven generators
+    /// carry the buses whatever the battery switches say, so the master off
+    /// with the engines running leaves the flight deck powered. (A light
+    /// aircraft's master also switches its alternator's field: off is off.)
+    pub gen_bus: bool,
+    /// The generators are carrying the buses this step (`gen_bus` only).
+    pub gens: bool,
     /// battery charge, 0..1
     pub charge: f64,
     /// bus voltage, and the battery's current (A; + charging, - discharging)
@@ -70,7 +77,7 @@ pub struct Systems {
 
 impl Default for Systems {
     fn default() -> Self {
-        Systems { elec: Electrics { master: true, charge: 0.95, volts: 28.0, amps: 0.0 }, fail: Failures::default() }
+        Systems { elec: Electrics { master: true, gen_bus: false, gens: false, charge: 0.95, volts: 28.0, amps: 0.0 }, fail: Failures::default() }
     }
 }
 
@@ -79,9 +86,10 @@ const BATTERY_AH: f64 = 24.0;
 const ALTERNATOR_A: f64 = 60.0;
 
 impl Systems {
-    /// Power on the bus: the master on and enough volts to run things.
+    /// Power on the bus: the master on (or an airliner's generators running)
+    /// and enough volts to run things.
     pub fn powered(&self) -> bool {
-        self.elec.master && self.elec.volts > 18.0
+        (self.elec.master || self.elec.gens) && self.elec.volts > 18.0
     }
 
     /// One step. `charging`: the engine turning the alternator fast enough;
@@ -91,9 +99,11 @@ impl Systems {
         if self.fail.battery {
             e.charge = 0.0;
         }
+        e.gens = e.gen_bus && charging && !self.fail.alternator;
         if !e.master {
-            // Everything off: the battery just sits.
-            (e.volts, e.amps) = (0.0, 0.0);
+            // The battery switched off: it just sits. Everything else is off
+            // too, unless an airliner's generators carry the buses.
+            (e.volts, e.amps) = (if e.gens { 28.0 } else { 0.0 }, 0.0);
             return;
         }
         let load = 5.0 + if lights { 4.0 } else { 0.0 } + if starter { 120.0 } else { 0.0 };
@@ -120,6 +130,26 @@ impl Systems {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn airliner_generators_carry_the_buses() {
+        // A light aircraft: the master off is everything off, engine or not.
+        let mut s = Systems::default();
+        s.elec.master = false;
+        s.update(1.0, true, false, true);
+        assert!(!s.powered());
+        // An airliner: with its engines' generators running the buses stay
+        // powered whatever the battery switches say; with the engines
+        // stopped (or the generators failed), not.
+        s.elec.gen_bus = true;
+        s.update(1.0, true, false, true);
+        assert!(s.powered() && s.elec.volts == 28.0);
+        s.update(1.0, false, false, true);
+        assert!(!s.powered());
+        s.fail.alternator = true;
+        s.update(1.0, true, false, true);
+        assert!(!s.powered());
+    }
 
     #[test]
     fn battery_and_alternator() {

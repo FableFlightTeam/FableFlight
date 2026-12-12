@@ -59,6 +59,27 @@ pub const RC_TRACK: u8 = 7;
 pub const RC_PATH: u8 = 8;
 pub const RC_RAIL: u8 = 9;
 
+// Rail lines (RC_RAIL): what runs on them (`sub & 7`), and for a service
+// track (`sub >> 3`) which kind (OpenMapTiles `transportation` classes
+// `rail` and `transit`, their `subclass` and `service`).
+pub const RS_RAIL: u8 = 0;
+pub const RS_NARROW: u8 = 1;
+/// preserved (heritage) lines
+pub const RS_HERITAGE: u8 = 2;
+pub const RS_LIGHT: u8 = 3;
+pub const RS_SUBWAY: u8 = 4;
+pub const RS_TRAM: u8 = 5;
+/// funiculars and the like: drawn, but nothing runs on them
+pub const RS_OTHER: u8 = 6;
+pub const RSV_YARD: u8 = 1;
+pub const RSV_SIDING: u8 = 2;
+pub const RSV_SPUR: u8 = 3;
+pub const RSV_CROSSOVER: u8 = 4;
+/// Light rail, metro and tram lines (not part of the railway's own network).
+pub fn rail_transit(sub: u8) -> bool {
+    matches!(sub & 7, RS_LIGHT | RS_SUBWAY | RS_TRAM)
+}
+
 pub struct RoadLine {
     pub pts: Vec<[f32; 2]>,
     pub class: u8,
@@ -185,6 +206,91 @@ impl<T> Lru<T> {
     }
 }
 
+fn water(l: mvt::Layer, out: &mut Vec<(u8, Vec<Vec<[f32; 2]>>)>) {
+    for f in l.features {
+        if f.kind != 3 {
+            continue;
+        }
+        let class = match f.props.get("class").and_then(|v| v.str()) {
+            Some("ocean") => 1,
+            Some("river") => 3,
+            _ => 2,
+        };
+        out.push((class, f.rings));
+    }
+}
+
+/// The road and rail lines of a vector tile's `transportation` layer, scaled
+/// to `extent` (VecTile::roads).
+fn transportation(l: mvt::Layer, extent: f32, out: &mut Vec<RoadLine>) {
+    let k = extent / l.extent;
+    for f in l.features {
+        if f.kind != 2 {
+            continue;
+        }
+        let st = |k: &str| f.props.get(k).and_then(|v| v.str());
+        let sub = st("subclass").unwrap_or("");
+        let (class, sub) = match st("class").unwrap_or("") {
+            "motorway" => (RC_MOTORWAY, 0),
+            "trunk" => (RC_TRUNK, 0),
+            "primary" => (RC_PRIMARY, 0),
+            "secondary" => (RC_SECONDARY, 0),
+            "tertiary" => (RC_TERTIARY, 0),
+            "minor" | "raceway" => (RC_MINOR, 0),
+            "service" | "busway" => (RC_SERVICE, st("service").is_some() as u8),
+            "track" => (RC_TRACK, 0),
+            "path" => match sub {
+                "platform" | "corridor" | "steps" => continue,
+                "pedestrian" => (RC_PATH, 1),
+                _ => (RC_PATH, 0),
+            },
+            "rail" | "transit" => {
+                let kind = match sub {
+                    "rail" => RS_RAIL,
+                    "narrow_gauge" => RS_NARROW,
+                    "preserved" => RS_HERITAGE,
+                    "light_rail" => RS_LIGHT,
+                    "subway" => RS_SUBWAY,
+                    "tram" => RS_TRAM,
+                    // (monorails are not drawn; funiculars and the like
+                    // are, but no trains of ours run on them)
+                    _ if st("class") == Some("transit") => continue,
+                    _ => RS_OTHER,
+                };
+                let service = match st("service") {
+                    Some("yard") => RSV_YARD,
+                    Some("siding") => RSV_SIDING,
+                    Some("spur") => RSV_SPUR,
+                    Some("crossover") => RSV_CROSSOVER,
+                    _ => 0,
+                };
+                (RC_RAIL, kind | service << 3)
+            }
+            _ => continue,
+        };
+        let brunnel = match st("brunnel") {
+            Some("bridge") => 1,
+            Some("tunnel") => 2,
+            _ => 0,
+        };
+        let num = |k: &str| f.props.get(k).and_then(|v| v.num()).unwrap_or(0.0);
+        let (oneway, ramp, layer) = (num("oneway") != 0.0, num("ramp") != 0.0, num("layer") as i8);
+        let rev = num("oneway") < 0.0;
+        for mut pts in f.rings {
+            if pts.len() < 2 {
+                continue;
+            }
+            for p in pts.iter_mut() {
+                *p = [p[0] * k, p[1] * k];
+            }
+            if rev {
+                pts.reverse();
+            }
+            out.push(RoadLine { pts, class, brunnel, oneway, ramp, layer, sub });
+        }
+    }
+}
+
 pub struct Sources {
     pub fetch: Fetcher,
     elev: Mutex<Lru<ElevTile>>,
@@ -257,6 +363,11 @@ impl Sources {
         Ok(mvt::decode(&self.vector_bytes(id)?, &["water", "landcover", "landuse", "transportation", "place"]))
     }
 
+    /// Any layers of a vector tile (boats.rs: water, ferries, harbours).
+    pub fn vector_layers(&self, id: TileId, want: &[&str]) -> Result<HashMap<String, mvt::Layer>> {
+        Ok(mvt::decode(&self.vector_bytes(id)?, want))
+    }
+
     fn vector_bytes(&self, id: TileId) -> Result<Vec<u8>> {
         let key = format!("vec/{}/{}/{}.pbf", id.z, id.x, id.y);
         let data = match std::fs::read(self.fetch.root.join(&key)) {
@@ -269,6 +380,25 @@ impl Sources {
         Ok(data)
     }
 
+    /// A vector tile's water and road and rail lines only, as `vector` has
+    /// them (the rest left empty), decoded afresh and not cached (trains.rs
+    /// reads many tiles round the camera, and would push the scenery's out of
+    /// the cache). Its buildings are not read, so it does not count as urban.
+    /// With its `poi` layer as it comes (the railway stations).
+    pub fn vector_lines(&self, id: TileId) -> Result<(VecTile, Option<mvt::Layer>)> {
+        let data = self.vector_bytes(id)?;
+        let mut layers = mvt::decode(&data, &["water", "transportation", "poi"]);
+        let mut vt = VecTile { extent: 4096.0, ..Default::default() };
+        if let Some(l) = layers.remove("water") {
+            vt.extent = l.extent;
+            water(l, &mut vt.water);
+        }
+        if let Some(l) = layers.remove("transportation") {
+            transportation(l, vt.extent, &mut vt.roads);
+        }
+        Ok((vt, layers.remove("poi")))
+    }
+
     pub fn vector(&self, id: TileId) -> Result<Arc<VecTile>> {
         if let Some(t) = self.vec.lock().get(id) {
             return Ok(t);
@@ -278,17 +408,7 @@ impl Sources {
         let mut vt = VecTile { extent: 4096.0, ..Default::default() };
         if let Some(l) = layers.remove("water") {
             vt.extent = l.extent;
-            for f in l.features {
-                if f.kind != 3 {
-                    continue;
-                }
-                let class = match f.props.get("class").and_then(|v| v.str()) {
-                    Some("ocean") => 1,
-                    Some("river") => 3,
-                    _ => 2,
-                };
-                vt.water.push((class, f.rings));
-            }
+            water(l, &mut vt.water);
         }
         if let Some(l) = layers.remove("building") {
             vt.extent = l.extent;
@@ -318,53 +438,21 @@ impl Sources {
                     vt.buildings.push(BuildingPoly { rings: cur, height, min_height, colour });
                 }
             }
+            // A lighthouse's own outline is drawn as its tower (lighthouses.rs), not as a block.
+            let towers = crate::lighthouses::in_tile(id, vt.extent);
+            if !towers.is_empty() {
+                let unit_m = (id.width_m() / vt.extent as f64) as f32;
+                vt.buildings.retain(|b| !towers.iter().any(|p| mvt::signed_area(&b.rings[0]).abs() * unit_m * unit_m < 600.0 && crate::buildings::point_in_ring(*p, &b.rings[0])));
+            }
+            // So is a chimney stack's or a natural-draught cooling tower's (smoke.rs).
+            let stacks = crate::smoke::in_tile(id, vt.extent);
+            if !stacks.is_empty() {
+                let unit_m = (id.width_m() / vt.extent as f64) as f32;
+                vt.buildings.retain(|b| !stacks.iter().any(|(p, most)| mvt::signed_area(&b.rings[0]).abs() * unit_m * unit_m < *most && crate::buildings::point_in_ring(*p, &b.rings[0])));
+            }
         }
         if let Some(l) = layers.remove("transportation") {
-            let k = vt.extent / l.extent;
-            for f in l.features {
-                if f.kind != 2 {
-                    continue;
-                }
-                let st = |k: &str| f.props.get(k).and_then(|v| v.str());
-                let sub = st("subclass").unwrap_or("");
-                let (class, sub) = match st("class").unwrap_or("") {
-                    "motorway" => (RC_MOTORWAY, 0),
-                    "trunk" => (RC_TRUNK, 0),
-                    "primary" => (RC_PRIMARY, 0),
-                    "secondary" => (RC_SECONDARY, 0),
-                    "tertiary" => (RC_TERTIARY, 0),
-                    "minor" | "raceway" => (RC_MINOR, 0),
-                    "service" | "busway" => (RC_SERVICE, st("service").is_some() as u8),
-                    "track" => (RC_TRACK, 0),
-                    "path" => match sub {
-                        "platform" | "corridor" | "steps" => continue,
-                        "pedestrian" => (RC_PATH, 1),
-                        _ => (RC_PATH, 0),
-                    },
-                    "rail" => (RC_RAIL, 0),
-                    _ => continue,
-                };
-                let brunnel = match st("brunnel") {
-                    Some("bridge") => 1,
-                    Some("tunnel") => 2,
-                    _ => 0,
-                };
-                let num = |k: &str| f.props.get(k).and_then(|v| v.num()).unwrap_or(0.0);
-                let (oneway, ramp, layer) = (num("oneway") != 0.0, num("ramp") != 0.0, num("layer") as i8);
-                let rev = num("oneway") < 0.0;
-                for mut pts in f.rings {
-                    if pts.len() < 2 {
-                        continue;
-                    }
-                    for p in pts.iter_mut() {
-                        *p = [p[0] * k, p[1] * k];
-                    }
-                    if rev {
-                        pts.reverse();
-                    }
-                    vt.roads.push(RoadLine { pts, class, brunnel, oneway, ramp, layer, sub });
-                }
-            }
+            transportation(l, vt.extent, &mut vt.roads);
         }
         for (name, is_cover) in [("landcover", true), ("landuse", false)] {
             let Some(l) = layers.remove(name) else { continue };
@@ -773,6 +861,74 @@ pub fn mip_chain(mut data: Vec<u8>, mut size: usize, ch: usize) -> Vec<Vec<u8>> 
 
 /// Rasterise the water polygons covering `id` into an RG mask
 /// (R = coverage, G = water class * 80).
+/// Lake water in `mask` (a tile at (`ox`, `oy`), `scale` of data tile `did`)
+/// that joins the ocean, there or in the data tiles around, becomes ocean
+/// (coast.rs `harbours`).
+/// G of a harbour basin open to the sea: ocean to the code that rounds the
+/// class (G / 80), sheltered water to the shaders (common.wgsl `water_class`).
+const HARBOUR: u8 = 100;
+fn open_to_sea(src: &Sources, did: TileId, ox: f64, oy: f64, scale: f64, mask: &mut [u8]) {
+    let lake = |m: &[u8], i: usize| m[i * 4] > 127 && (m[i * 4 + 1] as f32 / 80.0).round() as u8 == 2;
+    if !(0..MASK * MASK).any(|i| lake(mask, i)) {
+        return;
+    }
+    // The water classes of the data tile and its eight neighbours.
+    let n = 3 * MASK;
+    let side = 1i64 << did.z;
+    let mut tiles = Vec::new();
+    for dy in -1i64..=1 {
+        for dx in -1i64..=1 {
+            let y = did.y as i64 + dy;
+            if !(0..side).contains(&y) {
+                continue;
+            }
+            let x = (did.x as i64 + dx).rem_euclid(side);
+            if let Ok(vt) = src.vector(TileId::new(did.z, x as u32, y as u32)) {
+                tiles.push(((dx + 1) as usize, (dy + 1) as usize, vt));
+            }
+        }
+    }
+    if !tiles.iter().any(|t| t.2.water.iter().any(|w| w.0 == 1)) {
+        return;
+    }
+    let mut cls = vec![0u8; n * n];
+    for (tx, ty, vt) in &tiles {
+        let w = water_mask(vt, 0.0, 0.0, 1.0);
+        for y in 0..MASK {
+            for x in 0..MASK {
+                let i = y * MASK + x;
+                if w[i * 2] > 127 {
+                    cls[(ty * MASK + y) * n + tx * MASK + x] = (w[i * 2 + 1] as f32 / 80.0).round() as u8;
+                }
+            }
+        }
+    }
+    let before = cls.clone();
+    if !crate::coast::harbours(&mut cls, n) {
+        return;
+    }
+    // Lake the flood reached.
+    let reached = |u: i64, v: i64| (0..n as i64).contains(&u) && (0..n as i64).contains(&v) && {
+        let j = v as usize * n + u as usize;
+        before[j] == 2 && cls[j] == 1
+    };
+    // Back onto the tile's own (possibly finer) mask: a lake texel on, or
+    // (where the grids disagree) beside, a reached cell.
+    for y in 0..MASK {
+        for x in 0..MASK {
+            let i = y * MASK + x;
+            if !lake(mask, i) {
+                continue;
+            }
+            let gx = ((ox + (x as f64 + 0.5) / MASK as f64 * scale) * MASK as f64) as i64 + MASK as i64;
+            let gy = ((oy + (y as f64 + 0.5) / MASK as f64 * scale) * MASK as f64) as i64 + MASK as i64;
+            if (-1..=1).any(|j| (-1..=1).any(|k| reached(gx + k, gy + j))) {
+                mask[i * 4 + 1] = HARBOUR;
+            }
+        }
+    }
+}
+
 fn water_mask(vt: &VecTile, ox: f64, oy: f64, scale: f64) -> Vec<u8> {
     const SS: usize = MASK * 2;
     let mut cls = vec![0u8; SS * SS];
@@ -984,7 +1140,7 @@ pub const GC_PITCH: u8 = 9;
 /// B = ground class | seed << 4, A = direction of the polygon's longest side
 /// (0..255 over 0..pi, from east toward north): crop rows and mowing stripes
 /// run along it.
-fn ground_mask(vt: &VecTile, ox: f64, oy: f64, scale: f64, tile_m: f64) -> Vec<u8> {
+pub(crate) fn ground_mask(vt: &VecTile, ox: f64, oy: f64, scale: f64, tile_m: f64) -> Vec<u8> {
     let water = water_mask(vt, ox, oy, scale);
     let mut out = vec![0u8; MASK * MASK * 4];
     for i in 0..MASK * MASK {
@@ -1055,7 +1211,7 @@ fn ground_mask(vt: &VecTile, ox: f64, oy: f64, scale: f64, tile_m: f64) -> Vec<u
     }
     // Road surface: no grass, crops or rock relief under the road ribbons.
     for r in &vt.roads {
-        if r.brunnel != 0 {
+        if r.brunnel != 0 || !crate::roads::rail_drawn(r) {
             continue;
         }
         let w_m = match r.class {
@@ -1123,7 +1279,15 @@ pub fn build_tile(src: &Sources, id: TileId) -> Result<TileData> {
         elev.as_ref().map(|t| t.sample(ox + u * sc, oy + v * sc)).unwrap_or(0.0)
     };
     let mask = match src.vector(did) {
-        Ok(vt) => ground_mask(&vt, ox, oy, sc, id.width_m()),
+        Ok(vt) => {
+            let mut m = ground_mask(&vt, ox, oy, sc, id.width_m());
+            // Harbour basins open to the sea are sea (coast.rs).
+            open_to_sea(src, did, ox, oy, sc, &mut m);
+            // The polygons and the photo rarely agree to the metre: move the
+            // water's edge to where the photo shows water (coast.rs).
+            crate::coast::fit(&mut m, img.as_raw(), img_size as usize, id.width_m() / MASK as f64);
+            m
+        }
         // No vector data: fall back to "below sea level is ocean".
         Err(_) => {
             let mut m = vec![0u8; MASK * MASK * 4];

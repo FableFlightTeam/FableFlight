@@ -1,36 +1,44 @@
 //! The SR-71A's two cockpits, one behind the other and each under its own
-//! small flat-paned canopy: narrow black offices of round dials. In front, the
-//! pilot's panel under a deep glare shield: the attitude director in the
-//! middle with the horizontal situation indicator below it, Mach and airspeed
-//! to the left, the fuel and altitude and vertical speed to the right, the
-//! engines' instruments in two columns on the far right (rpm, exhaust
-//! temperature, nozzle position, fuel flow), the warning lights, the inlet
-//! spikes' position and inlet temperature and the landing gear handle on the left, the drag
-//! chute's striped handle in the corner; the periscope's housing hangs from
-//! the windscreen's bow. Behind a leaning bulkhead, the reconnaissance systems
-//! officer's panel: a big viewsight scope under its hood, the map projector's
-//! screen, a few flight instruments and the sensors' panels; no stick.
+//! small flat-paned canopy: grey tubs with black panels full of round dials,
+//! 1960s instruments throughout (no head-up display, no screens up front).
+//! In front, the pilot's panel as the museum's 61-7976 has it (`front`): the
+//! flight director's sphere in the middle over the HSI, the Mach and airspeed
+//! indicator and the triple display indicator (KEAS, altitude, Mach on
+//! counters) to its left with the inlets' gauges (compressor inlet
+//! temperature and pressure, spikes, forward bypass doors) and their manual
+//! controls, the altimeter, clock and vertical speed to its right with the
+//! engines' instruments two by two; the side subpanels folded back with the
+//! landing gear handle on the left and the fuel quantity on the right; the
+//! angle of attack and the climb and dive indicators up on the windscreen's
+//! frame; the yellow drag chute handle top left. The stick, the throttle
+//! quadrant on the left console, the pedals and the switches the pilot works
+//! are this aircraft's own (`front`). The periscope's housing hangs from the
+//! windscreen's bow. Behind a leaning bulkhead, the reconnaissance systems
+//! officer's panel: a big viewsight scope under its hood, the map
+//! projector's screen, a few flight instruments and the sensors' panels; no
+//! stick (decorative).
 //!
-//! The seats, the stick, the throttles and the pedals are the Hornet's
-//! (`fa18::pit`), moved to where they sit here, as in the Phantom; so are the
-//! switches, knobs and plates the consoles are filled with. The dials are
-//! faces of plane.wgsl's `gauge`, from the instrument readings (the spikes'
-//! position and the compressor inlet temperature among them); the officer's
-//! scope and map projector show the Hornet's radar and map pages
-//! (pit18.wgsl). Everything here is body
-//! frame (+X right, +Y up, -Z forward): stations are the model's, moved
-//! forward to the centre of gravity (`st`, `row`).
+//! The ejection seats and the consoles' filler panels are the Hornet's
+//! (`fa18::pit`), moved to where they sit here. The dials are faces of
+//! plane.wgsl's `gauge`, from the instrument readings; the officer's scope
+//! and map projector show the Hornet's radar and map pages (pit18.wgsl).
+//! Everything here is body frame (+X right, +Y up, -Z forward): stations are
+//! the model's, moved forward to the centre of gravity (`st`, `row`).
 use crate::aircraft::Hotspot;
 use super::*;
 use crate::aircraft::b747::deck::{legend_mat, rect, screen_quad, sid, style, Face};
 use crate::aircraft::c172::cabin::gauge;
 use crate::aircraft::fa18::pit as hp;
-use glam::{Mat4, Quat, Vec2, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec2, Vec3};
+
+mod front;
 use hp::{screens, BEZEL, BLK, GLARE, GREEN_LENS, RED_LENS};
 
-// The tub is dark, not the Hornet's light grey: black panels in a black-grey structure.
-const GREY: Mat = mt(mat::SATIN, 0.046, 0.047, 0.051).pat(pat::PIT);
-const GREY_DK: Mat = mt(mat::SATIN, 0.026, 0.027, 0.030).pat(pat::PIT);
+// The tub, the consoles and the throttle quadrant are grey (photographs of
+// 61-7976 and the Commons cockpit views: a mid blue-grey, worn; dark gull grey
+// FS 36231 taken as its paint, an estimate), the panels black.
+const GREY: Mat = mt(mat::SATIN, 0.105, 0.112, 0.125).pat(pat::PIT);
+const GREY_DK: Mat = mt(mat::SATIN, 0.050, 0.053, 0.060).pat(pat::PIT);
 const HEADREST: Mat = mt(mat::FABRIC, 0.030, 0.031, 0.034);
 
 // ---------------------------------------------------------------- where things are
@@ -189,17 +197,20 @@ pub fn build(b: &mut Builder) {
 
     let mut p = Mesh::default();
     let f = panel_face();
-    panel(&mut p, &f, b);
+    front::panel(&mut p, &f, b);
     hood(&mut p);
+    front::apex(&mut p);
     rear_panel(&mut p);
     b.fixed("instrument panel", G_ENGINE, p);
 
     let mut c = Mesh::default();
-    // Panels, front to back: (from, to, title); an untitled one is the throttle quadrant, "-" a blank plate with a map case.
+    // Panels, front to back: (from, to, title); an untitled one is the throttle
+    // quadrant, "-" a blank plate with a map case, "*" one of the pilot's laid
+    // out in `front`.
     consoles(
         &mut c, -15.13, -13.93, 60.0,
-        &[(-15.13, -14.95, "TEB"), (-14.95, -14.67, "FUEL"), (-14.67, -14.23, ""), (-14.23, -14.07, "OXY"), (-14.07, -13.93, "UHF")],
-        &[(-15.13, -14.93, "LIGHTS"), (-14.93, -14.70, "INS"), (-14.70, -14.47, "TACAN"), (-14.47, -14.22, "DEF"), (-14.22, -13.93, "IFF")],
+        &[(-15.13, -14.98, "-"), (-14.98, -14.66, "*INLET"), (-14.66, -14.33, ""), (-14.33, -14.13, "UHF"), (-14.13, -13.93, "OXY")],
+        &[(-15.13, -14.98, "-"), (-14.98, -14.74, "*AP"), (-14.74, -14.52, "*ELEC"), (-14.52, -14.33, "INS"), (-14.33, -14.13, "TACAN"), (-14.13, -13.93, "IFF")],
     );
     consoles(
         &mut c, -13.85, -12.50, 160.0,
@@ -211,7 +222,7 @@ pub fn build(b: &mut Builder) {
     b.fixed("ejection seat", G_ENGINE, moved(seat, FRONT));
     b.fixed("rear ejection seat", G_ENGINE, moved(seat, REAR));
 
-    controls(b, &f);
+    front::controls(b, &f);
 }
 
 // ---------------------------------------------------------------- walls, floor, bulkheads
@@ -319,85 +330,6 @@ fn panel_face() -> Face {
     Face::new(Vec3::new(0.0, 0.555, -15.0), Vec3::X, Vec3::new(0.0, t.cos(), -t.sin()))
 }
 
-/// Where the landing gear handle's slot is on it.
-const GEAR_U: f32 = -0.292;
-const GEAR_V: f32 = -0.105;
-
-fn panel(m: &mut Mesh, f: &Face, b: &mut Builder) {
-    // The panel: its upper corners cut to clear the windscreen's panes.
-    let outline = vec![Vec2::new(0.33, -0.17), Vec2::new(-0.33, -0.17), Vec2::new(-0.33, 0.09), Vec2::new(-0.295, 0.15), Vec2::new(0.295, 0.15), Vec2::new(0.33, 0.09)];
-    m.slab(&BLK, &hp::wind(outline, false), &[], f.o, f.ax, f.ay, 0.03);
-    // The flight instruments: attitude over heading in the middle, Mach and
-    // speed to the left, fuel, height and climb to the right.
-    dial(m, f, 0.0, 0.070, 0.048, gauge::AI, 1.0);
-    dial(m, f, 0.0, -0.082, 0.044, gauge::HI, 2.0);
-    dial(m, f, -0.112, 0.100, 0.030, gauge::MACH, 3.0);
-    dial(m, f, -0.112, 0.014, 0.036, gauge::ASI, 4.0);
-    dial(m, f, -0.112, -0.078, 0.028, gauge::CLOCK, 5.0);
-    dial(m, f, 0.112, 0.100, 0.030, gauge::JET_FUEL, 6.0);
-    dial(m, f, 0.112, 0.014, 0.036, gauge::ALT, 7.0);
-    dial(m, f, 0.112, -0.078, 0.030, gauge::VSI, 8.0);
-    let g = f.sub(0.0, 0.0, 0.0004);
-    // The engines' instruments, a column for each: rpm, exhaust temperature, nozzle position, fuel flow.
-    for (r, (id, name)) in [(gauge::JET_RPM, "RPM"), (gauge::JET_EGT, "TEMP"), (gauge::NOZZLE, "NOZ"), (gauge::JET_FF, "FF")].iter().enumerate() {
-        let v = 0.100 - r as f32 * 0.062;
-        for (k, u) in [0.196f32, 0.258].iter().enumerate() {
-            dial(m, f, *u, v, 0.022, *id, 11.0 + (r * 2 + k) as f32);
-        }
-        hp::word(m, &g, 0.308, v, 0.0024, name);
-    }
-    // Warning lights: a fire light for each engine, the master caution, the annunciators under them.
-    let amber = mt(mat::LAMP, 1.0, 0.55, 0.05).x(lamp::ANNUNC);
-    for u in [-0.212f32, -0.170] {
-        hp::light(m, f, u, 0.122, 0.016, 0.009, sid("FIRE"), &RED_LENS);
-    }
-    hp::light(m, f, -0.191, 0.096, 0.034, 0.008, sid("MASTER CAUTION"), &amber);
-    let notes = ["SPIKE", "FWD BYPASS", "AFT BYPASS", "L UNSTART", "R UNSTART", "CIT", "FUEL LOW", "CG", "SAS", "PITOT HEAT", "CANOPY", "OIL PRESS"];
-    for (i, s) in notes.iter().enumerate() {
-        hp::light(m, f, -0.236 + (i % 3) as f32 * 0.030, 0.072 - (i / 3) as f32 * 0.018, 0.0115, 0.0065, sid(s), &amber);
-    }
-    // The inlet spikes' position, a dial for each (they start aft at Mach 1.6), and
-    // the compressor inlet temperature under them: what its speed is flown by.
-    hp::word(m, &g, -0.205, 0.000, 0.0024, "SPIKE");
-    for (k, (u, name)) in [(-0.229f32, "L"), (-0.181, "R")].iter().enumerate() {
-        dial(m, f, *u, -0.030, 0.015, gauge::SPIKE, 21.0 + k as f32);
-        hp::word(m, &g, *u, -0.058, 0.0024, name);
-    }
-    dial(m, f, -0.205, -0.094, 0.018, gauge::CIT, 23.0);
-    hp::word(m, &g, -0.205, -0.126, 0.0024, "CIT");
-    // The landing gear panel at the far left: position lights over the handle's slot (the handle is a piece of its own).
-    hp::word(m, &g, -0.285, 0.062, 0.0024, "LDG GEAR");
-    for (i, s) in ["NOSE", "LEFT", "RIGHT"].iter().enumerate() {
-        hp::light(m, f, -0.285, 0.042 - i as f32 * 0.018, 0.012, 0.0065, sid(s), &GREEN_LENS);
-    }
-    m.rbox(&mt(mat::BLACK, 0.004, 0.004, 0.004), f.at_h(GEAR_U, GEAR_V + 0.03, 0.0), Vec3::new(0.005, 0.034, 0.002), 0.002, f.rot());
-    // The drag chute's handle in the upper left corner: a striped T on its stalk.
-    let c = f.at_h(-0.272, 0.108, 0.0);
-    let mut handle = Mesh::default();
-    handle.tube(&STEEL, &[c, c + f.n() * 0.028], &|_| 0.0035, 8, false);
-    handle.tube(&hp::stripes(0.010, true), &[c + f.n() * 0.030 - f.ax * 0.024, c + f.n() * 0.030 + f.ax * 0.024], &|_| 0.0062, 10, true);
-    let piece = b.add("drag chute handle", G_ENGINE, handle, Anim::slide(Drive::new(Input::Spoiler(-1.0), 0.025), f.n()), c, f.n(), None);
-    b.pieces[piece].hotspot = Some(Hotspot::click(f.n() * 0.030, 0.022, "speedbrake"));
-    // Under the right instruments: a row of switches.
-    hp::plate(m, f, 0.065, -0.166, 0.325, -0.124, 33.0);
-    let gg = f.sub(0.0, 0.0, 0.0043);
-    for i in 0..6 {
-        hp::toggle(m, &gg, 0.095 + i as f32 * 0.032, -0.147, i % 2 == 0);
-    }
-    hp::guarded(m, &gg, 0.295, -0.144, true);
-    // The pedestal between the knees: the autopilot and stability augmentation panel.
-    let p = f.sub(0.0, -0.262, -0.012);
-    m.slab(&GREY, &hp::rrect(0.100, 0.086, 0.008), &[], p.o, p.ax, p.ay, 0.03);
-    hp::plate(m, &p, -0.092, -0.078, 0.092, 0.012, 35.0);
-    hp::populate(m, &p, -0.088, -0.074, 0.088, 0.008, 35.0, Some("AUTOPILOT"));
-    hp::plate(m, &p, -0.092, 0.016, 0.092, 0.078, 36.0);
-    let pp = p.sub(0.0, 0.0, 0.0043);
-    for i in 0..4 {
-        hp::toggle(m, &pp, -0.057 + i as f32 * 0.038, 0.040, i != 3);
-    }
-    hp::word(m, &pp, 0.0, 0.068, 0.0026, "SAS");
-}
-
 /// The glare shield over the panel, running forward and down to the skin
 /// under the windscreen.
 fn hood(m: &mut Mesh) {
@@ -494,11 +426,20 @@ fn consoles(m: &mut Mesh, z0: f32, z1: f32, seed: f32, left: &[(f32, f32, &str)]
             let (ua, ub) = if s < 0.0 { (-xo, -cx - 0.003) } else { (cx + 0.003, xo) };
             let (va, vb) = (-zb, -za);
             if title.is_empty() {
-                // The throttle quadrant fills the narrow console.
-                hp::quadrant(m, &f, ua, ub, va, vb);
+                // The throttle quadrant: a grey drum on the console.
+                front::quadrant(m);
                 continue;
             }
             hp::plate(m, &f, ua, va, ub, vb, seed);
+            match title {
+                "*INLET" => front::inlet_panel(m, &f, ua, ub, va, vb),
+                "*AP" => front::autopilot_panel(m, &f, ua, ub, va, vb),
+                "*ELEC" => front::elec_panel(m, &f, ua, ub, va, vb),
+                _ => {}
+            }
+            if title.starts_with('*') {
+                continue;
+            }
             if title == "-" {
                 rect(m, &legend_mat(style::PLACARD, 0, Vec3::new(0.7, 0.7, 0.66)), f.at_h((ua + ub) * 0.5, (va + vb) * 0.5, 0.0047), f.ax, f.ay, (ub - ua) * 0.32, (vb - va) * 0.3);
                 continue;
@@ -506,39 +447,6 @@ fn consoles(m: &mut Mesh, z0: f32, z1: f32, seed: f32, left: &[(f32, f32, &str)]
             hp::populate(m, &f, ua + 0.004, va + 0.004, ub - 0.004, vb - 0.004, seed, Some(title));
         }
     }
-}
-
-// ---------------------------------------------------------------- what moves
-
-/// The Hornet's stick, throttles and pedals, where the front seat is; the
-/// landing gear handle in its slot on the panel.
-fn controls(b: &mut Builder, f: &Face) {
-    let mut h = Builder::default();
-    hp::controls(&mut h, 0.0);
-    let off = b.pieces.len();
-    let mut at = Vec::new();
-    for mut p in h.pieces {
-        // (Its gear handle is on a panel that is not here.)
-        if p.name == "gear handle" {
-            at.push(None);
-            continue;
-        }
-        p.mesh.transform(0, Mat4::from_translation(FRONT));
-        p.pivot += FRONT;
-        p.parent = p.parent.and_then(|i: usize| at[i]);
-        at.push(Some(off + at.iter().flatten().count()));
-        b.pieces.push(p);
-    }
-    // A wheel-shaped knob (red light inside) on an arm moving up and down its slot.
-    let w = f.sub(GEAR_U, GEAR_V + 0.03, 0.0);
-    let mut gh = Mesh::default();
-    let arm_top = w.at_h(0.0, 0.0, 0.045);
-    gh.tube(&STEEL, &[w.at_h(0.0, 0.0, -0.01), arm_top], &|_| 0.0045, 10, false);
-    let c = arm_top + w.n() * 0.004;
-    gh.lathe(&mt(mat::PLASTIC, 0.75, 0.74, 0.70), c - w.ax * 0.011, w.ax, &[[0.0, 0.0], [0.015, 0.0], [0.018, 0.003], [0.018, 0.019], [0.015, 0.022], [0.0, 0.022]], 22, false);
-    gh.lathe(&RED_LENS, c - w.ax * 0.012, w.ax, &[[0.0, 0.0], [0.0085, 0.0], [0.0085, 0.024], [0.0, 0.024]], 14, false);
-    let piece = b.add("gear handle", G_ENGINE, gh, Anim::slide(Drive::new(Input::GearHandle, -0.028), w.ay), w.o, Vec3::X, None);
-    b.pieces[piece].hotspot = Some(Hotspot::click(c - w.o, 0.021, "gear"));
 }
 
 /// Looking down or behind from the front seat, the view is mostly of the cockpit.

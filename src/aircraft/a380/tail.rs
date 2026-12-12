@@ -258,8 +258,9 @@ mod tests {
     fn tail_surfaces_move_the_right_way() {
         let m = build();
         let rest = posed(&m, |_| {});
-        let fwd = posed(&m, |p| p.stick.x = -1.0);
-        let right = posed(&m, |p| p.stick.y = 1.0);
+        // (the surfaces follow what the flight control system makes of the stick: `Plane::surf`)
+        let fwd = posed(&m, |p| (p.stick.x, p.surf.x) = (-1.0, -1.0));
+        let right = posed(&m, |p| (p.stick.y, p.surf.y) = (1.0, 1.0));
         for n in ["right inboard elevator", "right outboard elevator", "left inboard elevator", "left outboard elevator"] {
             let (a, c) = (te(&m, &rest, n), te(&m, &fwd, n));
             println!("{n}: trailing edge {:.2} -> {:.2} m", a.y, c.y);

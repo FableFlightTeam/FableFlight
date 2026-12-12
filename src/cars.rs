@@ -286,7 +286,8 @@ pub struct Car {
     pub street: std::cell::Cell<(f32, u32)>,
 }
 
-fn density(class: u8) -> f32 {
+/// Cars per metre of lane a road of a class carries when the roads are at their busiest.
+pub fn density(class: u8) -> f32 {
     match class {
         0 => 1.0 / 42.0,
         1 => 1.0 / 48.0,
@@ -447,7 +448,8 @@ fn lane_order(cars: &[Car]) -> Vec<usize> {
 }
 
 /// Advance every car of one tile. Cars that leave the tile are returned.
-pub fn step(net: &RoadNet, cars: &mut Vec<Car>, dt: f32, up: Vec3, tick: u32) -> Vec<Exit> {
+/// `time`: the clock the traffic signals keep (Globals time.x, s).
+pub fn step(net: &RoadNet, cars: &mut Vec<Car>, dt: f32, up: Vec3, tick: u32, time: f32) -> Vec<Exit> {
     // Following distance: sort the cars of each lane and look at the one in front.
     let order = lane_order(cars);
     for c in cars.iter_mut() {
@@ -473,6 +475,11 @@ pub fn step(net: &RoadNet, cars: &mut Vec<Car>, dt: f32, up: Vec3, tick: u32) ->
             target = target.min(4.5 + ahead * 0.45);
         }
         target = target.min((c.gap - 2.5).max(0.0) * 0.9);
+        // Stop at a red light (or an amber one there is room to stop for).
+        if let Some(stop) = signal_ahead(p, c, time) {
+            // (Braking at about 2.5 m/s² to a halt half a metre short of the line.)
+            target = target.min((5.0 * (stop - 0.5).max(0.0)).sqrt());
+        }
         c.v += (target - c.v).clamp(-7.0 * dt, 2.6 * dt);
         c.v = c.v.max(0.0);
         let before = c.s;
@@ -527,15 +534,70 @@ pub fn step(net: &RoadNet, cars: &mut Vec<Car>, dt: f32, up: Vec3, tick: u32) ->
     exits
 }
 
-/// How busy the roads are through the day (0..1) by local hour.
-pub fn activity(hour: f32) -> f32 {
-    let bump = |c: f32, w: f32| (-((hour - c) / w).powi(2)).exp();
-    (0.1 + 0.9 * (bump(8.3, 2.2) + bump(17.5, 2.8) + 0.7 * bump(13.0, 3.0))).min(1.0)
+/// How far ahead (m, to the front bumper) a car has to stop for a traffic
+/// signal on its road showing red or amber; none if it is green, or amber
+/// and the car too close to stop (it goes through).
+fn signal_ahead(p: &crate::roads::Path, c: &Car, time: f32) -> Option<f32> {
+    if p.signals.is_empty() {
+        return None;
+    }
+    let half = CAR_LEN[c.model as usize] * 0.5;
+    let sig = if c.fwd {
+        p.signals.iter().find(|s| s.1 && s.0 - c.s - half > -1.0)
+    } else {
+        p.signals.iter().rev().find(|s| !s.1 && c.s - s.0 - half > -1.0)
+    }?;
+    let d = if c.fwd { sig.0 - c.s - half } else { c.s - sig.0 - half };
+    if d > 70.0 {
+        return None;
+    }
+    match crate::roads::signal_state(sig.2, time) {
+        0 => None,
+        // Amber: stopped if it can be done braking at 3.5 m/s².
+        1 if c.v * c.v / 7.0 > d.max(0.0) + 1.0 => None,
+        _ => Some(d.max(0.0)),
+    }
+}
+
+/// How busy the roads are through the day (0..1) by local hour and day of
+/// the week (calendar.rs: 0 Monday .. 6 Sunday). On the working days the
+/// morning and evening rush hours, Friday's a little longer into the
+/// evening; on Saturday a late and slow start, busiest round midday with
+/// the shopping; on Sunday quieter still, an afternoon of outings and the
+/// drive home in the evening. Friday and Saturday nights a little busier.
+/// (The shapes are the usual ones of traffic counts in Europe and North
+/// America, not any one road's.)
+pub fn activity(hour: f32, weekday: u32) -> f32 {
+    // (Hours past midnight still belong to the evening before.)
+    let bump = |c: f32, w: f32| {
+        let d = (hour - c + 12.0).rem_euclid(24.0) - 12.0;
+        (-(d / w).powi(2)).exp()
+    };
+    let (base, a) = match weekday {
+        5 => (0.1, 0.12 * bump(8.3, 2.2) + 0.85 * bump(12.3, 3.2) + 0.55 * bump(17.0, 3.0) + 0.15 * bump(23.0, 2.5)),
+        6 => (0.07, 0.05 * bump(8.3, 2.2) + 0.45 * bump(11.5, 2.5) + 0.6 * bump(16.0, 3.0) + 0.4 * bump(19.0, 2.0)),
+        4 => (0.1, bump(8.3, 2.2) + 1.05 * bump(17.0, 3.3) + 0.75 * bump(13.0, 3.0) + 0.15 * bump(22.5, 2.5)),
+        _ => (0.1, bump(8.3, 2.2) + bump(17.5, 2.8) + 0.7 * bump(13.0, 3.0)),
+    };
+    (base + 0.9 * a).min(1.0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weekends_start_late_and_sundays_are_quiet() {
+        // The weekday morning rush; on Saturday at that hour few are out,
+        // more by midday; Sunday quieter than Saturday through the day.
+        assert!(activity(8.3, 1) > 0.9);
+        assert!(activity(8.3, 5) < 0.5 * activity(8.3, 1));
+        assert!(activity(12.5, 5) > activity(8.3, 5) + 0.3);
+        let day = |wd: u32| (6..22).map(|h| activity(h as f32, wd)).sum::<f32>();
+        assert!(day(6) < day(5) && day(5) < day(2) + 1.0, "{} {} {}", day(6), day(5), day(2));
+        // The small hours, quiet every day; Saturday night busier than Tuesday's.
+        assert!(activity(3.5, 2) < 0.2 && activity(0.5, 5) > activity(0.5, 1));
+    }
 
     /// The packed-key order is the stable sort by lane and distance it replaced,
     /// ties, negative zero and all.

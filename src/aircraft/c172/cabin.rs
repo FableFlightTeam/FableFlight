@@ -7,7 +7,8 @@ use glam::{Mat3, Quat, Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 pub const PANEL_Z: f32 = -1.30;
-pub const GEAR_PIVOT: Vec3 = Vec3::new(-0.185, -0.185, PANEL_Z);
+/// The gear lever's pivot in its slot, right of the pilot's control wheel hub (Figure 7-2).
+pub const GEAR_PIVOT: Vec3 = Vec3::new(-0.125, -0.185, PANEL_Z);
 const FLOOR_Y: f32 = -0.585;
 
 /// Instrument ids (vertex `mat.w` on GAUGE); keep in step with plane.wgsl.
@@ -83,6 +84,66 @@ pub fn rect(m: &mut Mesh, mm: &Mat, c: Vec3, ax: Vec3, ay: Vec3, hx: f32, hy: f3
 }
 fn circle(c: Vec2, r: f32, n: usize) -> Vec<Vec2> {
     (0..n).map(|k| { let a = -(k as f32) / n as f32 * TAU; c + Vec2::new(a.cos(), a.sin()) * r }).collect()
+}
+/// A frame square to `axis`: (u, w), u as near `hint` as it goes, w = axis × u.
+fn frame(axis: Vec3, hint: Vec3) -> (Vec3, Vec3) {
+    let a = axis.normalize();
+    let u = (hint - a * hint.dot(a)).try_normalize().unwrap_or_else(|| a.any_orthonormal_vector());
+    (u, a.cross(u))
+}
+/// A knob turned on a lathe whose rim is not round: `prof` is (radius,
+/// height along `axis` from `c`, how much of the rim's shape shows) up the
+/// outside; `edge(angle)` scales the radius round the circumference
+/// (crenellations, ribs, knurling, teeth). Capped flat where it ends open.
+fn fluted(m: &mut Mesh, mm: &Mat, c: Vec3, axis: Vec3, prof: &[[f32; 3]], segs: usize, edge: &dyn Fn(f32) -> f32) {
+    let a = axis.normalize();
+    let (u, w) = frame(a, Vec3::Y);
+    let rows: Vec<Vec<SP>> = prof
+        .iter()
+        .map(|p| {
+            (0..=segs)
+                .map(|k| {
+                    let t = k as f32 / segs as f32 * TAU;
+                    let s = 1.0 + (edge(t) - 1.0) * p[2];
+                    (c + a * p[1] + (u * t.cos() + w * t.sin()) * (p[0] * s), [t * p[0], p[1]], 0.0)
+                })
+                .collect()
+        })
+        .collect();
+    m.grid(mm, &rows, true, true);
+    let top = prof[prof.len() - 1];
+    if top[0] > 0.0 {
+        let ring: Vec<Vec3> = rows[rows.len() - 1][..segs].iter().map(|s| s.0).collect();
+        m.fan(mm, c + a * top[1], &ring, a);
+    }
+}
+/// Square-topped teeth round a rim: `n` of them, cut `depth` deep (a
+/// fraction of the radius), `soft` rounding their corners.
+fn teeth(n: f32, depth: f32, soft: f32) -> impl Fn(f32) -> f32 {
+    move |t: f32| 1.0 - depth * smoothstep(-soft, soft, (t * n).sin())
+}
+/// A tube along `pts` with an elliptical section: radius `r(t).0` toward
+/// `side` (made square to the path), `r(t).1` across it.
+fn sweep(m: &mut Mesh, mm: &Mat, pts: &[Vec3], side: Vec3, r: &dyn Fn(f32) -> (f32, f32), wear: &dyn Fn(f32) -> f32, segs: usize) {
+    let n = pts.len();
+    let mut len = vec![0.0f32; n];
+    for i in 1..n {
+        len[i] = len[i - 1] + (pts[i] - pts[i - 1]).length();
+    }
+    let total = len[n - 1].max(1e-6);
+    let rows: Vec<Vec<SP>> = (0..n)
+        .map(|i| {
+            let tg = (pts[(i + 1).min(n - 1)] - pts[i.saturating_sub(1)]).normalize();
+            let (s, x) = frame(tg, side);
+            let t = len[i] / total;
+            let (rs, rx) = r(t);
+            (0..=segs).map(|k| {
+                let a = k as f32 / segs as f32 * TAU;
+                (pts[i] + s * (a.cos() * rs) + x * (a.sin() * rx), [a * rx, len[i]], wear(t))
+            }).collect()
+        })
+        .collect();
+    m.grid(mm, &rows, true, true);
 }
 /// Strap or bar between two points, `w` wide, lying flat against `n`.
 pub fn strap(m: &mut Mesh, mm: &Mat, a: Vec3, c: Vec3, n: Vec3, w: f32, t: f32) {
@@ -530,6 +591,16 @@ fn door_trim(m: &mut Mesh) {
 // ---------------------------------------------------------------- instrument panel
 
 /// (instrument, x, y, face radius)
+///
+/// The 1981 172RG's panel (POH Figure 7-2, and the photograph of PT-OMF in
+/// docs/cockpit-audits/c172.md): the flight group of three rows in front of
+/// the pilot, the nav indicators in its fourth column; the manifold pressure
+/// gauge low on the left of the control column and the tachometer low on its
+/// right ("The manifold pressure gage is located on the lower left side of
+/// the pilot's control column", POH 7-18); the clock, suction, fuel quantity,
+/// oil, cylinder head temperature and ammeter in a column at the far left;
+/// the economy mixture (EGT) indicator on the right panel. (The real engine
+/// cluster is three rectangular twin-pointer gauges; here round small dials.)
 const GAUGES: [(f32, f32, f32, f32); 19] = [
     (gauge::ASI, -0.365, 0.090, 0.040),
     (gauge::AI, -0.270, 0.090, 0.040),
@@ -537,19 +608,19 @@ const GAUGES: [(f32, f32, f32, f32); 19] = [
     (gauge::TC, -0.365, -0.005, 0.040),
     (gauge::HI, -0.270, -0.005, 0.040),
     (gauge::VSI, -0.175, -0.005, 0.040),
-    (gauge::MP, 0.390, 0.100, 0.029),
-    (gauge::TACH, 0.460, 0.100, 0.029),
-    (gauge::EGT, 0.250, 0.035, 0.030),
+    (gauge::MP, -0.368, -0.104, 0.034),
+    (gauge::TACH, -0.172, -0.104, 0.034),
+    (gauge::EGT, 0.255, 0.085, 0.030),
     (gauge::CDI, -0.075, 0.090, 0.040),
     (gauge::ADF, -0.075, -0.005, 0.040),
-    (gauge::CLOCK, 0.250, 0.100, 0.029),
-    (gauge::SUCTION, 0.320, 0.100, 0.026),
-    (gauge::AMPS, -0.470, -0.055, 0.026),
-    (gauge::FUEL_L, -0.470, 0.095, 0.029),
-    (gauge::FUEL_R, -0.470, 0.020, 0.029),
-    (gauge::OIL_T, -0.365, -0.100, 0.029),
-    (gauge::OIL_P, -0.270, -0.125, 0.029),
-    (gauge::CHT, -0.175, -0.100, 0.029),
+    (gauge::CLOCK, -0.447, 0.105, 0.022),
+    (gauge::SUCTION, -0.507, 0.105, 0.022),
+    (gauge::AMPS, -0.447, -0.075, 0.022),
+    (gauge::FUEL_L, -0.507, 0.045, 0.022),
+    (gauge::FUEL_R, -0.447, 0.045, 0.022),
+    (gauge::OIL_T, -0.507, -0.015, 0.022),
+    (gauge::OIL_P, -0.447, -0.015, 0.022),
+    (gauge::CHT, -0.507, -0.075, 0.022),
 ];
 const STACK: [f32; 4] = [-0.022, 0.162, -0.128, 0.152]; // x0, x1, y0, y1
 
@@ -621,40 +692,121 @@ fn panel(m: &mut Mesh) {
             m.screw(&SCREW_BLACK, Vec3::new(cx + dx * (hx - 0.004), cy + dy * (hy - 0.003), fz), Vec3::Z, 0.0018, k as f32 * 3.0 + dx);
         }
     }
-    // Ignition key, the rocker switch row, placards.
+    // The switch and control panel along the bottom (POH 7-7, Figure 7-2;
+    // the PT-OMF photograph), left to right: the auxiliary fuel pump rocker
+    // and the split red master, the primer under them, the key switch, two
+    // rows of push-to-reset breakers, the white rockers for the lights and
+    // pitot heat, the gear lever with its lights, carburettor heat, throttle,
+    // propeller, mixture, the flap lever, then the lighter and the cabin
+    // heat and air knobs. (The moving ones are pieces: see `switches`.)
     let f = z + 0.0005;
-    m.lathe(&CHROME, Vec3::new(-0.48, -0.15, f), Vec3::Z, &[[0.016, 0.0], [0.016, 0.004], [0.012, 0.007], [0.0, 0.007]], 24, false);
-    for i in 0..9 {
-        let x = -0.525 + i as f32 * 0.03;
-        let red = i < 2;
-        let col = if red { mt(mat::PLASTIC, 0.35, 0.02, 0.02) } else { mt(mat::PLASTIC, 0.03, 0.03, 0.03) };
-        m.rbox(&BLACK, Vec3::new(x, -0.205, f + 0.002), Vec3::new(0.008, 0.013, 0.002), 0.0015, Quat::IDENTITY);
-        // (The battery master, the right half of the red pair, is a piece of its own: it moves, see `switches`.)
-        if i != 1 && i != 4 {
-            m.rbox(&col, Vec3::new(x, -0.205, f + 0.006), Vec3::new(0.0062, 0.011, 0.004), 0.002, Quat::from_rotation_x(if i % 3 == 1 { 0.18 } else { -0.18 }));
-        }
-        label(m, Vec3::new(x, -0.229, f + 0.001), 0.013, 0.004, ["ALT", "BAT", "FUEL PUMP", "BCN", "LANDING", "TAXI", "NAV", "STROBE", "PITOT HT"][i]);
+    // The auxiliary fuel pump (not simulated: it stays off) and the master's bezel.
+    rocker_bezel(m, Vec3::new(AUX_PUMP_X, SW_Y, f), 1);
+    m.rbox(&ROCKER_WHITE, Vec3::new(AUX_PUMP_X, SW_Y, f + 0.006), Vec3::new(0.0058, 0.0105, 0.004), 0.002, Quat::from_rotation_x(-0.18));
+    label(m, Vec3::new(AUX_PUMP_X, SW_Y - 0.0185, f + 0.001), 0.0105, 0.003, "AUX PUMP");
+    rocker_bezel(m, Vec3::new(MASTER.x, SW_Y, f), 2);
+    label(m, Vec3::new(MASTER.x - 0.0065, SW_Y + 0.0165, f + 0.001), 0.005, 0.0028, "ALT");
+    label(m, Vec3::new(MASTER.x + 0.0065, SW_Y + 0.0165, f + 0.001), 0.005, 0.0028, "BAT");
+    label(m, Vec3::new(MASTER.x, SW_Y - 0.0185, f + 0.001), 0.011, 0.003, "MASTER");
+    // The primer (not simulated): a knurled black plunger with a white end, its locking collar.
+    let pr = Vec3::new(-0.516, -0.226, f);
+    m.lathe(&CHROME, pr, Vec3::Z, &[[0.0075, 0.0], [0.0075, 0.003], [0.0045, 0.004], [0.0035, 0.004]], 18, false);
+    m.tube(&CHROME, &[pr, pr + Vec3::Z * 0.008], &|_| 0.0026, 10, false);
+    fluted(m, &KNOB, pr + Vec3::Z * 0.008, Vec3::Z, &[[0.004, 0.0, 0.0], [0.0085, 0.0015, 0.5], [0.0092, 0.003, 1.0], [0.0092, 0.012, 1.0], [0.0085, 0.0135, 0.4], [0.0062, 0.0142, 0.0]], 60, &teeth(20.0, 0.07, 0.5));
+    m.lathe(&mt(mat::PLASTIC, 0.7, 0.7, 0.67), pr + Vec3::Z * 0.0222, Vec3::Z, &[[0.0062, 0.0], [0.0058, 0.0006], [0.0, 0.0008]], 16, true);
+    // The key switch: a chrome escutcheon round the lock, its positions printed round it.
+    m.lathe(&CHROME, KEY - Vec3::Z * 0.0005, Vec3::Z, &[[0.0155, 0.0], [0.0155, 0.0012], [0.0135, 0.0032], [0.0095, 0.0036], [0.0085, 0.0028], [0.0085, 0.0018]], 32, false);
+    m.lathe(&STEEL, KEY, Vec3::Z, &[[0.0085, 0.0018], [0.0078, 0.0026], [0.0, 0.0028]], 24, false);
+    m.rbox(&BLACK, KEY + Vec3::Z * 0.0029, Vec3::new(0.0009, 0.0048, 0.0003), 0.0002, Quat::IDENTITY);
+    for (a, text, hx) in [(-60.0f32, "OFF", 0.0055), (-30.0, "R", 0.0022), (0.0, "L", 0.0022), (30.0, "BOTH", 0.0068), (62.0, "START", 0.0082)] {
+        let a = a.to_radians();
+        label(m, KEY + Vec3::new(a.sin() * 0.0235, a.cos() * 0.0235, 0.001), hx, 0.0026, text);
     }
-    for &(x, y, w, h, text) in &[(-0.27f32, -0.168f32, 0.04f32, 0.006f32, "OIL P"), (0.355, 0.058, 0.03, 0.006, "SUCTION"), (-0.47, 0.135, 0.035, 0.008, "FUEL"), (0.07, -0.155, 0.065, 0.009, "THR PROP MIX")] {
+    // Breakers: two rows of push-to-reset buttons, white tops, legends under them.
+    let cb = [["ALT", "FLAP", "LDG GEAR", "INT LT", "MAP LT", "NAV", "BCN"], ["STROBE", "LAND", "TAXI", "PITOT HT", "RADIO", "AUDIO", "TURN"]];
+    for (row, names) in cb.iter().enumerate() {
+        for (i, text) in names.iter().enumerate() {
+            let p = Vec3::new(-0.412 + i as f32 * 0.0215, -0.181 - row as f32 * 0.034, f);
+            m.lathe(&BLACK, p, Vec3::Z, &[[0.0062, 0.0], [0.0062, 0.0015], [0.0052, 0.0022], [0.0044, 0.0024], [0.0044, 0.0085], [0.0040, 0.0095], [0.0, 0.0095]], 14, false);
+            m.disc(&mt(mat::PLASTIC, 0.62, 0.62, 0.6), p + Vec3::Z * 0.0096, Vec3::Z, Vec3::Y, 0.0026, 10);
+            label(m, p + Vec3::new(0.0, -0.0105, 0.001), 0.0095, 0.0026, text);
+        }
+    }
+    // The light and pitot heat rockers (two of them move: see `switches`).
+    rocker_bezel(m, Vec3::new(ROCKER_X0 + 2.5 * ROCKER_DX, SW_Y, f), 6);
+    for (i, text) in ROCKERS.iter().enumerate() {
+        let x = ROCKER_X0 + i as f32 * ROCKER_DX;
+        if i != LANDING_ROCKER && i != PITOT_ROCKER {
+            m.rbox(&ROCKER_WHITE, Vec3::new(x, SW_Y, f + 0.006), Vec3::new(0.0058, 0.0105, 0.004), 0.002, Quat::from_rotation_x(-0.18));
+        }
+        label(m, Vec3::new(x, SW_Y - 0.0185, f + 0.001), 0.0085, 0.0028, text);
+    }
+    // The gear lever's slot, GEAR UP over GEAR DOWN, the lights beside it.
+    m.rbox(&BLACK, GEAR_PIVOT + Vec3::Z * 0.0012, Vec3::new(0.0055, 0.032, 0.0015), 0.0015, Quat::IDENTITY);
+    m.rbox(&mt(mat::PLASTIC, 0.012, 0.012, 0.013), GEAR_PIVOT + Vec3::Z * 0.0025, Vec3::new(0.0022, 0.027, 0.0006), 0.0005, Quat::IDENTITY);
+    label(m, Vec3::new(GEAR_PIVOT.x - 0.019, GEAR_PIVOT.y + 0.026, f + 0.001), 0.009, 0.0028, "GEAR");
+    label(m, Vec3::new(GEAR_PIVOT.x - 0.019, GEAR_PIVOT.y + 0.019, f + 0.001), 0.005, 0.0028, "UP");
+    label(m, Vec3::new(GEAR_PIVOT.x - 0.019, GEAR_PIVOT.y - 0.019, f + 0.001), 0.009, 0.0028, "GEAR");
+    label(m, Vec3::new(GEAR_PIVOT.x - 0.019, GEAR_PIVOT.y - 0.026, f + 0.001), 0.009, 0.0028, "DOWN");
+    // Press-to-test lights with dimming shutters: amber gear up over green gear down (POH 7-11).
+    for (k, (y, l)) in [(GEAR_PIVOT.y + 0.016, lamp::GEAR_UP), (GEAR_PIVOT.y - 0.016, lamp::GEAR_DOWN)].iter().enumerate() {
+        let col = if k == 1 { mt(mat::LAMP, 0.1, 0.9, 0.15) } else { mt(mat::LAMP, 0.95, 0.5, 0.05) };
+        let p = Vec3::new(GEAR_PIVOT.x + 0.022, *y, f);
+        m.lathe(&CHROME, p, Vec3::Z, &[[0.0085, 0.0], [0.0085, 0.003], [0.0078, 0.0042], [0.0068, 0.0052], [0.0066, 0.0062]], 20, false);
+        m.dome(&col.x(*l), p + Vec3::Z * 0.0058, Vec3::Z, 0.0062, 0.0042, 16, 0.0);
+    }
+    // Hex bushings where the engine controls come through, the throttle's knurled friction lock.
+    for x in [CARB.x, 0.048, MIXTURE.x] {
+        m.lathe(&STEEL, Vec3::new(x, -0.195, f), Vec3::Z, &[[0.0085, 0.0], [0.0085, 0.0035], [0.007, 0.0045], [0.0048, 0.0045]], 6, false);
+    }
+    m.lathe(&STEEL, Vec3::new(0.0, -0.195, f), Vec3::Z, &[[0.0105, 0.0], [0.0105, 0.003], [0.009, 0.004]], 6, false);
+    fluted(m, &CHROME, Vec3::new(0.0, -0.195, f + 0.004), Vec3::Z, &[[0.012, 0.0, 0.0], [0.0128, 0.001, 1.0], [0.0128, 0.0075, 1.0], [0.0118, 0.0088, 0.3], [0.0052, 0.0092, 0.0]], 96, &teeth(32.0, 0.06, 0.35));
+    for (x, text, hx) in [(CARB.x, "HOT", 0.0055), (0.0, "THROTTLE", 0.0135), (0.048, "RPM", 0.0055), (MIXTURE.x, "MIXTURE", 0.012)] {
+        label(m, Vec3::new(x, -0.2195, f + 0.001), hx, 0.003, text);
+    }
+    label(m, Vec3::new(CARB.x, -0.1715, f + 0.001), 0.009, 0.003, "PULL");
+    // Panel light dimmer and the alternate static source.
+    for (p, text) in [(Vec3::new(-0.088, -0.226, f), "PANEL"), (Vec3::new(-0.040, -0.231, f), "ALTN")] {
+        m.lathe(&KNOB, p, Vec3::Z, &[[0.0075, 0.0], [0.0075, 0.006], [0.0068, 0.0075], [0.0, 0.0078]], 18, false);
+        m.disc(&ALU, p + Vec3::Z * 0.0079, Vec3::Z, Vec3::Y, 0.0042, 14);
+        label(m, p + Vec3::new(0.0, 0.0115, 0.001), 0.009, 0.0026, text);
+    }
+    // The flap lever's slot with the stops at 10° and 20°, its scale on the left.
+    m.rbox(&BLACK, Vec3::new(0.15, -0.195, f + 0.001), Vec3::new(0.012, 0.04, 0.002), 0.002, Quat::IDENTITY);
+    m.rbox(&mt(mat::PLASTIC, 0.012, 0.012, 0.013), Vec3::new(0.15, -0.195, f + 0.0032), Vec3::new(0.0028, 0.034, 0.0006), 0.0005, Quat::IDENTITY);
+    rect(m, &mt(mat::GAUGE, 0.02, 0.02, 0.02).x(gauge::FLAP_SCALE), Vec3::new(0.128, -0.195, f + 0.001), Vec3::X, Vec3::Y, 0.008, 0.04);
+    label(m, Vec3::new(0.128, -0.1495, f + 0.001), 0.011, 0.003, "FLAPS");
+    // Lighter, cabin heat and cabin air: push-pull knobs (not simulated).
+    let lt = Vec3::new(0.205, -0.192, f);
+    m.lathe(&CHROME, lt, Vec3::Z, &[[0.0105, 0.0], [0.0105, 0.002], [0.0088, 0.003], [0.0082, 0.0012]], 24, false);
+    m.lathe(&KNOB, lt + Vec3::Z * 0.001, Vec3::Z, &[[0.0078, 0.0], [0.0078, 0.006], [0.0068, 0.0072], [0.0, 0.0074]], 20, false);
+    for (x, text) in [(0.25f32, "HOT"), (0.295, "AIR")] {
+        let p = Vec3::new(x, -0.192, f);
+        m.lathe(&STEEL, p, Vec3::Z, &[[0.0065, 0.0], [0.0065, 0.003], [0.0035, 0.004]], 6, false);
+        m.tube(&CHROME, &[p, p + Vec3::Z * 0.006], &|_| 0.0025, 8, false);
+        m.lathe(&KNOB, p + Vec3::Z * 0.006, Vec3::Z, &[[0.004, 0.0], [0.0088, 0.002], [0.0092, 0.009], [0.0084, 0.0105], [0.0, 0.011]], 20, true);
+        m.disc(&ALU, p + Vec3::Z * 0.0172, Vec3::Z, Vec3::Y, 0.0048, 14);
+        label(m, p + Vec3::new(0.0, -0.0175, 0.001), 0.009, 0.0028, "CABIN");
+        label(m, p + Vec3::new(0.0, -0.0235, 0.001), 0.0065, 0.0028, text);
+    }
+    // Phone and microphone jacks.
+    for (k, x) in [0.335f32, 0.352].iter().enumerate() {
+        let p = Vec3::new(*x, -0.224, f);
+        m.lathe(&CHROME, p, Vec3::Z, &[[0.0055, 0.0], [0.0055, 0.0015], [0.0032, 0.0022], [0.0026, 0.0005]], 16, false);
+        m.disc(&BLACK, p + Vec3::Z * 0.0006, Vec3::Z, Vec3::Y, 0.0026, 10);
+        label(m, p + Vec3::new(0.0, 0.0095, 0.001), 0.0055, 0.0026, ["MIC", "AUDIO"][k]);
+    }
+    // The low-voltage light under the engine gauges, legends for the left column.
+    m.lathe(&CHROME, Vec3::new(-0.477, -0.117, f), Vec3::Z, &[[0.0058, 0.0], [0.0058, 0.0025], [0.0046, 0.0035]], 16, false);
+    m.dome(&mt(mat::PLASTIC, 0.32, 0.025, 0.02), Vec3::new(-0.477, -0.117, f + 0.0032), Vec3::Z, 0.0045, 0.003, 14, 0.0);
+    label(m, Vec3::new(-0.477, -0.128, f + 0.001), 0.011, 0.0026, "WARN");
+    for &(x, y, w, h, text) in &[(-0.477f32, 0.1345f32, 0.011f32, 0.003f32, "SUCTION"), (-0.477, 0.0745, 0.008, 0.003, "FUEL"), (-0.507, 0.0155, 0.0075, 0.0028, "LEFT"), (-0.447, 0.0155, 0.0085, 0.0028, "RIGHT"), (-0.507, -0.0445, 0.0075, 0.0028, "OIL T"), (-0.447, -0.0445, 0.0075, 0.0028, "OIL P"), (-0.507, -0.1045, 0.0075, 0.0028, "TEMP"), (-0.447, -0.1045, 0.0075, 0.0028, "AMP")] {
         label(m, Vec3::new(x, y, f + 0.001), w, h, text);
     }
-    // Gear position lights over the gear handle.
-    for (k, (x, l)) in [(GEAR_PIVOT.x - 0.020, lamp::GEAR_DOWN), (GEAR_PIVOT.x + 0.020, lamp::GEAR_UP)].iter().enumerate() {
-        let col = if k == 0 { mt(mat::LAMP, 0.1, 0.9, 0.15) } else { mt(mat::LAMP, 0.95, 0.5, 0.05) };
-        m.lathe(&CHROME, Vec3::new(*x, -0.138, f), Vec3::Z, &[[0.009, 0.0], [0.009, 0.004], [0.007, 0.006]], 16, false);
-        m.dome(&col.x(*l), Vec3::new(*x, -0.138, f + 0.005), Vec3::Z, 0.0068, 0.005, 14, 0.0);
-    }
-    m.lathe(&CHROME, Vec3::new(0.0, -0.195, f), Vec3::Z, &[[0.012, 0.0], [0.012, 0.003], [0.0, 0.003]], 18, false);
-    // Flap lever slot with its detent plate.
-    m.rbox(&BLACK, Vec3::new(0.15, -0.195, f + 0.001), Vec3::new(0.012, 0.04, 0.002), 0.002, Quat::IDENTITY);
-    rect(m, &mt(mat::GAUGE, 0.02, 0.02, 0.02).x(gauge::FLAP_SCALE), Vec3::new(0.125, -0.195, f + 0.001), Vec3::X, Vec3::Y, 0.008, 0.04);
-    // Circuit breakers, two rows.
-    for row in 0..2 {
-        for i in 0..11 {
-            let p = Vec3::new(0.225 + i as f32 * 0.029, -0.172 - row as f32 * 0.036, f);
-            m.lathe(&BLACK, p, Vec3::Z, &[[0.0065, 0.0], [0.0065, 0.002], [0.0048, 0.003], [0.0048, 0.009], [0.004, 0.0105], [0.0, 0.0105]], 12, false);
-            label(m,p+Vec3::new(0.0,0.0115,0.001),0.011,0.003,"SPARE");
-        }
+    // The auxiliary instrument space on the right panel: a blank cover.
+    m.rbox(&PANEL_COL.pat(pat::PANEL), Vec3::new(0.33, 0.085, f + 0.0015), Vec3::new(0.036, 0.036, 0.0015), 0.006, Quat::IDENTITY);
+    for (dx, dy) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        m.screw(&SCREW_BLACK, Vec3::new(0.33 + dx * 0.029, 0.085 + dy * 0.029, f + 0.003), Vec3::Z, 0.0024, dx * 3.0 + dy);
     }
     // Glovebox door and latch, hour meter.
     m.rbox(&PANEL_COL.pat(pat::PANEL), Vec3::new(0.39, -0.068, f + 0.003), Vec3::new(0.13, 0.045, 0.004), 0.003, Quat::IDENTITY);
@@ -662,19 +814,50 @@ fn panel(m: &mut Mesh) {
     m.rbox(&BLACK, Vec3::new(0.45, 0.034, f + 0.002), Vec3::new(0.026, 0.01, 0.003), 0.002, Quat::IDENTITY);
     rect(m, &mt(mat::DISPLAY, 0.0, 0.0, 0.0).x(5.0), Vec3::new(0.45, 0.034, f + 0.0055), Vec3::X, Vec3::Y, 0.021, 0.0065);
     // Screws holding the panel's removable centre section.
-    for (x, y) in [(-0.53f32, 0.135f32), (0.53, 0.135), (-0.53, -0.232), (0.53, -0.232), (-0.03, 0.158), (0.17, 0.158), (-0.03, -0.232), (0.17, -0.232)] {
+    for (x, y) in [(-0.53f32, 0.135f32), (0.53, 0.135), (-0.53, -0.236), (0.53, -0.236), (-0.03, 0.158), (0.17, 0.158), (-0.03, -0.165), (0.17, -0.165)] {
         m.screw(&SCREW_BLACK, Vec3::new(x, y, f), Vec3::Z, 0.0028, x * 11.0 + y);
     }
 
-    // The pedestal under the panel, with the trim wheel slot and fuel selector.
+    // The pedestal from the switch panel to the floor (POH 7-8): the rudder
+    // trim wheel across its top, the elevator trim wheel down its left side
+    // with the indicator beside it, the microphone on its hook, the cowl flap
+    // lever low down; the fuel selector on the floor behind it.
     let ped = mt(mat::PLASTIC, 0.04, 0.041, 0.044).pat(pat::PANEL);
-    m.rbox(&ped, Vec3::new(0.0, -0.40, z - 0.03), Vec3::new(0.072, 0.17, 0.05), 0.015, Quat::from_rotation_x(0.12));
-    m.rbox(&BLACK, Vec3::new(0.0, -0.40, z + 0.02), Vec3::new(0.012, 0.075, 0.004), 0.003, Quat::from_rotation_x(0.12));
-    rect(m, &mt(mat::GAUGE, 0.02, 0.02, 0.02).x(gauge::TRIM_SCALE), Vec3::new(0.03, -0.40, z + 0.025), Vec3::X, Quat::from_rotation_x(0.12) * Vec3::Y, 0.012, 0.06);
-    let fs = Vec3::new(0.0, FLOOR_Y + 0.004, -0.98);
+    m.rbox(&ped, PED_C, Vec3::new(0.072, 0.17, 0.05), 0.015, PED_ROT);
+    let face = |x: f32, ly: f32, lz: f32| PED_C + PED_ROT * Vec3::new(x, ly, 0.05 + lz);
+    let (fx, fy) = (Vec3::X, PED_ROT * Vec3::Y);
+    // Elevator trim: the wheel's slot, its indicator and legends.
+    m.rbox(&BLACK, face(TRIM_X, 0.0, 0.0), Vec3::new(0.012, 0.072, 0.004), 0.003, PED_ROT);
+    rect(m, &mt(mat::GAUGE, 0.02, 0.02, 0.02).x(gauge::TRIM_SCALE), face(0.022, 0.0, 0.0012), fx, fy, 0.010, 0.055);
+    label_on(m, face(0.0, 0.083, 0.0008), fx, fy, 0.016, 0.0032, "NOSE DN");
+    label_on(m, face(0.0, -0.083, 0.0008), fx, fy, 0.016, 0.0032, "NOSE UP");
+    label_on(m, face(0.05, 0.0, 0.0008), fx, fy, 0.014, 0.0028, "TAKEOFF");
+    // Rudder trim (not simulated): a ribbed wheel lying across the top, its pointer and legends.
+    m.rbox(&BLACK, face(0.0, 0.125, 0.0), Vec3::new(0.047, 0.0065, 0.004), 0.003, PED_ROT);
+    fluted(m, &KNOB, face(0.0, 0.125, -0.024) - fy * 0.005, fy, &[[0.0, 0.0, 0.0], [0.038, 0.0, 0.0], [0.042, 0.002, 1.0], [0.042, 0.008, 1.0], [0.038, 0.010, 0.0], [0.0, 0.010, 0.0]], 120, &teeth(36.0, 0.045, 0.4));
+    m.rbox(&PAINT_WHITE, face(0.0, 0.135, 0.0008), Vec3::new(0.0012, 0.004, 0.0006), 0.0004, PED_ROT);
+    label_on(m, face(-0.035, 0.145, 0.0008), fx, fy, 0.011, 0.003, "LEFT");
+    label_on(m, face(0.035, 0.145, 0.0008), fx, fy, 0.012, 0.003, "RIGHT");
+    label_on(m, face(0.0, 0.106, 0.0008), fx, fy, 0.016, 0.003, "RUD TRIM");
+    // The hand microphone on its hook: a cream body, black grille, the PTT on its side.
+    let mic = face(0.045, -0.07, 0.014);
+    m.rbox(&mt(mat::PLASTIC, 0.035, 0.035, 0.037), face(0.045, -0.025, 0.004), Vec3::new(0.006, 0.006, 0.004), 0.002, PED_ROT);
+    m.rbox(&mt(mat::PLASTIC, 0.55, 0.53, 0.47), mic, Vec3::new(0.018, 0.036, 0.011), 0.009, PED_ROT);
+    m.rbox(&BLACK.pat(pat::KNURL), mic + PED_ROT * Vec3::new(0.0, 0.006, 0.0105), Vec3::new(0.012, 0.016, 0.0015), 0.0012, PED_ROT);
+    m.rbox(&BLACK, mic + PED_ROT * Vec3::new(-0.018, 0.004, 0.0), Vec3::new(0.002, 0.012, 0.005), 0.0015, PED_ROT);
+    // A low floor console from the pedestal's foot back to the fuel selector.
+    m.rbox(&ped, Vec3::new(0.0, FLOOR_Y + 0.011, -1.155), Vec3::new(0.068, 0.014, 0.11), 0.008, Quat::IDENTITY);
+    let fs = FUEL_SEL;
     m.disc(&mt(mat::GAUGE, 0.02, 0.02, 0.02).x(gauge::FUEL_SEL), fs + Vec3::Y * 0.0055, Vec3::Y, Vec3::NEG_Z, 0.06, 32);
     m.lathe(&CHROME, fs, Vec3::Y, &[[0.062, 0.0], [0.062, 0.004], [0.06, 0.005]], 32, false);
-    // The existing fuel handle is a moving piece (see switches).
+    // (The fuel selector's handle is a moving piece, see `switches`.)
+}
+
+/// The black bezel round a row of `n` rocker switches centred on `c`.
+fn rocker_bezel(m: &mut Mesh, c: Vec3, n: usize) {
+    let w = ROCKER_DX * n as f32 * 0.5 + 0.0015;
+    m.rbox(&BLACK, c + Vec3::Z * 0.0018, Vec3::new(w, 0.0135, 0.0018), 0.0015, Quat::IDENTITY);
+    m.rbox(&mt(mat::PLASTIC, 0.008, 0.008, 0.009), c + Vec3::Z * 0.0037, Vec3::new(w - 0.0015, 0.012, 0.0004), 0.0004, Quat::IDENTITY);
 }
 
 /// A carpeted box rising from the floor over an outline in (z, x): a flat top
@@ -756,6 +939,14 @@ fn fittings(m: &mut Mesh) {
     m.tube(&BLACK, &[c + Vec3::Y * 0.025, c + Vec3::new(0.0, 0.06, -0.01)], &|_| 0.006, 8, false);
     m.screw(&SCREW_BLACK, c + Vec3::new(0.026, -0.022, 0.0322), Vec3::Z, 0.0022, 1.0);
     m.screw(&SCREW_BLACK, c + Vec3::new(-0.026, -0.022, 0.0322), Vec3::Z, 0.0022, 2.0);
+    // The emergency gear hand pump between the front seats (POH 7-11: the
+    // handle is pulled forward, then pumped up and down; not simulated): a
+    // grey pump body on the floor, its handle stowed aft along it.
+    let hp = Vec3::new(0.0, FLOOR_Y, -0.70);
+    m.rbox(&GREY, hp + Vec3::new(0.0, 0.03, 0.0), Vec3::new(0.035, 0.03, 0.06), 0.008, Quat::IDENTITY);
+    m.lathe(&STEEL, hp + Vec3::new(0.0, 0.06, -0.035), Vec3::Y, &[[0.012, 0.0], [0.012, 0.012], [0.008, 0.016], [0.0, 0.016]], 14, false);
+    m.tube(&CHROME, &[hp + Vec3::new(0.0, 0.074, -0.035), hp + Vec3::new(0.0, 0.074, 0.05), hp + Vec3::new(0.0, 0.07, 0.10)], &|_| 0.006, 10, true);
+    m.tube(&mt(mat::PLASTIC, 0.03, 0.03, 0.032), &[hp + Vec3::new(-0.035, 0.07, 0.10), hp + Vec3::new(0.035, 0.07, 0.10)], &|_| 0.011, 14, true);
     // Fire extinguisher in its bracket between the front seats.
     let (a, e) = (Vec3::new(0.0, -0.535, -0.56), Vec3::new(0.0, -0.535, -0.28));
     m.tube(&mt(mat::PAINT, 0.45, 0.03, 0.02), &[a, e], &|t| if t < 0.05 || t > 0.95 { 0.03 } else { 0.034 }, 18, true);
@@ -806,9 +997,11 @@ fn extras(m: &mut Mesh) {
     }
     m.rbox(&PAINT_WHITE.pat(pat::PLACARD), Vec3::new(-0.0425, fy - 0.0002, -0.795), Vec3::new(0.022, 0.0003, 0.006), 0.0002, Quat::IDENTITY);
 
-    // (The parking brake's T handle moves: see `switches`.)
+    // The parking brake handle (a piece: see `switches`) comes out of a
+    // bracket under the panel's lower edge.
     let pb = PARK_BRAKE;
-    label(m,pb+Vec3::new(0.0,0.016,-0.008),0.025,0.0045,"PARK BRAKE");
+    m.rbox(&BLACK, pb + Vec3::new(0.0, 0.006, -0.012), Vec3::new(0.014, 0.008, 0.012), 0.003, Quat::IDENTITY);
+    m.lathe(&STEEL, pb, Vec3::Z, &[[0.0075, 0.0], [0.0075, 0.003], [0.0045, 0.0045]], 6, false);
 
     let cf = Vec3::new(0.0,-0.53,PANEL_Z+0.01);
     m.rbox(&BLACK,cf,Vec3::new(0.008,0.035,0.003),0.002,Quat::from_rotation_x(0.12));
@@ -818,124 +1011,286 @@ fn extras(m: &mut Mesh) {
 
 // ---------------------------------------------------------------- controls
 
-fn controls(b: &mut Builder) {
-    // Yokes on their shafts.
-    for xs in [-0.27f32, 0.27] {
-        let mut y = Mesh::default();
-        let c = Vec3::new(xs, -0.06, -1.06);
-        // Start just through the dash face and overlap the yoke hub, leaving
-        // no visible gap in the support bar.
-        y.tube(&CHROME, &[Vec3::new(xs, -0.06, PANEL_Z - 0.014), c - Vec3::Z * 0.02], &|_| 0.0115, 14, false);
-        let path: Vec<Vec3> = [(-0.132, 0.085), (-0.142, 0.04), (-0.135, 0.0), (-0.105, -0.03), (-0.05, -0.042), (0.05, -0.042), (0.105, -0.03), (0.135, 0.0), (0.142, 0.04), (0.132, 0.085)]
-            .iter()
-            .map(|&(dx, dy)| c + Vec3::new(dx, dy, 0.012))
-            .collect();
-        y.tube(&KNOB, &path, &|t| 0.0155 + 0.004 * (1.0 - (t * PI).sin()), 14, true);
-        y.rbox(&KNOB, c + Vec3::new(0.0, -0.03, 0.006), Vec3::new(0.055, 0.032, 0.022), 0.014, Quat::IDENTITY);
-        y.disc(&mt(mat::ALU, 0.6, 0.6, 0.62), c + Vec3::new(0.0, -0.03, 0.0285), Vec3::Z, Vec3::Y, 0.014, 20);
-        y.rbox(&PAINT_WHITE.pat(pat::PLACARD), c + Vec3::new(0.0, -0.005, 0.0285), Vec3::new(0.02, 0.005, 0.0004), 0.0002, Quat::IDENTITY);
-        // Push-to-talk and trim switch on the left horn.
-        y.dome(&mt(mat::PLASTIC, 0.35, 0.03, 0.03), c + Vec3::new(-0.13, 0.095, 0.012), Vec3::new(0.0, 1.0, 0.2), 0.006, 0.004, 10, 0.0);
-        y.rbox(&mt(mat::PLASTIC, 0.08, 0.08, 0.08), c + Vec3::new(-0.115, 0.06, 0.028), Vec3::new(0.004, 0.008, 0.004), 0.002, Quat::IDENTITY);
-        y.screw(&SCREW_BLACK, c + Vec3::new(0.04, -0.055, 0.0285), Vec3::Z, 0.0022, xs);
-        y.screw(&SCREW_BLACK, c + Vec3::new(-0.04, -0.055, 0.0285), Vec3::Z, 0.0022, xs + 1.0);
-        let piece = b.add("yoke", G_FUSE, y, Anim::turn_slide(Drive::new(Input::Roll, -0.6), Drive::new(Input::Pitch, 0.06), Vec3::Z), c, Vec3::Z, None);
-        b.pieces[piece].hotspot = Some(Hotspot::wheel(Vec3::new(-0.115, 0.06, 0.028), 0.009, "trim_down", "trim_up"));
-        // The shaft collar where it comes through the panel.
-        let mut col = Mesh::default();
-        col.lathe(&BLACK, Vec3::new(xs, -0.06, PANEL_Z), Vec3::Z, &[[0.03, 0.0], [0.03, 0.004], [0.016, 0.008], [0.013, 0.008]], 24, false);
-        b.fixed("yoke collar", G_FUSE, col);
+/// The control wheel's hub moulding and horns: grained black plastic, the
+/// horns smoother where the hands go.
+const WHEEL_SHELL: Mat = mt(mat::PLASTIC, 0.026, 0.026, 0.028);
+const WHEEL_GRIP: Mat = mt(mat::PAINT, 0.022, 0.022, 0.024);
+/// The rudder pedals: black-painted castings with raised treads.
+const PEDAL: Mat = mt(mat::SATIN, 0.028, 0.028, 0.03);
+const TREAD: Mat = mt(mat::SATIN, 0.07, 0.07, 0.072);
+/// Push-pull control knobs: the throttle smooth black, the propeller blue
+/// and crenellated, the mixture red with raised points round its rim
+/// (POH 7-18: "red knob with raised points around the circumference").
+const THROTTLE_KNOB: Mat = mt(mat::PAINT, 0.016, 0.016, 0.018);
+const PROP_KNOB: Mat = mt(mat::PAINT, 0.02, 0.065, 0.30);
+const MIXTURE_KNOB: Mat = mt(mat::PAINT, 0.36, 0.022, 0.018);
+const ROCKER_WHITE: Mat = mt(mat::PLASTIC, 0.62, 0.62, 0.58);
+const MASTER_RED: Mat = mt(mat::PLASTIC, 0.40, 0.025, 0.02);
 
-        // Rudder pedals with toe brakes, hanging from a pivot under the panel.
+/// The pedestal: centre, and its lean (the top further aft than the foot).
+const PED_C: Vec3 = Vec3::new(0.0, -0.40, PANEL_Z - 0.03);
+const PED_ROT: Quat = Quat::from_xyzw(0.059964, 0.0, 0.0, 0.9982); // about X by 0.12 rad
+/// The elevator trim wheel's centre line across the pedestal.
+const TRIM_X: f32 = -0.026;
+/// The fuel selector on the floor.
+const FUEL_SEL: Vec3 = Vec3::new(0.0, FLOOR_Y + 0.004, -0.98);
+
+/// The 1970s-80s Cessna control wheel, as on the 172RG of Figure 7-2 and
+/// the PT-OMF photograph: a round steel column from the panel into the top
+/// of a wide hub moulding with a sunk name plate (left plain here: the real
+/// one carries the maker's emblem), and two horns that leave the hub low,
+/// run outboard and turn up into grips taller than the hub, their tops
+/// rounded and leaning in a little. Sizes are estimates from the photograph
+/// against the 3 1/8 in instruments: about 0.33 m across the horns, the hub
+/// 0.17 m wide. The pilot's wheel carries the optional push-to-talk and
+/// electric trim switches on its left horn and the map light under the hub.
+fn wheel(b: &mut Builder, xs: f32) {
+    let mut y = Mesh::default();
+    let c = Vec3::new(xs, YOKE_Y, -1.06);
+    let hc = c + HUB;
+    let tilt = Quat::from_rotation_x(-0.12);
+    // The column, from just behind the panel face into the hub, with its clamp.
+    y.tube(&CHROME, &[Vec3::new(xs, YOKE_Y, PANEL_Z - 0.014), c + Vec3::Z * 0.004], &|_| 0.0125, 20, false);
+    y.lathe(&BLACK, c - Vec3::Z * 0.034, Vec3::Z, &[[0.0124, 0.0], [0.0165, 0.002], [0.0165, 0.012], [0.0124, 0.014]], 22, true);
+    // The hub: a moulded cover, its front face framed by a raised lip.
+    y.rbox(&WHEEL_SHELL, hc, Vec3::new(0.083, 0.041, 0.033), 0.016, tilt);
+    y.rbox(&WHEEL_SHELL, hc + tilt * Vec3::new(0.0, 0.0, 0.0035), Vec3::new(0.077, 0.035, 0.0325), 0.012, tilt);
+    let on = |p: Vec3| hc + tilt * p;
+    // The name plate in its recess, low on the right of the face.
+    y.rbox(&BLACK, on(Vec3::new(0.030, -0.020, 0.0352)), Vec3::new(0.034, 0.009, 0.0012), 0.0012, tilt);
+    y.rbox(&mt(mat::ALU, 0.60, 0.59, 0.55), on(Vec3::new(0.030, -0.020, 0.0362)), Vec3::new(0.031, 0.0068, 0.0007), 0.0006, tilt);
+    // The horns: an elliptical section, deeper fore and aft than across.
+    let horn: [(f32, f32, f32); 11] = [(0.050, -0.020, -0.004), (0.078, -0.031, 0.0), (0.104, -0.036, 0.004), (0.126, -0.033, 0.007), (0.142, -0.022, 0.009), (0.151, -0.004, 0.010), (0.154, 0.022, 0.009), (0.154, 0.050, 0.008), (0.152, 0.076, 0.005), (0.148, 0.096, 0.001), (0.143, 0.108, -0.003)];
+    for sx in [-1.0f32, 1.0] {
+        let pts: Vec<Vec3> = horn.iter().map(|&(x, yy, z)| hc + Vec3::new(sx * x, yy, z)).collect();
+        let r = |t: f32| {
+            let (g, e) = (smoothstep(0.25, 0.5, t), smoothstep(0.85, 1.0, t));
+            (0.0145 + 0.0015 * g - 0.0025 * e, 0.0150 - 0.0018 * g + 0.0003 * e)
+        };
+        sweep(&mut y, &WHEEL_SHELL, &pts[..5], Vec3::Z, &|t| r(t * 0.4), &|_| 0.0, 20);
+        sweep(&mut y, &WHEEL_GRIP, &pts[4..], Vec3::Z, &|t| r(0.4 + t * 0.6), &|_| 0.0, 20);
+        y.dome(&WHEEL_GRIP, pts[10], (pts[10] - pts[9]).normalize(), 0.0135, 0.010, 20, 0.0);
+    }
+    let piece_trim = if xs < 0.0 {
+        // Push-to-talk on top of the left horn, under the thumb.
+        let p = hc + Vec3::new(-0.149, 0.094, 0.012);
+        let n = Vec3::new(0.25, 0.35, 0.9).normalize();
+        y.lathe(&BLACK, p, n, &[[0.0062, -0.004], [0.0062, 0.0045], [0.0052, 0.0056], [0.0, 0.0056]], 16, false);
+        y.dome(&mt(mat::PLASTIC, 0.30, 0.03, 0.025), p + n * 0.0056, n, 0.0042, 0.0024, 14, 0.0);
+        // Electric trim: a split rocker on the horn's aft face (both halves together trim).
+        let q = hc + Vec3::new(-0.153, 0.058, 0.0245);
+        y.rbox(&BLACK, q, Vec3::new(0.0066, 0.0115, 0.003), 0.002, Quat::IDENTITY);
+        for dx in [-0.0029f32, 0.0029] {
+            y.rbox(&mt(mat::PLASTIC, 0.075, 0.075, 0.08), q + Vec3::new(dx, 0.0, 0.0034), Vec3::new(0.0022, 0.0088, 0.0022), 0.0012, Quat::IDENTITY);
+        }
+        // The map light under the hub: its lens facing down, the knurled dimmer at the back.
+        let ml = hc + Vec3::new(0.012, -0.046, 0.004);
+        y.rbox(&BLACK, ml, Vec3::new(0.024, 0.007, 0.018), 0.004, Quat::IDENTITY);
+        y.disc(&mt(mat::PLASTIC, 0.55, 0.52, 0.42), ml - Vec3::Y * 0.0072, Vec3::NEG_Y, Vec3::Z, 0.009, 16);
+        fluted(&mut y, &BLACK, ml + Vec3::new(0.012, 0.0, 0.018), Vec3::Z, &[[0.0065, 0.0, 0.0], [0.0068, 0.0006, 1.0], [0.0068, 0.0072, 1.0], [0.006, 0.0085, 0.0], [0.0, 0.0086, 0.0]], 48, &teeth(24.0, 0.07, 0.4));
+        Some(q - c)
+    } else {
+        None
+    };
+    let piece = b.add("yoke", G_FUSE, y, Anim::turn_slide(Drive::new(Input::Roll, -0.6), Drive::new(Input::Pitch, 0.06), Vec3::Z), c, Vec3::Z, None);
+    if let Some(at) = piece_trim {
+        b.pieces[piece].hotspot = Some(Hotspot::wheel(at, 0.010, "trim_down", "trim_up"));
+    }
+    // The column's boss where it comes through the panel, its bushing.
+    let mut col = Mesh::default();
+    let at = Vec3::new(xs, YOKE_Y, PANEL_Z);
+    col.lathe(&BLACK, at, Vec3::Z, &[[0.0195, 0.0], [0.0195, 0.0025], [0.017, 0.0055], [0.0145, 0.0062], [0.0132, 0.0045]], 28, false);
+    col.lathe(&mt(mat::PLASTIC, 0.06, 0.06, 0.062), at, Vec3::Z, &[[0.0132, 0.0045], [0.0128, 0.001]], 28, false);
+    b.fixed("yoke collar", G_FUSE, col);
+}
+
+/// A Cessna rudder pedal: a black casting wider at the toe than at the heel,
+/// raised treads across it, hanging on its arm from the rudder bar; the whole
+/// pedal tips forward for the toe brake.
+fn pedal(b: &mut Builder, x: f32, side: f32) {
+    let mut p = Mesh::default();
+    let pv = Vec3::new(x, -0.27, -1.36);
+    let pc = Vec3::new(x, -0.47, -1.15);
+    let tilt = Quat::from_rotation_x(-0.45);
+    let (fx, fy, fz) = (tilt * Vec3::X, tilt * Vec3::Y, tilt * Vec3::Z);
+    // The arm from the rudder bar, bent to come in behind the pedal.
+    p.tube(&GREY, &[pv, pv.lerp(pc, 0.6) + Vec3::new(0.0, 0.0, -0.025), pc - fz * 0.002 + fy * 0.03], &|_| 0.0085, 10, true);
+    p.lathe(&STEEL, pv - Vec3::X * 0.014, Vec3::X, &[[0.012, 0.0], [0.012, 0.028], [0.0, 0.028]], 14, false);
+    // The casting: a chamfered trapezoid.
+    let outline: Vec<Vec2> = [(-0.026, -0.064), (0.026, -0.064), (0.031, -0.059), (0.037, 0.052), (0.033, 0.062), (0.026, 0.066), (-0.026, 0.066), (-0.033, 0.062), (-0.037, 0.052), (-0.031, -0.059)].iter().map(|&(a, b)| Vec2::new(a, b)).collect();
+    p.slab(&PEDAL, &outline, &[], pc + fz * 0.010, fx, fy, 0.009);
+    // A rim round the edge and treads across, worn lighter on their tops.
+    for k in 0..8 {
+        let v = -0.052 + k as f32 * 0.0148;
+        let w = 0.027 + 0.008 * (v + 0.064) / 0.12;
+        p.rbox(&TREAD, pc + fz * 0.0112 + fy * v, Vec3::new(w, 0.0024, 0.0016), 0.0011, tilt);
+    }
+    p.rbox(&PEDAL, pc + fz * 0.0108 + fy * 0.061, Vec3::new(0.03, 0.004, 0.0022), 0.0018, tilt);
+    p.rbox(&PEDAL, pc + fz * 0.0108 - fy * 0.061, Vec3::new(0.024, 0.0035, 0.0022), 0.0016, tilt);
+    // The toe brake's master cylinder rod from the top of the pedal.
+    p.tube(&CHROME, &[pc + fy * 0.05 - fz * 0.004, pc + Vec3::new(0.0, 0.10, -0.08)], &|_| 0.0045, 8, true);
+    p.lathe(&GREY, pc + Vec3::new(0.0, 0.10, -0.08), (pc + Vec3::new(0.0, 0.10, -0.08) - (pc + fy * 0.05)).normalize(), &[[0.009, 0.0], [0.009, 0.05], [0.0, 0.05]], 12, false);
+    b.add("pedal", G_FUSE, p, Anim::hinge2(Drive::new(Input::Yaw, side * 0.2), Drive::new(Input::Brake(side), 0.14)), pv, Vec3::X, None);
+}
+
+/// A push-pull knob whose rim is shaped (`edge`, see `fluted`) on a chrome
+/// shaft that runs back through the panel.
+fn push_pull(m: &mut Mesh, mm: &Mat, at: Vec3, prof: &[[f32; 3]], segs: usize, edge: &dyn Fn(f32) -> f32) {
+    m.tube(&CHROME, &[at - Vec3::Z * 0.09, at + Vec3::Z * 0.021], &|_| 0.0034, 12, false);
+    fluted(m, mm, at + Vec3::Z * 0.02, Vec3::Z, prof, segs, edge);
+}
+
+fn controls(b: &mut Builder) {
+    for xs in [-0.27f32, 0.27] {
+        wheel(b, xs);
         for dx in [-0.085f32, 0.085] {
-            let mut p = Mesh::default();
-            let pv = Vec3::new(xs + dx, -0.27, -1.36);
-            let pc = Vec3::new(xs + dx, -0.47, -1.15);
-            p.tube(&GREY, &[pv, pc], &|_| 0.009, 8, true);
-            let tilt = Quat::from_rotation_x(-0.45);
-            p.rbox(&ALU, pc + Vec3::new(0.0, 0.0, 0.008), Vec3::new(0.034, 0.06, 0.005), 0.004, tilt);
-            p.rbox(&RUBBER.pat(pat::KNURL), pc + Vec3::new(0.0, -0.005, 0.0145), Vec3::new(0.03, 0.04, 0.0025), 0.002, tilt);
-            p.tube(&CHROME, &[pc + Vec3::new(0.0, 0.05, 0.0), pc + Vec3::new(0.0, 0.10, -0.08)], &|_| 0.005, 8, true);
-            b.add("pedal", G_FUSE, p, Anim::hinge2(Drive::new(Input::Yaw, dx.signum() * 0.2), Drive::new(Input::Brake(dx.signum()), 0.14)), pv, Vec3::X, None);
+            pedal(b, xs + dx, dx.signum());
         }
     }
-    // Throttle.
+    // Throttle: a large smooth black knob, a groove round its waist and a
+    // turned aluminium face; pushed in to open.
     let mut t = Mesh::default();
-    t.tube(&CHROME, &[Vec3::new(0.0, -0.195, PANEL_Z - 0.09), Vec3::new(0.0, -0.195, PANEL_Z + 0.02)], &|_| 0.005, 12, false);
-    t.lathe(&KNOB, Vec3::new(0.0, -0.195, PANEL_Z + 0.02), Vec3::Z, &[[0.005, 0.0], [0.017, 0.006], [0.019, 0.02], [0.017, 0.027], [0.0, 0.028]], 22, true);
+    let tp = Vec3::new(0.0, -0.195, PANEL_Z);
+    push_pull(&mut t, &THROTTLE_KNOB, tp, &[[0.0035, 0.0, 0.0], [0.009, 0.002, 0.0], [0.0158, 0.0058, 0.0], [0.0172, 0.0085, 0.0], [0.0175, 0.012, 0.0], [0.0166, 0.0132, 0.0], [0.0166, 0.0148, 0.0], [0.0177, 0.0162, 0.0], [0.0177, 0.0225, 0.0], [0.0168, 0.0255, 0.0], [0.0145, 0.0272, 0.0], [0.0118, 0.0276, 0.0]], 40, &|_| 1.0);
+    t.lathe(&mt(mat::ALU, 0.66, 0.66, 0.64), tp + Vec3::Z * 0.0476, Vec3::Z, &[[0.0118, -0.0004], [0.0112, 0.0002], [0.0, 0.0005]], 32, true);
     b.add("throttle", G_FUSE, t, Anim::slide(Drive::new(Input::Throttle, -0.06).offset(0.06), Vec3::Z), Vec3::ZERO, Vec3::Z, None);
-    // Gear handle: a lever with a wheel-shaped knob.
+    // Gear lever: a short arm out of its slot with a knob shaped like a
+    // wheel and tyre; pulled out of a detent, then moved up or down.
     let mut g = Mesh::default();
     let gp = GEAR_PIVOT;
-    g.tube(&CHROME, &[gp, gp + Vec3::Z * 0.05], &|_| 0.004, 8, false);
-    g.lathe(&mt(mat::PLASTIC, 0.85, 0.85, 0.83), gp + Vec3::new(-0.007, 0.0, 0.05), Vec3::X, &[[0.0, 0.0], [0.013, 0.0], [0.015, 0.003], [0.015, 0.011], [0.013, 0.014], [0.0, 0.014]], 20, false);
+    g.tube(&CHROME, &[gp - Vec3::Z * 0.004, gp + Vec3::Z * 0.044], &|t| 0.0036 + 0.0008 * t, 10, false);
+    let kc = gp + Vec3::Z * 0.05;
+    // The tyre: a rounded crown with two tread grooves, sidewalls down to the hub.
+    let tyre: Vec<[f32; 2]> = vec![[0.0072, -0.0068], [0.0108, -0.0068], [0.0128, -0.0058], [0.0136, -0.0040], [0.0136, -0.0026], [0.0129, -0.0021], [0.0129, -0.0011], [0.0137, -0.0006], [0.0137, 0.0006], [0.0129, 0.0011], [0.0129, 0.0021], [0.0136, 0.0026], [0.0136, 0.0040], [0.0128, 0.0058], [0.0108, 0.0068], [0.0072, 0.0068]];
+    g.lathe(&mt(mat::RUBBER, 0.02, 0.02, 0.022), kc, Vec3::X, &tyre, 40, false);
+    for s in [-1.0f32, 1.0] {
+        g.lathe(&CHROME, kc + Vec3::X * (s * 0.0068), Vec3::X * s, &[[0.0072, 0.0], [0.0066, 0.0008], [0.0035, 0.0012], [0.0025, 0.0018], [0.0, 0.0018]], 24, true);
+    }
     b.add("gear handle", G_FUSE, g, Anim::hinge(Drive::new(Input::GearHandle, 0.45)), gp, Vec3::X, None);
-    // Flap lever with its airfoil-shaped knob.
+    // Flap lever: an arm with a little wing on its end, airfoil in section
+    // (its leading edge toward the pilot), reaching out to the right.
     let mut fl = Mesh::default();
     let fp = Vec3::new(0.15, -0.195, PANEL_Z - 0.01);
-    fl.tube(&CHROME, &[fp, fp + Vec3::Z * 0.035], &|_| 0.0035, 8, false);
-    let foil: Vec<Vec2> = (0..20).map(|k| { let a = k as f32 / 20.0 * TAU; Vec2::new(0.016 * a.cos(), 0.006 * a.sin() * (1.0 - 0.5 * a.cos())) }).collect();
-    fl.slab(&PAINT_WHITE, &foil, &[], fp + Vec3::new(0.0, 0.0, 0.045), Vec3::X, Vec3::Y, 0.01);
+    fl.tube(&CHROME, &[fp, fp + Vec3::Z * 0.036], &|_| 0.003, 10, false);
+    let (chord, th) = (0.026f32, 0.30f32);
+    let half = |x: f32| 5.0 * th * chord * (0.2969 * x.sqrt() - 0.126 * x - 0.3516 * x * x + 0.2843 * x.powi(3) - 0.1036 * x.powi(4));
+    let n = 14;
+    let mut foil: Vec<Vec2> = Vec::new();
+    for k in 0..=n {
+        let x = 1.0 - (k as f32 / n as f32 * PI).cos() * 0.5 - 0.5; // 0 at the leading edge
+        foil.push(Vec2::new(-chord * x, half(x) + 0.0009));
+    }
+    for k in (1..n).rev() {
+        let x = 1.0 - (k as f32 / n as f32 * PI).cos() * 0.5 - 0.5;
+        foil.push(Vec2::new(-chord * x, -half(x) * 0.8 + 0.0009));
+    }
+    foil.reverse();
+    // (the outline in (z, y) about the arm's end: z = the leading edge.)
+    fl.slab(&mt(mat::PLASTIC, 0.62, 0.62, 0.6), &foil, &[], fp + Vec3::new(-0.004, 0.0, 0.058), Vec3::Z, Vec3::Y, 0.036);
     b.add("flap lever", G_FUSE, fl, Anim::hinge(Drive::new(Input::FlapLever, 0.7).offset(-0.35)), fp, Vec3::X, None);
-    // Elevator trim wheel.
+    // Elevator trim wheel: down the left side of the pedestal, ribbed for
+    // the thumb all round its rim; rolled forward for nose down.
     let mut w = Mesh::default();
-    let wc = Vec3::new(0.0, -0.40, PANEL_Z + 0.0);
-    w.lathe(&BLACK.pat(pat::KNURL), wc - Vec3::X * 0.008, Vec3::X, &[[0.0, 0.0], [0.058, 0.0], [0.062, 0.004], [0.062, 0.012], [0.058, 0.016], [0.0, 0.016]], 40, false);
+    let wc = PED_C + PED_ROT * Vec3::new(TRIM_X, 0.0, 0.05 - 0.033);
+    fluted(&mut w, &KNOB, wc - Vec3::X * 0.008, Vec3::X, &[[0.0, 0.0, 0.0], [0.055, 0.0, 0.0], [0.0595, 0.0018, 1.0], [0.0595, 0.0142, 1.0], [0.055, 0.016, 0.0], [0.0, 0.016, 0.0]], 176, &teeth(44.0, 0.05, 0.45));
     b.add("trim wheel", G_FUSE, w, Anim::hinge(Drive::new(Input::Trim, 9.0)), wc, Vec3::X, None);
 }
 
 // ---------------------------------------------------------------- switches
 
-/// Where the ignition key, the battery master rocker, the mixture knob and
-/// the parking brake handle are (body frame); their hotspots are there too.
-const KEY: Vec3 = Vec3::new(-0.48, -0.15, PANEL_Z + 0.0005);
-const MASTER: Vec3 = Vec3::new(-0.495, -0.205, PANEL_Z + 0.0065);
+/// The column's height where it comes out of the panel, the hub's centre from the column's end.
+const YOKE_Y: f32 = -0.072;
+const HUB: Vec3 = Vec3::new(0.0, -0.032, 0.014);
+/// The switch row along the bottom panel: its height, the auxiliary fuel
+/// pump's rocker, the white rockers (two of which move).
+const SW_Y: f32 = -0.188;
+const AUX_PUMP_X: f32 = -0.527;
+const ROCKER_X0: f32 = -0.262;
+const ROCKER_DX: f32 = 0.0175;
+const ROCKERS: [&str; 6] = ["BCN", "LAND", "TAXI", "NAV", "STROBE", "PITOT HT"];
+const LANDING_ROCKER: usize = 1;
+const PITOT_ROCKER: usize = 5;
+/// Where the ignition key, the battery master rocker, the carburettor
+/// heat and mixture knobs and the parking brake handle are (body frame);
+/// their hotspots are there too.
+const KEY: Vec3 = Vec3::new(-0.448, -0.214, PANEL_Z + 0.0005);
+const MASTER: Vec3 = Vec3::new(-0.4985, SW_Y, PANEL_Z + 0.0065);
+const CARB: Vec3 = Vec3::new(-0.055, -0.195, PANEL_Z);
 const MIXTURE: Vec3 = Vec3::new(0.094, -0.195, PANEL_Z);
-const PARK_BRAKE: Vec3 = Vec3::new(-0.40, -0.265, PANEL_Z + 0.01);
+const PARK_BRAKE: Vec3 = Vec3::new(-0.40, -0.262, PANEL_Z + 0.01);
+
+/// A rocker switch's paddle, its top pressed in when `on` (a piece of its own).
+fn rocker(mm: &Mat, at: Vec3, hx: f32) -> Mesh {
+    let mut r = Mesh::default();
+    r.rbox(mm, at, Vec3::new(hx, 0.0105, 0.004), 0.002, Quat::IDENTITY);
+    // The paddle's dished face: a darker groove across its middle.
+    r.rbox(&mt(mat::PLASTIC, mm.col.x * 0.6, mm.col.y * 0.6, mm.col.z * 0.6), at + Vec3::Z * 0.0036, Vec3::new(hx * 0.85, 0.0007, 0.0006), 0.0003, Quat::IDENTITY);
+    r
+}
 
 /// The switches and knobs that show what they are set to, worked by the
 /// keys and by the mouse (`HOTSPOTS`).
 fn switches(b: &mut Builder) {
-    // The key turns clockwise from OFF to BOTH, and on to START while the starter runs.
+    // The key: steel blade into the lock, a flat black head standing out of
+    // it, built at OFF (turned 60° left); it turns clockwise through R and L
+    // to BOTH, and on to START while the starter runs.
     let mut k = Mesh::default();
-    k.rbox(&mt(mat::STEEL, 0.6, 0.55, 0.4), KEY + Vec3::Z * 0.014, Vec3::new(0.003, 0.009, 0.008), 0.0015, Quat::IDENTITY);
-    k.rbox(&BLACK, KEY + Vec3::Z * 0.028, Vec3::new(0.004, 0.012, 0.009), 0.003, Quat::IDENTITY);
-    b.add("ignition key", G_FUSE, k, Anim::hinge(Drive::new(Input::Ignition, -0.8)), KEY, Vec3::Z, None);
-    // The red battery master rocker: its top pressed in when on.
-    let mut r = Mesh::default();
-    r.rbox(&mt(mat::PLASTIC, 0.35, 0.02, 0.02), MASTER, Vec3::new(0.0062, 0.011, 0.004), 0.002, Quat::IDENTITY);
-    b.add("master switch", G_FUSE, r, Anim::hinge(Drive::new(Input::Master, -0.36).offset(0.18)), MASTER - Vec3::Z * 0.004, Vec3::X, None);
-    let mut lights = Mesh::default();
-    let lp = Vec3::new(-0.405, -0.205, PANEL_Z + 0.0065);
-    lights.rbox(&KNOB, lp, Vec3::new(0.0062, 0.011, 0.004), 0.002, Quat::IDENTITY);
-    b.add("landing light switch", G_FUSE, lights, Anim::hinge(Drive::new(Input::LandingLights, -0.36).offset(0.18)), lp - Vec3::Z * 0.004, Vec3::X, None);
+    let at_off = Quat::from_rotation_z(60f32.to_radians());
+    k.rbox(&mt(mat::STEEL, 0.62, 0.58, 0.42), KEY + Vec3::Z * 0.0075, Vec3::new(0.0011, 0.0042, 0.0055), 0.0006, at_off);
+    k.rbox(&mt(mat::STEEL, 0.62, 0.58, 0.42), KEY + Vec3::Z * 0.0135, Vec3::new(0.0014, 0.0068, 0.0012), 0.0006, at_off);
+    k.rbox(&mt(mat::PLASTIC, 0.03, 0.03, 0.032), KEY + Vec3::Z * 0.0225, Vec3::new(0.0028, 0.0118, 0.0088), 0.0026, at_off);
+    k.rbox(&mt(mat::PLASTIC, 0.05, 0.05, 0.052), KEY + Vec3::Z * 0.0225, Vec3::new(0.0030, 0.0082, 0.0052), 0.0014, at_off);
+    b.add("ignition key", G_FUSE, k, Anim::hinge(Drive::new(Input::Ignition, -FRAC_PI_2)), KEY, Vec3::Z, None);
+    // The split red master: ALT on the left, BAT on the right; the
+    // simulator has one master, so the two halves move together.
+    let (alt, bat) = (MASTER - Vec3::X * 0.0063, MASTER + Vec3::X * 0.0063);
+    b.add("master switch", G_FUSE, rocker(&MASTER_RED, bat, 0.0057), Anim::hinge(Drive::new(Input::Master, -0.36).offset(0.18)), bat - Vec3::Z * 0.004, Vec3::X, None);
+    b.add("alternator switch", G_FUSE, rocker(&MASTER_RED, alt, 0.0057), Anim::hinge(Drive::new(Input::Master, -0.36).offset(0.18)), alt - Vec3::Z * 0.004, Vec3::X, None);
+    for (i, name, input) in [(LANDING_ROCKER, "landing light switch", Input::LandingLights), (PITOT_ROCKER, "pitot heat switch", Input::PitotHeat)] {
+        let at = Vec3::new(ROCKER_X0 + i as f32 * ROCKER_DX, SW_Y, PANEL_Z + 0.0065);
+        b.add(name, G_FUSE, rocker(&ROCKER_WHITE, at, 0.0058), Anim::hinge(Drive::new(input, -0.36).offset(0.18)), at - Vec3::Z * 0.004, Vec3::X, None);
+    }
+    // The fuel selector's handle: a tapered black pointer with a grip ridge
+    // and a white line down it, over the placard.
     let mut fuel = Mesh::default();
-    let fs = Vec3::new(0.0, FLOOR_Y + 0.004, -0.98);
-    fuel.rbox(&mt(mat::PLASTIC, 0.35, 0.03, 0.02), fs + Vec3::new(0.0, 0.012, -0.018), Vec3::new(0.009, 0.008, 0.026), 0.006, Quat::IDENTITY);
+    let fs = FUEL_SEL;
+    let ptr: Vec<Vec2> = [(-0.011, 0.028), (-0.0125, 0.012), (-0.009, -0.035), (-0.003, -0.052), (0.003, -0.052), (0.009, -0.035), (0.0125, 0.012), (0.011, 0.028), (0.0, 0.032)].iter().map(|&(a, b)| Vec2::new(a, b)).collect();
+    // (outline in (x, -z): the pointer forward, the grip aft)
+    fuel.slab(&mt(mat::PAINT, 0.03, 0.03, 0.032), &ptr, &[], fs + Vec3::Y * 0.016, Vec3::X, Vec3::NEG_Z, 0.010);
+    fuel.rbox(&mt(mat::PAINT, 0.03, 0.03, 0.032), fs + Vec3::new(0.0, 0.0215, 0.004), Vec3::new(0.0035, 0.0065, 0.024), 0.003, Quat::IDENTITY);
+    fuel.rbox(&PAINT_WHITE, fs + Vec3::new(0.0, 0.0163, -0.036), Vec3::new(0.0012, 0.0004, 0.013), 0.0003, Quat::IDENTITY);
+    fuel.lathe(&CHROME, fs, Vec3::Y, &[[0.007, 0.004], [0.007, 0.008], [0.0, 0.0085]], 14, false);
     b.add("fuel selector", G_FUSE, fuel, Anim::hinge(Drive::new(Input::FuelValve, -FRAC_PI_2)), fs, Vec3::Y, None);
+    // The propeller control: blue, crenellated all round.
     let mut prop = Mesh::default();
     let pp = Vec3::new(0.048, -0.195, PANEL_Z);
-    prop.tube(&CHROME, &[pp - Vec3::Z * 0.02, pp + Vec3::Z * 0.02], &|_| 0.0045, 10, false);
-    prop.lathe(&mt(mat::PLASTIC, 0.02, 0.05, 0.25).pat(pat::KNURL), pp + Vec3::Z * 0.02, Vec3::Z, &[[0.0045,0.0],[0.014,0.004],[0.015,0.018],[0.013,0.022],[0.0,0.023]],18,true);
-    b.add("prop control", G_FUSE, prop, Anim::slide(Drive::new(Input::PropControl,-0.05).offset(0.05),Vec3::Z),pp,Vec3::Z,None);
-    let mut cowl = Mesh::default();
+    push_pull(&mut prop, &PROP_KNOB, pp, &[[0.0034, 0.0, 0.0], [0.0085, 0.0025, 0.2], [0.0142, 0.0055, 1.0], [0.0147, 0.0075, 1.0], [0.0147, 0.0185, 1.0], [0.0138, 0.0215, 0.8], [0.0118, 0.0232, 0.0], [0.0, 0.0236, 0.0]], 120, &teeth(10.0, 0.16, 0.25));
+    b.add("prop control", G_FUSE, prop, Anim::slide(Drive::new(Input::PropControl, -0.05).offset(0.05), Vec3::Z), pp, Vec3::Z, None);
     // Cowl flaps: a lever in a gated slot low on the pedestal.
-    let rot = Quat::from_rotation_x(0.12);
+    let mut cowl = Mesh::default();
+    let rot = PED_ROT;
     let cf = Vec3::new(0.0, -0.53, PANEL_Z + 0.01);
-
     cowl.tube(&CHROME, &[cf, cf + Vec3::new(0.0, 0.01, 0.04)], &|_| 0.003, 8, false);
     cowl.rbox(&mt(mat::PLASTIC, 0.03, 0.03, 0.03), cf + Vec3::new(0.0, 0.012, 0.045), Vec3::new(0.018, 0.006, 0.01), 0.004, rot);
-
-    b.add("cowl flap lever", G_FUSE, cowl, Anim::slide(Drive::new(Input::CowlFlaps,0.035),Vec3::Z),cf,Vec3::Z,None);
-    // The mixture knob: pushed in rich, pulled out to lean and cut off.
+    b.add("cowl flap lever", G_FUSE, cowl, Anim::slide(Drive::new(Input::CowlFlaps, 0.035), Vec3::Z), cf, Vec3::Z, None);
+    // The mixture: red, ribbed round the rim, the lock button in its end.
     let mut x = Mesh::default();
-    x.tube(&CHROME, &[MIXTURE - Vec3::Z * 0.02, MIXTURE + Vec3::Z * 0.02], &|_| 0.0045, 10, false);
-    x.lathe(&mt(mat::PLASTIC, 0.35, 0.02, 0.02).pat(pat::KNURL), MIXTURE + Vec3::Z * 0.02, Vec3::Z, &[[0.0045, 0.0], [0.014, 0.004], [0.015, 0.018], [0.013, 0.022], [0.0, 0.023]], 18, true);
+    push_pull(&mut x, &MIXTURE_KNOB, MIXTURE, &[[0.0034, 0.0, 0.0], [0.0085, 0.0025, 0.2], [0.0142, 0.0055, 1.0], [0.0147, 0.0075, 1.0], [0.0147, 0.0185, 1.0], [0.0138, 0.0215, 0.6], [0.0112, 0.0232, 0.0], [0.0062, 0.0234, 0.0]], 144, &teeth(24.0, 0.07, 0.5));
+    x.lathe(&CHROME, MIXTURE + Vec3::Z * 0.0434, Vec3::Z, &[[0.0062, -0.0002], [0.0058, 0.0016], [0.0045, 0.0022], [0.0, 0.0023]], 20, true);
     b.add("mixture knob", G_FUSE, x, Anim::slide(Drive::new(Input::Mixture, -0.05).offset(0.05), Vec3::Z), MIXTURE, Vec3::Z, None);
-    // The parking brake: a red T handle, pulled out when set.
+    // Carburettor heat: a plain black knob with an aluminium face, pulled out for heat.
+    let mut ch = Mesh::default();
+    push_pull(&mut ch, &THROTTLE_KNOB, CARB, &[[0.0034, 0.0, 0.0], [0.008, 0.002, 0.0], [0.0122, 0.0055, 0.0], [0.0126, 0.0085, 0.0], [0.0126, 0.0175, 0.0], [0.0116, 0.0195, 0.0], [0.0085, 0.0202, 0.0]], 32, &|_| 1.0);
+    ch.lathe(&mt(mat::ALU, 0.66, 0.66, 0.64), CARB + Vec3::Z * 0.0402, Vec3::Z, &[[0.0085, -0.0004], [0.008, 0.0002], [0.0, 0.0004]], 24, true);
+    b.add("carb heat knob", G_FUSE, ch, Anim::slide(Drive::new(Input::CarbHeat, 0.035), Vec3::Z), CARB, Vec3::Z, None);
+    // The parking brake: a broad, flat aluminium handle under the panel in
+    // front of the pilot, pulled out (and turned) to set.
     let mut p = Mesh::default();
-    p.tube(&CHROME, &[PARK_BRAKE - Vec3::Z * 0.03, PARK_BRAKE + Vec3::Z * 0.02], &|_| 0.0035, 8, false);
-    p.rbox(&mt(mat::PLASTIC, 0.35, 0.03, 0.02), PARK_BRAKE + Vec3::Z * 0.026, Vec3::new(0.028, 0.007, 0.007), 0.005, Quat::IDENTITY);
+    let pb = PARK_BRAKE;
+    p.tube(&CHROME, &[pb - Vec3::Z * 0.04, pb + Vec3::Z * 0.018], &|_| 0.0035, 10, false);
+    p.rbox(&ALU, pb + Vec3::new(0.0, 0.0, 0.026), Vec3::new(0.042, 0.0045, 0.013), 0.004, Quat::from_rotation_x(-0.08));
+    p.rbox(&ALU, pb + Vec3::new(0.0, 0.0012, 0.0115), Vec3::new(0.0085, 0.0045, 0.006), 0.003, Quat::IDENTITY);
+    label_on(&mut p, pb + Vec3::new(0.0, 0.0047, 0.027), Vec3::X, Vec3::NEG_Z, 0.022, 0.0042, "PARK BRAKE");
     b.add("parking brake", G_FUSE, p, Anim::slide(Drive::new(Input::ParkingBrake, 0.04), Vec3::Z), PARK_BRAKE, Vec3::Z, None);
 }
 
@@ -944,7 +1299,13 @@ pub const MOUSE_ACTIONS: &[&str] = &["prop_up", "prop_down", "cowl_open", "cowl_
     // (an airliner's or business jet's autoflight panel: the G650's Guidance Panel)
     "ap_vs", "ap_vs_up", "ap_vs_down", "ap_at", "ap_spd_up", "ap_spd_down",
     // (a twin jet's L and R fuel control and battery switches: the G650's)
-    "fuel_control_l", "fuel_control_r", "battery_l", "battery_r"];
+    "fuel_control_l", "fuel_control_r", "battery_l", "battery_r",
+    // (the A350's ENG MASTER 1/2 levers, BAT 1/2 pushbuttons and ENG MODE selector: the same pairs and the starter)
+    "eng_master_1", "eng_master_2", "bat_1", "bat_2", "eng_mode",
+    // (the A350's EFIS range selector)
+    "nd_range_up", "nd_range_down",
+    // (a yoke's AP DISC button, the G650's; the A350's sidestick take-over and A/THR instinctive disconnect pushbuttons)
+    "ap_disc", "athr_disc"];
 
 pub fn action_label(id: &str) -> &str {
     crate::i18n::try_tr(&format!("action.{id}")).unwrap_or(id)
@@ -958,14 +1319,21 @@ pub fn moving_piece(h: &Hotspot) -> Option<&'static str> {
         "parking_brake" => Some("parking brake"), "landing_lights" => Some("landing light switch"),
         "brake_left" | "brake_right" => Some("pedal"),
         "fuel_valve" => Some("fuel selector"), "prop_up" => Some("prop control"),
-        "cowl_open" => Some("cowl flap lever"), _ => None,
+        "cowl_open" => Some("cowl flap lever"),
+        "carb_heat" => Some("carb heat knob"), "pitot_heat" => Some("pitot heat switch"), _ => None,
     }
 }
 
 fn label(m: &mut Mesh, c: Vec3, hx: f32, hy: f32, text: &str) {
+    label_on(m, c, Vec3::X, Vec3::Y, hx, hy, text);
+}
+/// A printed legend (white on the panel's black) in the plane of `ax`, `ay`;
+/// `text` must already be in `b747::deck::STRINGS` (see bonanza::cabin's note:
+/// that table is not to grow for these panels).
+fn label_on(m: &mut Mesh, c: Vec3, ax: Vec3, ay: Vec3, hx: f32, hy: f32, text: &str) {
     use crate::aircraft::b747::deck;
     let mm = mt(mat::PLASTIC, 0.035, 0.036, 0.038).pat(pat::LEGEND).x((16 * deck::sid(text)) as f32);
-    deck::rect(m, &mm, c, Vec3::X, Vec3::Y, hx, hy);
+    deck::rect(m, &mm, c, ax, ay, hx, hy);
 }
 
 /// What the mouse can work in the cockpit (see `aircraft::Hotspot`).
@@ -975,16 +1343,20 @@ pub static HOTSPOTS: &[Hotspot] = &[
     Hotspot { at: [-0.355, -0.47, -1.135], r: 0.04, click: None, hold: Some("brake_left"), wheel: None },
     Hotspot { at: [-0.185, -0.47, -1.135], r: 0.04, click: None, hold: Some("brake_right"), wheel: None },
     // Ignition: a click turns the magnetos on or off; hold it to crank.
-    Hotspot { at: [KEY.x, KEY.y, KEY.z + 0.02], r: 0.025, click: Some("ignition"), hold: Some("starter"), wheel: None },
+    Hotspot { at: [KEY.x, KEY.y, KEY.z + 0.02], r: 0.02, click: Some("ignition"), hold: Some("starter"), wheel: None },
     Hotspot { at: [MASTER.x, MASTER.y, MASTER.z], r: 0.014, click: Some("master"), hold: None, wheel: None },
     // (The knob travels 5 cm: the hotspot covers it in and out.)
     Hotspot { at: [MIXTURE.x, MIXTURE.y, MIXTURE.z + 0.034], r: 0.019, click: None, hold: None, wheel: Some(("mixture_rich", "mixture_lean")) },
     Hotspot { at: [0.0, -0.195, PANEL_Z + 0.04], r: 0.022, click: None, hold: None, wheel: Some(("throttle_up", "throttle_down")) },
-    Hotspot { at: [0.15, -0.195, PANEL_Z + 0.035], r: 0.02, click: None, hold: None, wheel: Some(("flaps_up", "flaps_down")) },
+    // (on the little wing at the end of the lever, out to the right of its slot)
+    Hotspot { at: [0.164, -0.195, PANEL_Z + 0.035], r: 0.02, click: None, hold: None, wheel: Some(("flaps_up", "flaps_down")) },
+    // Carburettor heat: pulled out for heat.
+    Hotspot { at: [CARB.x, CARB.y, CARB.z + 0.032], r: 0.016, click: Some("carb_heat"), hold: None, wheel: None },
     Hotspot { at: [GEAR_PIVOT.x, GEAR_PIVOT.y, GEAR_PIVOT.z + 0.05], r: 0.02, click: Some("gear"), hold: None, wheel: None },
     Hotspot { at: [PARK_BRAKE.x, PARK_BRAKE.y, PARK_BRAKE.z + 0.026], r: 0.025, click: Some("parking_brake"), hold: None, wheel: None },
     // The trim wheel: rolled forward, nose down.
-    Hotspot { at: [0.0, -0.40, PANEL_Z + 0.05], r: 0.03, click: None, hold: None, wheel: Some(("trim_down", "trim_up")) },
+    // (its rim where it stands out of the pedestal: PED_C + PED_ROT * (TRIM_X, 0, 0.07))
+    Hotspot { at: [TRIM_X, -0.4084, -1.2605], r: 0.025, click: None, hold: None, wheel: Some(("trim_down", "trim_up")) },
     // The two course deviation indicators: the wheel turns the OBS.
     Hotspot { at: [-0.075, 0.090, PANEL_Z], r: 0.042, click: None, hold: None, wheel: Some(("obs_right", "obs_left")) },
     Hotspot { at: [-0.075, -0.005, PANEL_Z], r: 0.042, click: None, hold: None, wheel: Some(("adf_next", "adf_prev")) },
@@ -993,8 +1365,10 @@ pub static HOTSPOTS: &[Hotspot] = &[
     Hotspot { at: [-0.175, 0.090, PANEL_Z], r: 0.042, click: Some("baro_qnh"), hold: None, wheel: None },
     // Scroll the navigation receiver to tune a nearby station.
     Hotspot { at: [0.07, 0.01, PANEL_Z], r: 0.07, click: None, hold: None, wheel: Some(("nav_next", "nav_prev")) },
-    Hotspot { at: [-0.405, -0.205, PANEL_Z + 0.0065], r: 0.014, click: Some("landing_lights"), hold: None, wheel: None },
-    Hotspot { at: [0.0, FLOOR_Y + 0.016, -0.98], r: 0.04, click: Some("fuel_valve"), hold: None, wheel: Some(("fuel_next", "fuel_prev")) },
+    // The landing light and pitot heat rockers in the white row.
+    Hotspot { at: [ROCKER_X0 + LANDING_ROCKER as f32 * ROCKER_DX, SW_Y, PANEL_Z + 0.0065], r: 0.0085, click: Some("landing_lights"), hold: None, wheel: None },
+    Hotspot { at: [ROCKER_X0 + PITOT_ROCKER as f32 * ROCKER_DX, SW_Y, PANEL_Z + 0.0065], r: 0.0085, click: Some("pitot_heat"), hold: None, wheel: None },
+    Hotspot { at: [FUEL_SEL.x, FUEL_SEL.y + 0.012, FUEL_SEL.z], r: 0.04, click: Some("fuel_valve"), hold: None, wheel: Some(("fuel_next", "fuel_prev")) },
 ];
 
 // ---------------------------------------------------------------- glass
@@ -1086,6 +1460,13 @@ pub fn sees_inside(eye: Vec3, d: Vec3) -> bool {
 #[cfg(test)]
 mod layout_tests {
     use super::*;
+    #[test]
+    fn cockpit_mesh_counts() {
+        let mut b = Builder::default();
+        build(&mut b);
+        let (v, t) = b.pieces.iter().fold((0, 0), |(v, t), p| (v + p.mesh.v.len(), t + p.mesh.i.len() / 3));
+        println!("c172 cockpit: {} pieces, {v} vertices, {t} triangles", b.pieces.len());
+    }
     #[test]
     fn instrument_cutouts_do_not_overlap() {
         for (i,&(_,x,y,r)) in GAUGES.iter().enumerate() {

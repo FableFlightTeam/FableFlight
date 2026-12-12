@@ -108,6 +108,9 @@ def image_problems(path):
 
 
 def main():
+    # The game's log holds non-ASCII text (the language list); a Windows
+    # console's cp1252 stdout would raise on it while printing a failure.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if len(sys.argv) < 2:
         print(__doc__)
         return 2

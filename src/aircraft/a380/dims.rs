@@ -760,7 +760,7 @@ fn sd_box(p: Vec2, b: [f32; 4]) -> f32 {
     q.max(Vec2::ZERO).length() + q.x.max(q.y).min(0.0)
 }
 /// Signed distance to the gear wells' openings (negative inside, 5 mm inside
-/// their walls), body frame. Keep in step with `well_a380` in plane.wgsl.
+/// their walls), body frame. Keep in step with `well_a380` in skin380.wgsl.
 pub fn well(p: Vec3) -> f32 {
     let mut d = 1.0f32;
     if p.y < NOSE_WELL_CUT {
@@ -856,7 +856,7 @@ pub const WINDOWS: [Win; 3] = [
     Win { view: SIDE, pts: [[3.24, 6.81], [3.71, 6.85], [3.51, 7.39], [3.24, 7.41]], gate: [1.0, 0.0] },
 ];
 /// Signed distance to the nearest window opening (negative inside), body
-/// frame. Keep in step with `window_a380` in plane.wgsl.
+/// frame. Keep in step with `window_a380` in skin380.wgsl.
 pub fn window(p: Vec3) -> f32 {
     let (d, h, ax) = (p.z + ZN, p.y + YG, p.x.abs());
     if !(1.5..=4.4).contains(&d) || h < 6.5 {
@@ -1304,10 +1304,10 @@ mod tests {
         }
     }
 
-    /// plane.wgsl's copies (`window_a380`, `well_a380`, the deck box) are these numbers.
+    /// skin380.wgsl's copies (`window_a380`, `well_a380`, the deck box) are these numbers.
     #[test]
     fn shader_matches() {
-        let src = include_str!("../../shaders/plane.wgsl");
+        let src = include_str!("../../shaders/skin380.wgsl");
         let r = |v: f32| (v * 1000.0).round() / 1000.0;
         let mut want = vec![format!("const A380_ZN = {ZN:?};"), format!("const A380_YG = {YG:?};"), format!("const A380_WIN_R = {WIN_R:?};")];
         for w in &WINDOWS {
@@ -1324,7 +1324,7 @@ mod tests {
         want.push(format!("const A380_DECK = vec4f(3.3, {:?}, {:?}, {:?});", r(DECK_FLOOR_Y), r(DECK_FWD_Z), r(DECK_AFT_Z)));
         want.push(format!("const A380_DECK_TOP = {:?};", r(top + 0.05)));
         let missing: Vec<&String> = want.iter().filter(|t| !src.contains(t.as_str())).collect();
-        assert!(missing.is_empty(), "plane.wgsl lacks (keep it in step with a380::dims):\n{}", missing.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n"));
+        assert!(missing.is_empty(), "skin380.wgsl lacks (keep it in step with a380::dims):\n{}", missing.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n"));
         // (the deck box's half width contains the envelope)
         let mut z = DECK_FWD_Z;
         while z < DECK_AFT_Z {

@@ -190,6 +190,31 @@ impl Db {
         out
     }
 
+    /// The airports of at least `min_kind` between latitudes `lat0..lat1` and
+    /// within `half` degrees of longitude `lon` (degrees; any `half` of 180 or more is the whole world).
+    pub fn in_box(&self, lat0: f64, lat1: f64, lon: f64, half: f64, min_kind: u8) -> Vec<u32> {
+        let mut out = Vec::new();
+        let cols: Vec<i32> = if half >= 180.0 {
+            (-180..180).collect()
+        } else {
+            ((lon - half).floor() as i32..=(lon + half).floor() as i32).map(|c| (c + 180).rem_euclid(360) - 180).collect()
+        };
+        for row in lat0.floor().max(-90.0) as i32..=lat1.floor().min(89.0) as i32 {
+            for &col in &cols {
+                for &i in self.grid.get(&(row as i16, col as i16)).map(|v| &v[..]).unwrap_or(&[]) {
+                    let a = &self.apts[i as usize];
+                    let dlon = (a.lon - lon + 540.0).rem_euclid(360.0) - 180.0;
+                    if a.kind >= min_kind && a.lat >= lat0 && a.lat <= lat1 && (half >= 180.0 || dlon.abs() <= half) {
+                        out.push(i);
+                    }
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     pub fn find(&self, code: &str) -> Option<u32> {
         let c = code.trim().to_ascii_uppercase();
         if c.is_empty() {
@@ -462,6 +487,8 @@ pub struct Geo {
     pub graph: Graph,
     pub stands: Vec<Stand>,
     pub holds: Vec<Hold>,
+    /// where the ramp's vehicles drive and wait (ramp.rs), at the big airports
+    pub ramp: crate::ramp::Net,
     hx: Vec2,
     hstep: f32,
     hn: (usize, usize),
@@ -524,13 +551,13 @@ impl Geo {
     }
 }
 
-fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f32 {
+pub fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     let d = b - a;
     let t = ((p - a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0);
     (a + d * t - p).length()
 }
 
-fn in_poly(p: Vec2, rings: &[Vec<Vec2>]) -> bool {
+pub fn in_poly(p: Vec2, rings: &[Vec<Vec2>]) -> bool {
     let mut c = false;
     for r in rings {
         let mut j = r.len() - 1;
@@ -608,6 +635,8 @@ pub fn build_geo(src: &Sources, idx: u32) -> Result<Geo> {
     let mut aprons: Vec<Vec<Vec<Vec2>>> = Vec::new();
     let mut gates: Vec<(Vec2, String)> = Vec::new();
     let mut helipads: Vec<(Vec2, f32)> = Vec::new();
+    // Service roads (the ramp's vehicles keep to those out on the aprons, ramp.rs).
+    let mut service: Vec<Vec<Vec2>> = Vec::new();
     // Building outlines (bounding box, ring), to keep parked aircraft out of them.
     let mut blds: Vec<(Vec2, Vec2, Vec<Vec2>)> = Vec::new();
     let mut got = 0;
@@ -656,6 +685,16 @@ pub fn build_geo(src: &Sources, idx: u32) -> Result<Geo> {
                 }
                 crate::sources::AP_RUNWAY | crate::sources::AP_GROUNDS => {}
                 _ => aprons.push(rings),
+            }
+        }
+        if apt.kind == 2 {
+            for rd in vt.roads.iter().filter(|r| r.class == crate::sources::RC_SERVICE && r.brunnel != 2) {
+                for piece in crate::roads::clip(&rd.pts, ext) {
+                    let pts: Vec<Vec2> = piece.iter().map(|p| loc(*p)).collect();
+                    if pts.len() >= 2 && pts[0].length() < reach as f32 + 600.0 {
+                        service.push(pts);
+                    }
+                }
             }
         }
         for b in &vt.buildings {
@@ -843,6 +882,7 @@ pub fn build_geo(src: &Sources, idx: u32) -> Result<Geo> {
         graph: Graph::default(),
         stands: Vec::new(),
         holds: Vec::new(),
+        ramp: Default::default(),
         hx: lo,
         hstep,
         hn,
@@ -853,6 +893,9 @@ pub fn build_geo(src: &Sources, idx: u32) -> Result<Geo> {
     build_graph(&mut g);
     find_holds(&mut g);
     find_stands(&mut g, &blds);
+    if apt.kind == 2 {
+        g.ramp = crate::ramp::Net::build(&g, &service);
+    }
     Ok(g)
 }
 
@@ -860,16 +903,24 @@ pub fn build_geo(src: &Sources, idx: u32) -> Result<Geo> {
 /// meet. The tiles drop the shared vertex where one straight line crosses
 /// another, so crossings are found from the geometry.
 fn build_graph(g: &mut Geo) {
+    let mut lines: Vec<(Vec<Vec2>, Option<u16>)> = g.taxiways.iter().map(|t| (t.0.clone(), None)).collect();
+    for (i, r) in g.runways.iter().enumerate() {
+        lines.push((vec![r.a, r.b], Some(i as u16)));
+    }
+    g.graph = join_lines(lines);
+}
+
+/// Polylines joined into a graph wherever they meet or cross, each edge
+/// keeping its line's tag (`Edge::rwy`: the taxi graph's runway, the ramp
+/// network's kind of way).
+pub(crate) fn join_lines(input: Vec<(Vec<Vec2>, Option<u16>)>) -> Graph {
     struct Line {
         pts: Vec<Vec2>,
         rwy: Option<u16>,
         /// extra vertices: (segment, t)
         cuts: Vec<(usize, f32)>,
     }
-    let mut lines: Vec<Line> = g.taxiways.iter().map(|t| Line { pts: t.0.clone(), rwy: None, cuts: Vec::new() }).collect();
-    for (i, r) in g.runways.iter().enumerate() {
-        lines.push(Line { pts: vec![r.a, r.b], rwy: Some(i as u16), cuts: Vec::new() });
-    }
+    let mut lines: Vec<Line> = input.into_iter().filter(|l| l.0.len() >= 2).map(|(pts, rwy)| Line { pts, rwy, cuts: Vec::new() }).collect();
     // Segments by grid cell.
     const CELL: f32 = 80.0;
     let mut cells: HashMap<(i32, i32), Vec<(u32, u32)>> = HashMap::new();
@@ -974,7 +1025,7 @@ fn build_graph(g: &mut Geo) {
             }
         }
     }
-    g.graph = graph;
+    graph
 }
 
 /// How far from the centreline traffic holds short of a runway.

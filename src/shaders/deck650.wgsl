@@ -21,7 +21,8 @@
 // - DU2, the left MFD: the moving map (heading up, range ring, the tuned NAV
 //   station with its course, the VORs near by, the heading bug) over a
 //   vertical situation display, and the engine instruments on the inboard
-//   third: N1, ITT, N2 dials, fuel flow, oil, hydraulic pressure, fuel.
+//   third: EPR, TGT and LP (N1) dials, HP (N2), fuel flow, oil, vibration,
+//   hydraulic pressure, fuel (`eng650`, as BL7C0735 shows it).
 // - DU3, the right MFD: CAS messages (from the simulated state), the trim,
 //   flap, speed brake and gear summary under them; the Flight Controls
 //   synoptic (spoilers, flaps, the surfaces' hydraulics, trims).
@@ -63,7 +64,7 @@
 // read the same (the sim has one engine state); the MCDU flight plan page is
 // made-up text; text is upper case only (the stroke font has no lower case);
 // attitude and heading come straight from the aircraft's once the bus is
-// powered (main.rs `instruments`: the IRS, without its alignment time or
+// powered (game/scene.rs `instruments`: the IRS, without its alignment time or
 // failure flags).
 //
 // Interface (unchanged from B1):
@@ -76,7 +77,7 @@
 //   HDG, NAV, APPR, BC, ALT, VS, FLCH, VNAV, A/T, PFD CMD).
 // - uv: -1..1 across and up each screen as the pilot sees it; the DUs are
 //   4:3, so `uv * vec2f(4/3, 1)` is square.
-// - Data: O.params (main.rs `instruments`: IAS kt, altitude ft, V/S fpm,
+// - Data: O.params (game/scene.rs `instruments`: IAS kt, altitude ft, V/S fpm,
 //   heading; pitch, bank, turn, slip; N1, ITT, fuel flow kg/h an engine, fuel
 //   kg; Mach, GS, radio altitude ft, TAT; throttle, local time s, gear, flap
 //   deg; lights); G.cockpit rows 0-3 (baro, NAV/ADF, powered) and 8-11 (the
@@ -90,9 +91,11 @@ const PV_M = vec3f(1.0, 0.32, 1.0);
 const PV_A = vec3f(1.0, 0.68, 0.06);
 const PV_R = vec3f(1.0, 0.10, 0.06);
 const PV_GREY = vec3f(0.40, 0.40, 0.42);
-// Window backgrounds: the synoptics' warm dark grey, the engine strip's.
-const PV_WIN = vec3f(0.050, 0.046, 0.046);
-const PV_ENG = vec3f(0.030, 0.030, 0.032);
+// Window backgrounds: PlaneView's warm mauve grey behind the synoptics and
+// the engine strip (sampled from BL7C0735: about sRGB 76,63,71 and 83,72,72
+// in that photograph's light; set a little darker here, as the panel is lit).
+const PV_WIN = vec3f(0.058, 0.046, 0.054);
+const PV_ENG = vec3f(0.062, 0.050, 0.052);
 // The G650's speed limits (g650/mod.rs Spec: vne 340 kt, mmo 0.925).
 // The sense of the attitude's roll on screen (rot2 of a screen point by
 // BANK650 * bank gives horizon-frame coordinates).
@@ -438,7 +441,7 @@ fn pfd650(p: vec2f, aa: f32) -> vec3f {
     c = fma650(c, p, 0.40, 0u, 0u, aa);
   }
   if (ap_on) { c = put(c, PV_G, str_at(p, vec2f(0.70, 0.945), S_AP1, 0.052, aa, 0.0)); }
-  if ((fl & 9u) == 9u) { c = put(c, PV_G, str_at(p, vec2f(0.70, 0.865), S_YD, 0.046, aa, 0.0)); }
+  // (No YD annunciation: the fly-by-wire G650 has no yaw damper to engage.)
 
   // ---- HSI
   let hc = vec2f(0.0, -0.98);
@@ -525,38 +528,58 @@ fn pfd650(p: vec2f, aa: f32) -> vec3f {
 
 // ---------------------------------------------------------------- MFD
 
-// An engine dial: white arc, ticks, the red limit, the needle, the readout.
+// A round engine dial as PlaneView II draws them (BL7C0735, DU2's engine
+// strip): a 270-degree white arc from 3 o'clock round clockwise through 6
+// and 9 to 12, the face inside it black, the part swept up to the value
+// grey, a thick white needle, a red mark at the limit; the digital readout
+// boxed in the open quarter at the top right. v and red: fractions of the scale.
 fn dial650(c0: vec3f, p: vec2f, o: vec2f, r: f32, v: f32, red: f32, val: f32, dec: u32, aa: f32) -> vec3f {
   var c = c0;
-  let a0 = -100.0;
-  let a1 = 110.0;
+  let a0 = 90.0;
+  let a1 = 360.0;
   let rp = p - o;
   let rl = length(rp);
-  let ang = degrees(atan2(rp.x, rp.y));
-  let av = a0 + (a1 - a0) * clamp(v, 0.0, 1.08);
+  var ang = degrees(atan2(rp.x, rp.y));
+  if (ang < 0.0) { ang += 360.0; }
+  let av = a0 + (a1 - a0) * clamp(v, 0.0, 1.04);
   let inside = ang >= a0 && ang <= a1;
-  if (inside && rl < r && ang < av) { c = put(c, vec3f(0.22, 0.22, 0.24), 0.6); }
+  if (inside && rl < r) { c = put(c, vec3f(0.008, 0.008, 0.010), aa_fill(rl - r, aa)); }
+  if (inside && rl < r && ang < av) { c = put(c, vec3f(0.26, 0.26, 0.28), aa_fill(rl - r + 0.004, aa)); }
   if (inside) {
-    c = put(c, PV_W, aa_line(rl - r, 0.004, aa));
-    let tv = round((ang - a0) / (a1 - a0) * 10.0) / 10.0;
-    let ta = a0 + (a1 - a0) * tv;
-    c = put(c, PV_W, aa_line((ang - ta) * 0.017453 * rl, 0.003, aa) * step(r - 0.022, rl) * step(rl, r));
+    c = put(c, PV_W, aa_line(rl - r, 0.005, aa));
   }
   let ra = rad(a0 + (a1 - a0) * red);
   let rd = vec2f(sin(ra), cos(ra));
-  c = put(c, PV_R, seg_line(rp, rd * (r - 0.03), rd * (r + 0.02), 0.006, aa));
+  c = put(c, PV_R, seg_line(rp, rd * (r - 0.028), rd * (r + 0.012), 0.008, aa));
   let na = rad(av);
-  c = put(c, PV_W, seg_line(rp, vec2f(0.0), vec2f(sin(na), cos(na)) * (r - 0.012), 0.006, aa));
-  let bc = o + vec2f(r * 0.30, -r * 0.62);
-  let b = sd_box(p, bc, vec2f(0.085, 0.032));
+  c = put(c, PV_W, seg_line(rp, vec2f(0.0), vec2f(sin(na), cos(na)) * (r - 0.006), 0.009, aa));
+  let bc = o + vec2f(r * 0.62, r * 0.62);
+  let b = sd_box(p, bc, vec2f(0.078, 0.034));
   if (b < 0.0) { c = vec3f(0.0); }
   let over = v > red;
   c = put(c, select(PV_GREY, PV_R, over), aa_line(b, 0.003, aa));
-  c = put(c, select(PV_W, PV_R, over), num_at(p, bc + vec2f(0.075, 0.0), val, dec, 1u, 0.046, aa, 1.0));
+  c = put(c, select(PV_W, PV_R, over), num_at(p, bc + vec2f(0.068, 0.0), val, dec, 1u, 0.046, aa, 1.0));
   return c;
 }
 
-// The engine instruments on the inboard third of DU2: x 0.444..1.333.
+// A boxed digital value (white in a black box, its right edge at x).
+fn box650(c0: vec3f, p: vec2f, x: f32, y: f32, hw: f32, val: f32, dec: u32, col: vec3f, aa: f32) -> vec3f {
+  var c = c0;
+  let b = sd_box(p, vec2f(x - hw, y), vec2f(hw, 0.030));
+  if (b < 0.0) { c = vec3f(0.0); }
+  c = put(c, PV_GREY, aa_line(b, 0.0025, aa));
+  return put(c, col, num_at(p, vec2f(x - 0.012, y), val, dec, 1u, 0.040, aa, 1.0));
+}
+
+// The engine instruments on the inboard third of DU2: x 0.444..1.333, laid
+// out as BL7C0735 shows them on the warm grey of PlaneView's windows: dials
+// in pairs for EPR, TGT and LP (N1 %); then boxed HP (N2 %) and FF, oil
+// pressure and temperature, the vibration (LP and HP), the hydraulic
+// pressures (left, PTU, right), fuel tank temperature and fuel quantity.
+// EPR is the BR725's thrust-setting parameter; the sim has no EPR, so it is
+// estimated here from N1 (1.00 at rest, about 1.55 at take-off power: an
+// assumption, not a book figure). The labels are upper case (no lower case
+// in the stroke font) where the real ones are mixed.
 fn eng650(p: vec2f, aa: f32) -> vec3f {
   let P2 = O.params[2];
   let fl = fl650();
@@ -565,49 +588,65 @@ fn eng650(p: vec2f, aa: f32) -> vec3f {
   let n1 = P2.x;
   let n2 = select(0.0, 0.62 + 0.38 * sat((n1 - 0.2) / 0.8), run || n1 > 0.05) * sat(n1 / 0.2);
   let itt = P2.y;
+  let epr = 1.0 + 0.55 * pow(sat((n1 - 0.22) / 0.78), 1.6);
   let xm = 0.889;
-  let xs = array<f32, 2>(0.655, 1.125);
-  let r = 0.145;
+  let xs = array<f32, 2>(0.645, 1.115);
+  let r = 0.118;
   let jit = array<f32, 2>(0.0, 0.003);
   for (var e = 0; e < 2; e++) {
-    let o1 = vec2f(xs[e], 0.76);
-    if (length(p - o1) < r + 0.1) { c = dial650(c, p, o1, r, (n1 + jit[e]) / 1.10, 1.02 / 1.10, (n1 + jit[e]) * 100.0, 1u, aa); }
-    let o2 = vec2f(xs[e], 0.42);
-    if (length(p - o2) < r + 0.1) { c = dial650(c, p, o2, r, itt / 1000.0, 0.90, round(itt), 0u, aa); }
-    let o3 = vec2f(xs[e], 0.08);
-    if (length(p - o3) < r + 0.1) { c = dial650(c, p, o3, r, n2 / 1.10, 1.04 / 1.10, n2 * 100.0, 1u, aa); }
+    let o1 = vec2f(xs[e], 0.80);
+    if (length(p - o1) < r + 0.12) { c = dial650(c, p, o1, r, (epr - 0.9) / 0.8, (1.62 - 0.9) / 0.8, epr + jit[e] * 0.5, 2u, aa); }
+    let o2 = vec2f(xs[e], 0.52);
+    if (length(p - o2) < r + 0.12) { c = dial650(c, p, o2, r, itt / 1000.0, 0.90, round(itt), 0u, aa); }
+    let o3 = vec2f(xs[e], 0.24);
+    if (length(p - o3) < r + 0.12) { c = dial650(c, p, o3, r, (n1 + jit[e]) / 1.10, 1.02 / 1.10, (n1 + jit[e]) * 100.0, 1u, aa); }
   }
-  c = put(c, PV_W, str_at(p, vec2f(xm, 0.80), S_N1, 0.042, aa, 0.0));
-  c = put(c, PV_W, str_at(p, vec2f(xm, 0.46), S_ITT, 0.042, aa, 0.0));
-  c = put(c, PV_W, str_at(p, vec2f(xm, 0.12), S_N2, 0.042, aa, 0.0));
-  // The digital rows: label in the middle, left and right engine either side.
+  c = put(c, PV_W, str_at(p, vec2f(xm, 0.84), S_EPR, 0.038, aa, 0.0));
+  c = put(c, PV_W, str_at(p, vec2f(xm, 0.56), S_TGT, 0.038, aa, 0.0));
+  c = put(c, PV_W, str_at(p, vec2f(xm, 0.28), S_LP, 0.038, aa, 0.0));
+  // The boxed rows: label in the middle, the left and right engine either side.
   let ff = P2.z * 2.2046;
   let oilp = select(0.0, 28.0 + 30.0 * sat(n1), n2 > 0.3);
   let oilt = select(25.0, 60.0 + 40.0 * sat(n1), n2 > 0.3);
-  let hyd = select(0.0, 3000.0, n2 > 0.4);
-  let labels = array<u32, 4>(S_FF, S_OIL_PRESS, S_OIL_TEMP, S_HYD_PRESS);
-  let vals = array<f32, 4>(round(ff / 10.0) * 10.0, round(oilp), round(oilt), hyd);
-  for (var i = 0; i < 4; i++) {
-    let y = -0.14 - f32(i) * 0.10;
-    c = put(c, PV_W, str_at(p, vec2f(xm, y), labels[i], 0.038, aa, 0.0));
-    let lo = (i == 1 && run && oilp < 25.0) || (i == 3 && run && hyd < 1500.0);
-    let col = select(PV_G, PV_A, lo);
-    c = put(c, col, num_at(p, vec2f(0.70, y), vals[i], 0u, 1u, 0.044, aa, 1.0));
-    c = put(c, col, num_at(p, vec2f(1.29, y), vals[i] * select(1.0, 1.003, i == 0), 0u, 1u, 0.044, aa, 1.0));
+  let vib = select(0.0, 0.10 + 0.25 * sat(n1), n2 > 0.3);
+  let labels = array<u32, 5>(S_HP, S_FF, S_OIL_PRESS, S_OIL_TEMP, S_VIB);
+  let vals = array<f32, 5>(n2 * 100.0, round(ff / 10.0) * 10.0, round(oilp), round(oilt), vib);
+  let ys = array<f32, 5>(0.05, -0.03, -0.15, -0.23, -0.35);
+  for (var i = 0; i < 5; i++) {
+    let y = ys[i];
+    c = put(c, PV_W, str_at(p, vec2f(xm, y), labels[i], 0.034, aa, 0.0));
+    let lo = (i == 2 && run && oilp < 25.0);
+    let col = select(PV_W, PV_A, lo);
+    let dec = select(0u, 1u, i == 0 || i == 4);
+    let d2 = select(dec, 2u, i == 4);
+    c = box650(c, p, 0.70, y, 0.085, vals[i], d2, col, aa);
+    c = box650(c, p, 1.30, y, 0.085, vals[i] * select(1.0, 1.003, i == 1), d2, col, aa);
   }
-  c = put(c, PV_GREY, aa_line(p.y + 0.55, 0.002, aa) * step(0.48, p.x) * step(p.x, 1.30));
-  // Fuel, lb: the left and right tanks and the total.
+  // The rules between the groups.
+  for (var k = 0; k < 4; k++) {
+    let rules = array<f32, 4>(-0.085, -0.29, -0.405, -0.645);
+    let y = rules[k];
+    c = put(c, PV_GREY * 0.7, aa_line(p.y - y, 0.002, aa) * step(0.46, p.x) * step(p.x, 1.32));
+  }
+  // The hydraulic pressures: left, PTU, right.
+  let hyd = select(0.0, 3000.0, n2 > 0.4);
+  c = put(c, PV_W, str_at(p, vec2f(xm, -0.46), S_HYD_PRESS, 0.034, aa, 0.0));
+  let hx = array<f32, 3>(0.62, 0.889, 1.16);
+  let hl = array<u32, 3>(S_LEFT, S_PTU, S_RIGHT);
+  for (var i = 0; i < 3; i++) {
+    c = put(c, PV_W, str_at(p, vec2f(hx[i], -0.525), hl[i], 0.030, aa, 0.0));
+    let hv = select(hyd, 0.0, i == 1);
+    c = box650(c, p, hx[i] + 0.085, -0.59, 0.085, hv, 0u, select(PV_W, PV_A, run && hv < 1500.0 && i != 1), aa);
+  }
+  // Fuel, lb: the left and right tanks and the total under them.
   let lb = P2.w * 2.2046;
   let low = lb < 2000.0;
-  c = put(c, PV_W, str_at(p, vec2f(xm, -0.63), S_FUEL_QTY, 0.04, aa, 0.0));
-  for (var e = 0; e < 2; e++) {
-    let bx = vec2f(select(0.64, 1.14, e == 1), -0.74);
-    c = put(c, PV_GREY, aa_line(sd_box(p, bx, vec2f(0.12, 0.04)), 0.003, aa));
-    c = put(c, select(PV_G, PV_A, low), num_at(p, bx + vec2f(0.105, 0.0), round(lb * 0.5 / 10.0) * 10.0, 0u, 1u, 0.048, aa, 1.0));
-  }
-  c = put(c, PV_W, str_at(p, vec2f(0.64, -0.87), S_TOTAL, 0.038, aa, 0.0));
-  c = put(c, select(PV_G, PV_A, low), num_at(p, vec2f(1.18, -0.87), round(lb / 10.0) * 10.0, 0u, 1u, 0.052, aa, 1.0));
-  c = put(c, PV_W, str_at(p, vec2f(1.21, -0.87), S_LB, 0.036, aa, -1.0));
+  c = put(c, PV_W, str_at(p, vec2f(xm, -0.70), S_FUEL_QTY, 0.034, aa, 0.0));
+  let fc = select(PV_W, PV_A, low);
+  c = box650(c, p, 0.80, -0.78, 0.11, round(lb * 0.5 / 10.0) * 10.0, 0u, fc, aa);
+  c = box650(c, p, 1.20, -0.78, 0.11, round(lb * 0.5 / 10.0) * 10.0, 0u, fc, aa);
+  c = box650(c, p, 1.00, -0.88, 0.11, round(lb / 10.0) * 10.0, 0u, fc, aa);
+  c = put(c, PV_W, str_at(p, vec2f(1.03, -0.88), S_LB, 0.030, aa, -1.0));
   return c;
 }
 

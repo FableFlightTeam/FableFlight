@@ -108,7 +108,7 @@
 //! furnishings"); every clickable control its own moving piece with its
 //! hotspot (see deck.rs).
 //!
-//! # Surfaces for the paint (plane.wgsl)
+//! # Surfaces for the paint (plane.wgsl, skin380.wgsl)
 //!
 //! - `pat::FUSE`: the fuselage skin, flight deck section, tail cone, doors'
 //!   outer skins, belly fairing. uv = (body z, arc length round the section
@@ -142,20 +142,19 @@
 //! - Reverse thrust: the shared reversers act on the total thrust; only the
 //!   two inboard engines have reversers (`dims::HAS_REVERSER`, and only
 //!   they are drawn), and flight.rs sizes the reverse fraction for that pair.
-//! - Fly-by-wire: only the shared load-factor clamp (`Spec::fbw_g`, +2.5 /
-//!   -1 g); no alpha protection or floor, attitude or high-speed
-//!   protection. The shared law clamps the angle of attack it asks for, so
-//!   the held load runs some 10-15% short of 2.5 g low down and reaches it
-//!   at height; the pitch damping is set so no full pull overshoots into
-//!   the structure's fatigue (plane.rs `an_a380_cannot_overstress_in_normal_law`).
+//! - It flies on the shared surface-element model (`flight::RIG`) through
+//!   the shared Airbus normal law (`flight::LAW`: load factor and roll rate,
+//!   the α, high-speed, attitude and bank protections), with the A350's
+//!   protection margins rather than A380 figures; no α-floor, no autothrust.
 //! - No thrust ratings (full throttle is TOGA at any height), fuel flow
 //!   linear in thrust (cruise matched, take-off and approach flows high),
-//!   no autobrake or body gear steering, CONF 1+F's automatic retraction
-//!   not modelled, VFE / VLE / tyre limits shown but not enforced:
+//!   no autobrake, CONF 1+F's automatic retraction not modelled, VLE and
+//!   tyre limits shown but not enforced, the flaps pitching it nose up and
+//!   its nose leg breaking on a heavy landing braked from the touch-down:
 //!   flight.rs's "Simulator limitations" has the full list with numbers.
 //! - The passenger and cargo doors have no `Input`: they stay shut. The
-//!   body gears' aft axles turn with the nose wheel in the drawing, but the
-//!   flight model steers with the nose wheel alone.
+//!   body gears' aft axles turn with the nose wheel in the drawing; the
+//!   flight model turns the body gears whole against it (`flight::main_leg`).
 //!
 //! # Known shortcomings
 //!
@@ -171,9 +170,8 @@
 //! - The thrust reversers' blocker doors are not modelled; the pylons' toe-in
 //!   and pitch, the section shapes, the gear's parts and every hinge beyond
 //!   the AC's few figures are estimates (engines.rs, gear.rs).
-//! - At full thrust held level low down it runs past VMO (no high-speed
-//!   protection) to the shared flutter speed, as the 747 does in
-//!   `--fly-check` (flight.rs).
+//! - At full thrust held level low down the high-speed protection holds it
+//!   to some 353 KIAS (VMO 340), as the A350's (flight.rs).
 mod engines;
 mod fuselage;
 mod gear;
@@ -193,7 +191,7 @@ use dims::*;
 
 // ---------------------------------------------------------------- materials
 
-/// The paint: the shader paints `mat::LIVERY` (plane.wgsl `livery_a380`).
+/// The paint: the shader paints `mat::LIVERY` (skin380.wgsl `livery_a380`).
 const SKIN: Mat = WHITE;
 /// Wells, bays and the insides of doors: primer.
 const WELL_MAT: Mat = mt(mat::SATIN, 0.30, 0.31, 0.29);

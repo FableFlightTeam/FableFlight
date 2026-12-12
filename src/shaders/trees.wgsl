@@ -7,6 +7,11 @@ struct BTile { offset: vec4f, ax: vec4f, ay: vec4f };
 @group(1) @binding(0) var<uniform> T: BTile;
 @group(2) @binding(0) var<uniform> CS: Cascade;
 
+// Species that keep their leaves through the winter, a bit each by species
+// (trees.rs `evergreen`: spruce, pine, palm, cypress, tropical, gum); an
+// impostor's model is species * 4 + variant (trees.rs VARIANTS).
+const EVERGREEN = 0x2BCu;
+fn species_ever(model: u32) -> f32 { return f32((EVERGREEN >> min(model / 4u, 31u)) & 1u); }
 // How far away leaf cards are drawn. Must match CARD_RANGE in trees.rs.
 const CARD_RANGE = 150.0;
 // Share of a tree's leaf sprays out from 100 m on, and in its impostor.
@@ -21,6 +26,7 @@ struct VOut {
   @location(4) mat: vec3f,   // kind of bark, openness to the sky, height up the tree
   @location(5) sun: vec4f,   // sunlight reaching the vertex, w = ground snow cover
   @location(6) amb: vec3f,   // skylight reaching the vertex
+  @location(7) @interpolate(flat) ever: f32,   // 1: the species keeps its leaves in winter
 };
 struct CVOut {
   @builtin(position) clip: vec4f,
@@ -32,6 +38,7 @@ struct CVOut {
   @location(5) grow: f32,
   @location(6) sun: vec4f,   // sunlight reaching the spray, w = ground snow cover
   @location(7) amb: vec3f,
+  @location(8) @interpolate(flat) ever: f32,   // 1: the species keeps its leaves in winter
 };
 struct GOut { @location(0) c: vec4f, @location(1) n: vec4f, @location(2) amb: f32 };
 struct COut { @location(0) c: vec4f, @location(1) n: vec4f, @location(2) amb: f32, @builtin(sample_mask) mask: u32 };
@@ -168,7 +175,7 @@ fn solid_vertex(pos: vec3f, nrm: vec3f, col: vec4f, ia: vec4f, ib: vec4f, tint: 
   let tn = mix(vec3f(dot(tint.rgb, vec3f(1.0 / 3.0))), tint.rgb, leaf);
   let l = light_at(w.P);
   let sn = select(0.0, snow_at(w.P, l.upn, l.upn, 0.0), snow_on());
-  return VOut(G.view_proj * vec4f(w.P, 1.0), w.P, w.N, vec4f(col.rgb * tn * 2.0, leaf), w.L + ia.xyz * 0.37, vec3f(uv.w, aux.w, w.L.y), vec4f(l.sun, sn), l.amb);
+  return VOut(G.view_proj * vec4f(w.P, 1.0), w.P, w.N, vec4f(col.rgb * tn * 2.0, leaf), w.L + ia.xyz * 0.37, vec3f(uv.w, aux.w, w.L.y), vec4f(l.sun, sn), l.amb, uv.y);
 }
 @vertex fn vs(@location(0) pos: vec3f, @location(1) nrm: vec3f, @location(2) col: vec4f, @location(3) ia: vec4f, @location(4) ib: vec4f, @location(5) tint: vec4f, @location(6) uv: vec4f, @location(7) aux: vec4f) -> VOut {
   return solid_vertex(pos, nrm, col, ia, ib, tint, uv, aux);
@@ -206,9 +213,15 @@ fn crown_cover(cl: f32, fw: f32, facing: f32, amount: f32) -> f32 {
   // Once the clumps are smaller than a pixel only their average shows.
   return mix(sharp, 1.0 - 0.9 * cut, smoothstep(0.12, 0.45, fw)) * step(0.001, amount) + (1.0 - step(0.001, amount));
 }
-@vertex fn vs_card(@location(0) pos: vec3f, @location(1) nrm: vec3f, @location(2) col: vec4f, @location(3) ia: vec4f, @location(4) ib: vec4f, @location(5) tint: vec4f, @location(6) uv: vec4f, @location(7) aux: vec4f) -> CVOut {
+@vertex fn vs_card(@location(0) pos: vec3f, @location(1) nrm: vec3f, @location(2) col: vec4f, @location(3) ia: vec4f, @location(4) ib: vec4f, @location(5) tint: vec4f, @location(6) uv_in: vec4f, @location(7) aux: vec4f) -> CVOut {
+  // (an evergreen's sprays have 4 added to their style: trees.rs build_meshes)
+  let ever = step(3.5, uv_in.w);
+  let uv = vec4f(uv_in.xyz, uv_in.w - 4.0 * ever);
   var o: CVOut;
   o.clip = vec4f(2.0, 2.0, 0.0, 1.0);
+  // The leaves fall: a dormant broadleaf keeps only a few of its sprays (the
+  // dead leaves some hold on to), by each spray's own seed.
+  if (ever < 0.5 && uv.z < G.alto.w * 0.85) { return o; }
   let far = tint.a * 255.0;
   if (imp_far(ia, far)) { return o; }
   // Sprays come out one by one as a tree gets closer; undergrowth grows as a whole.
@@ -222,7 +235,7 @@ fn crown_cover(cl: f32, fw: f32, facing: f32, amount: f32) -> f32 {
   // Light and snow line vary slowly across a spray, so work them out here rather than per pixel.
   let l = light_at(w.P);
   let sn = select(0.0, snow_at(w.P, l.upn, l.upn, 0.0), snow_on());
-  return CVOut(clip, w.P, w.N, vec4f(col.rgb * tint.rgb * 2.0, col.a), uv, aux, grow, vec4f(l.sun, sn), l.amb);
+  return CVOut(clip, w.P, w.N, vec4f(col.rgb * tint.rgb * 2.0, col.a), uv, aux, grow, vec4f(l.sun, sn), l.amb, ever);
 }
 
 // ------------------------------------------------------------ foliage light
@@ -419,6 +432,7 @@ fn solid_frag(in: VOut, cut: bool) -> Solid {
       N = normalize(abs(det) * N - sign(det) * (dh.x * r1 + dh.y * r2));
     }
     let n2 = textureSampleLevel(t_noise, s_repeat, in.L * 1.3, 0.0);
+    albedo = season_leaf(albedo, textureSampleLevel(t_noise, s_repeat, (in.P - G.planet.xyz) * 0.004, 0.0).r, in.ever);
     let clump = mix(0.5, cl * 0.6 + n2.b * 0.4, near);
     albedo *= 0.65 + 0.7 * clump;
     // Under the leaf cards this is the inside of the crown.
@@ -588,6 +602,7 @@ fn blades(uv: vec2f, seed: f32, grow: f32) -> vec4f {
     albedo *= 0.72 + 0.56 * tone;
     albedo = mix(albedo, albedo * vec3f(1.35, 1.1, 0.5), smoothstep(0.9, 1.0, tone) * 0.4);
     albedo *= 0.88 + 0.2 * smoothstep(0.0, 0.5, m.z);
+    albedo = season_leaf(albedo, textureSampleLevel(t_noise, s_repeat, (in.P - G.planet.xyz) * 0.004, 0.0).r, in.ever);
   }
   // Shade mostly as part of the crown, a little as the leaf's own tilted face.
   let tilt = vec3f(tone, fract(tone * 7.13), fract(tone * 13.7)) - 0.5;
@@ -667,7 +682,8 @@ fn bake_vertex(p: vec3f, nrm: vec3f, col: vec4f, uv: vec4f, aux: vec4f, ii: u32,
   // As up close: the leaf masses drawn in, the leaf cards carrying the outside.
   return bake_vertex(pos + aux.xyz * step(0.5, col.a), nrm, col, uv, aux, ii, 1.0);
 }
-@vertex fn vs_bake_card(@location(0) pos: vec3f, @location(1) nrm: vec3f, @location(2) col: vec4f, @location(6) uv: vec4f, @location(7) aux: vec4f, @builtin(instance_index) ii: u32) -> BOut {
+@vertex fn vs_bake_card(@location(0) pos: vec3f, @location(1) nrm: vec3f, @location(2) col: vec4f, @location(6) uv_in: vec4f, @location(7) aux: vec4f, @builtin(instance_index) ii: u32) -> BOut {
+  let uv = vec4f(uv_in.xyz, uv_in.w - 4.0 * step(3.5, uv_in.w));
   // The sprays a tree has out just before it hands over (vs_card).
   return bake_vertex(pos, nrm, col, uv, aux, ii, clamp((SPRAY_FAR - uv.z) * 4.0, 0.0, 1.0));
 }
@@ -913,7 +929,7 @@ fn imp_vert(ia: vec4f, ib: vec4f, tint: vec4f, vi: u32, need_k: bool) -> IOut {
 @vertex fn vs_imp(@location(3) ia: vec4f, @location(4) ib: vec4f, @location(5) tint: vec4f, @builtin(vertex_index) vi: u32) -> IOut {
   return imp_vert(ia, ib, tint, vi, true);
 }
-fn imp_finish(Q: vec3f, C: vec3f, ex: vec4f, ey_sn: vec4f, tint_ball: vec4f, sun: vec3f, amb: vec3f, acc: vec4f, nm: vec3f, dep: f32, open: f32, mask: u32, far_only: bool) -> COut {
+fn imp_finish(Q: vec3f, C: vec3f, ex: vec4f, ey_sn: vec4f, tint_ball: vec4f, sun: vec3f, amb: vec3f, acc: vec4f, nm: vec3f, dep: f32, open: f32, mask: u32, far_only: bool, ever: f32) -> COut {
   let inv = 1.0 / max(acc.a, 1e-4);
   let ao = open * inv;
   let leaf = smoothstep(0.015, 0.035, ao);
@@ -930,6 +946,7 @@ fn imp_finish(Q: vec3f, C: vec3f, ex: vec4f, ey_sn: vec4f, tint_ball: vec4f, sun
   }
   let tn = mix(vec3f(dot(tint_ball.rgb, vec3f(1.0 / 3.0))), tint_ball.rgb, leaf);
   var albedo = acc.rgb * inv * tn * 2.0;
+  albedo = select(albedo, season_leaf(albedo, textureSampleLevel(t_noise, s_repeat, (Q - G.planet.xyz) * 0.004, 0.0).r, ever), leaf > 0.5);
   if (ey_sn.w > 0.0 && leaf > 0.0) {
     albedo = mix(albedo, SNOW_ALBEDO, ey_sn.w * smoothstep(0.35, 0.9, dot(N, ey)) * 0.55 * leaf);
   }
@@ -1033,7 +1050,7 @@ fn imp_frag_core(in: IOut) -> COut {
     let bits = (1u << cnt) - 1u;
     mask = ((bits << rot) | (bits >> (4u - rot))) & 15u;
   }
-  return imp_finish(in.Q, in.C, in.ex, in.ey, in.tint, in.sun, in.amb, acc, nm, dep, open, mask, false);
+  return imp_finish(in.Q, in.C, in.ex, in.ey, in.tint, in.sun, in.amb, acc, nm, dep, open, mask, false, species_ever(in.cells.w));
 }
 
 @fragment fn fs_imp(in: IOut) -> COut {
@@ -1201,6 +1218,7 @@ struct IOutFar {
   }
   let tn = mix(vec3f(dot(in.tint.rgb, vec3f(1.0 / 3.0))), in.tint.rgb, leaf);
   var albedo = A.rgb * inv * tn * 2.0;
+  albedo = select(albedo, season_leaf(albedo, textureSampleLevel(t_noise, s_repeat, (in.Q - G.planet.xyz) * 0.004, 0.0).r, species_ever(in.cl.z & 63u)), leaf > 0.5);
   if (in.wu.w > 0.0 && leaf > 0.0) {
     albedo = mix(albedo, SNOW_ALBEDO, in.wu.w * smoothstep(0.35, 0.9, dot(N, ey)) * 0.55 * leaf);
   }

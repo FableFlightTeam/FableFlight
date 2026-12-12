@@ -59,7 +59,7 @@ pub const FLOOR: f32 = 0.16;
 /// Side consoles: height of their tops, inner edge, front and back.
 pub(crate) const CON_Y: f32 = 0.415;
 pub(crate) const CON_X: f32 = 0.235;
-const CON_Z0: f32 = -5.38;
+const CON_Z0: f32 = -5.02;
 const CON_Z1: f32 = -3.80;
 /// The seat reference point: where the back and pan cushions meet.
 pub(crate) const SRP: Vec3 = Vec3::new(0.0, 0.27, -4.42);
@@ -322,7 +322,7 @@ pub fn build(b: &mut Builder) {
 
     let mut p = Mesh::default();
     let up = upper_face();
-    upper_panel(&mut p, &up);
+    upper_panel(&mut p, b, &up);
     hood(&mut p);
     hud(&mut p);
     lower_panel(&mut p, b);
@@ -333,7 +333,7 @@ pub fn build(b: &mut Builder) {
     b.fixed("consoles", G_ENGINE, c);
 
     let mut s = Mesh::default();
-    seat(&mut s);
+    super::hotas::seat(&mut s);
     b.fixed("ejection seat", G_ENGINE, s);
 
     let mut g = Mesh::default();
@@ -341,7 +341,7 @@ pub fn build(b: &mut Builder) {
     let k = b.fixed("hud combiner", G_ENGINE, g);
     b.pieces[k].glass = true;
 
-    controls(b, 0.12);
+    super::hotas::controls(b);
 }
 
 // ---------------------------------------------------------------- walls, floor, rear deck
@@ -492,7 +492,7 @@ fn toward_eye(f: &Face, u: f32, v: f32, share: f32) -> Face {
 const DDI_U: f32 = 0.205;
 const DDI_H: f32 = 0.090;
 
-fn upper_panel(m: &mut Mesh, f: &Face) {
+fn upper_panel(m: &mut Mesh, b: &mut Builder, f: &Face) {
     // The panel itself, and its side wings angled in toward the seat.
     m.slab(&BLK, &rrect(0.335, 0.122, 0.01), &[], f.at_h(0.0, 0.0, 0.0), f.ax, f.ay, 0.03);
     for s in [-1.0f32, 1.0] {
@@ -504,7 +504,7 @@ fn upper_panel(m: &mut Mesh, f: &Face) {
         m.slab(&BLK, &rrect(hw, 0.122, 0.006), &[], wing.o, wing.ax, wing.ay, 0.02);
         let g = wing.sub(0.0, 0.0, 0.0);
         if s < 0.0 {
-            master_arm(m, &g);
+            master_arm(m, b, &g);
         } else {
             fire_panel(m, &g);
         }
@@ -533,11 +533,17 @@ pub mod screens {
     pub const RWR: f32 = 53.0;
 }
 
-/// A display: the octagonal bezel, five buttons a side, mode, brightness and
+/// A display: the square bezel, five buttons a side, mode, brightness and
 /// contrast knobs in its corners, the screen recessed behind it.
 fn ddi(m: &mut Mesh, f: &Face, id: f32, h: f32, seed: f32) {
     let s = h * 0.71;
-    m.slab(&BEZEL, &octagon(h, h, h * 0.26), &[ccw(rrect(s + 0.003, s + 0.003, 0.004))], f.at_h(0.0, 0.0, 0.018), f.ax, f.ay, 0.018);
+    // (FO-5: a square bezel with rounded corners, two mounting lugs under it.)
+    m.slab(&BEZEL, &rrect(h, h, h * 0.10), &[ccw(rrect(s + 0.003, s + 0.003, 0.004))], f.at_h(0.0, 0.0, 0.018), f.ax, f.ay, 0.018);
+    for du in [-1.0f32, 1.0] {
+        let lug = f.at_h(du * (h - 0.030), -h - 0.008, 0.008);
+        m.rbox(&BEZEL, lug, Vec3::new(0.016, 0.012, 0.008), 0.004, f.rot());
+        m.bolt(&SCREW_BLACK, lug + f.n() * 0.008, f.n(), 0.0035);
+    }
     // The lip round the glass, and the screen behind it.
     m.slab(&BLK, &rrect(s + 0.003, s + 0.003, 0.004), &[ccw(rrect(s, s, 0.002))], f.at_h(0.0, 0.0, 0.009), f.ax, f.ay, 0.002);
     screen_quad(m, &mt(mat::DISPLAY, 0.0, 0.0, 0.0).x(id), f.at_h(0.0, 0.0, 0.0085), f.ax, f.ay, s, s);
@@ -547,13 +553,17 @@ fn ddi(m: &mut Mesh, f: &Face, id: f32, h: f32, seed: f32) {
         let t = (k as f32 - 2.0) * 0.024;
         for (u, v, rot) in [(t, e, 0.0f32), (t, -e, 0.0), (-e, t, FRAC_PI_2), (e, t, FRAC_PI_2)] {
             let q = g.rot() * Quat::from_rotation_z(rot);
-            m.rbox(&BTN, g.at_h(u, v, 0.0022), Vec3::new(0.0062, 0.0050, 0.0024), 0.0016, q);
+            // each pushbutton in its own raised housing, a shallow dish in its face
+            m.rbox(&BEZEL, g.at_h(u, v, 0.0012), Vec3::new(0.0080, 0.0068, 0.0014), 0.0012, q);
+            m.rbox(&BTN, g.at_h(u, v, 0.0030), Vec3::new(0.0062, 0.0050, 0.0018), 0.0014, q);
         }
     }
     let c = h - h * 0.13 - 0.004;
     knob(m, &g, -c, c, 0.0055, seed, false);
     knob(m, &g, -c, -c, 0.0050, seed + 1.0, false);
     knob(m, &g, c, -c, 0.0050, seed + 2.0, false);
+    // The light sensor in the top right corner.
+    m.dome(&mt(mat::GLASS, 0.03, 0.03, 0.035), g.at_h(c, c, 0.0), g.n(), 0.0035, 0.0022, 12, 0.0);
     word(m, &g, -c + 0.003, c + 0.011, 0.003, "NIGHT");
     word(m, &g, -c - 0.001, -c - 0.010, 0.0028, "BRT");
     word(m, &g, c + 0.0, -c - 0.010, 0.0028, "CONT");
@@ -583,7 +593,10 @@ fn ufc(m: &mut Mesh, f: &Face) {
     let keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "CLR", "0", "ENT"];
     for (i, k) in keys.iter().enumerate() {
         let (c, r) = ((i % 3) as f32, (i / 3) as f32);
-        pbutton(m, &g, -0.044 + c * 0.0205, 0.044 - r * 0.021, 0.0080, 0.0072, style::KEY, sid(k));
+        let (u, v) = (-0.044 + c * 0.0205, 0.044 - r * 0.021);
+        // each key standing in its own square well
+        m.rbox(&BLK, g.at_h(u, v, 0.0006), Vec3::new(0.0098, 0.0090, 0.0012), 0.0010, g.rot());
+        pbutton(m, &g, u, v, 0.0080, 0.0072, style::KEY, sid(k));
     }
     // Left column: I/P, the ADF switch, volume, COMM 1 and its channel window.
     let lx = -0.074;
@@ -636,33 +649,73 @@ fn hud_controls(m: &mut Mesh, f: &Face) {
     word(m, &g, 0.040, -0.026, 0.0024, "INS");
 }
 
-/// Left of the left DDI: fire extinguisher, master arm, A/A and A/G, the emergency jettison button.
-fn master_arm(m: &mut Mesh, f: &Face) {
-    light(m, f, 0.0, 0.088, 0.022, 0.014, sid("FIRE"), &RED_LENS);
-    light(m, f, 0.0, 0.058, 0.020, 0.010, sid("MASTER CAUTION"), &mt(mat::LAMP, 1.0, 0.55, 0.05).x(lamp::ANNUNC));
-    guarded(m, f, -0.012, 0.022, true);
-    word(m, f, 0.012, 0.022, 0.0026, "EXTGH");
-    pbutton(m, f, 0.012, -0.010, 0.010, 0.007, style::BUTTON, sid("A/A"));
-    pbutton(m, f, 0.012, -0.030, 0.010, 0.007, style::BUTTON, sid("A/G"));
-    toggle(m, f, -0.016, -0.020, false);
-    word(m, f, -0.016, -0.004, 0.0026, "MASTER ARM");
-    m.lathe(&stripes(0.004, false), f.at(0.0, -0.075), f.n(), &[[0.017, 0.0], [0.017, 0.004], [0.0, 0.004]], 20, false);
-    m.lathe(&BEZEL, f.at_h(0.0, -0.075, 0.004), f.n(), &[[0.011, 0.0], [0.011, 0.006], [0.009, 0.008], [0.0, 0.008]], 18, false);
-    word(m, f, 0.0, -0.100, 0.0028, "EMERG JETT");
+/// A column of the warning, caution and advisory lights either side of the
+/// UFC (FO-5 items 6 and 8): two lights a row, dark until lit.
+fn caution_pairs(m: &mut Mesh, f: &Face, u: f32, v: f32, rows: &[(&str, &str)]) {
+    let lens = mt(mat::PLASTIC, 0.035, 0.035, 0.03);
+    m.rbox(&BEZEL, f.at_h(u, v - (rows.len() as f32 - 1.0) * 0.0075, 0.002), Vec3::new(0.030, rows.len() as f32 * 0.0075 + 0.002, 0.002), 0.0015, f.rot());
+    for (k, (a, b)) in rows.iter().enumerate() {
+        for (du, s) in [(-0.0145f32, a), (0.0145, b)] {
+            let id = if s.is_empty() { 0 } else { sid(s) };
+            light(m, &f.sub(0.0, 0.0, 0.001), u + du, v - k as f32 * 0.015, 0.0125, 0.0055, id, &lens);
+        }
+    }
 }
 
-/// Right of the right DDI: the right engine's and the APU's fire lights, IR cooling, the HMD knob, the spin recovery switch.
+/// Left of the left DDI (FO-5): the left engine's FIRE light and MASTER
+/// CAUTION, the left caution lights, and the master arm panel: READY and
+/// DISCH, the striped FIRE EXTGH button, A/A and A/G, the MASTER ARM switch
+/// (ARM up, SAFE down) and the round, striped EMERG JETT button.
+fn master_arm(m: &mut Mesh, b: &mut Builder, f: &Face) {
+    light(m, f, -0.050, 0.076, 0.016, 0.012, sid("FIRE"), &RED_LENS);
+    light(m, f, -0.014, 0.076, 0.016, 0.012, sid("MASTER CAUTION"), &mt(mat::PLASTIC, 0.07, 0.05, 0.01));
+    caution_pairs(m, f, 0.048, 0.106, &[("GO", "NO GO"), ("L BLEED", "R BLEED"), ("SPD BRK", "STBY"), ("L BAR", "REC"), ("L BAR", "XMIT"), ("", "ASPJ ON")]);
+    // The master arm panel: a black plate with its striped corner.
+    let (cu, cv) = (-0.032, -0.010);
+    m.rbox(&BLK, f.at_h(cu, cv, 0.002), Vec3::new(0.034, 0.062, 0.002), 0.002, f.rot());
+    let g = f.sub(0.0, 0.0, 0.004);
+    let lens = mt(mat::PLASTIC, 0.035, 0.035, 0.03);
+    light(m, &g, cu - 0.012, 0.040, 0.011, 0.0055, sid("READY"), &lens);
+    light(m, &g, cu - 0.012, 0.026, 0.011, 0.0055, sid("DISCH"), &lens);
+    m.rbox(&stripes(0.004, false), g.at_h(cu + 0.004, 0.009, 0.0008), Vec3::new(0.026, 0.009, 0.0008), 0.0005, g.rot());
+    pbutton(m, &g, cu - 0.012, 0.009, 0.010, 0.0065, style::BUTTON, sid("EXTGH"));
+    pbutton(m, &g, cu - 0.012, -0.010, 0.010, 0.0065, style::BUTTON, sid("A/A"));
+    pbutton(m, &g, cu - 0.012, -0.027, 0.010, 0.0065, style::BUTTON, sid("A/G"));
+    word(m, &g, cu + 0.018, 0.000, 0.0026, "ARM");
+    word(m, &g, cu + 0.018, -0.052, 0.0026, "SAFE");
+    word(m, &g, cu + 0.000, -0.064, 0.0024, "MASTER ARM");
+    // The switch itself, with the master_arm action (the switch is drawn at
+    // SAFE: the weapons' arming is not a state the model can show).
+    let mut sw = Mesh::default();
+    let at = g.sub(cu + 0.018, -0.026, 0.0);
+    sw.lathe(&CHROME, at.o, at.n(), &[[0.0055, 0.0], [0.0055, 0.0014], [0.0045, 0.0018], [0.0045, 0.0042], [0.0, 0.0044]], 6, false);
+    let tip = at.at_h(0.0, -0.0065, 0.0175);
+    sw.tube(&CHROME, &[at.at_h(0.0, 0.0, 0.004), tip], &|t| 0.0017 + 0.0010 * t, 8, true);
+    sw.dome(&CHROME, tip, (tip - at.o).normalize(), 0.0028, 0.0022, 8, 0.0);
+    let piece = b.add("master arm switch", G_ENGINE, sw, Anim::Fixed, at.o, at.ax, None);
+    b.pieces[piece].hotspot = Some(Hotspot::click(at.n() * 0.016 - at.ay * 0.005, 0.011, "master_arm"));
+    // EMERG JETT: a round button in a striped surround under the panel.
+    let (ju, jv) = (-0.032, -0.096);
+    m.lathe(&stripes(0.004, false), f.at(ju, jv), f.n(), &[[0.018, 0.0], [0.018, 0.004], [0.0, 0.004]], 24, false);
+    m.lathe(&BEZEL, f.at_h(ju, jv, 0.004), f.n(), &[[0.011, 0.0], [0.011, 0.006], [0.009, 0.008], [0.0, 0.008]], 18, false);
+    word(m, f, ju + 0.040, jv, 0.0026, "EMERG JETT");
+}
+
+/// Right of the right DDI (FO-5): the right caution lights, APU FIRE and
+/// the right engine's FIRE light, the IR COOL switch, the HMD knob and the
+/// SPIN recovery switch under its striped guard.
 fn fire_panel(m: &mut Mesh, f: &Face) {
-    light(m, f, 0.0, 0.088, 0.022, 0.014, sid("FIRE"), &RED_LENS);
-    light(m, f, 0.0, 0.058, 0.020, 0.010, sid("APU FIRE"), &RED_LENS);
-    guarded(m, f, -0.01, 0.022, false);
-    word(m, f, -0.01, 0.038, 0.0026, "IR COOL");
-    knob(m, f, 0.0, -0.012, 0.0055, 2.0, true);
-    word(m, f, 0.0, 0.004, 0.0026, "HMD");
+    light(m, f, 0.014, 0.076, 0.016, 0.012, sid("APU FIRE"), &RED_LENS);
+    light(m, f, 0.050, 0.076, 0.016, 0.012, sid("FIRE"), &RED_LENS);
+    caution_pairs(m, f, -0.048, 0.106, &[("RCDR ON", "DISP"), ("", ""), ("", ""), ("", "SAM"), ("AI", "AAA"), ("CW", "")]);
+    word(m, f, 0.030, 0.040, 0.0026, "IR COOL");
+    bat(m, f, 0.030, 0.022, false);
+    word(m, f, 0.030, 0.000, 0.0026, "HMD");
+    knob(m, f, 0.030, -0.016, 0.0055, 2.0, true);
     // The spin recovery switch under its striped guard, on a striped plate.
-    m.rbox(&stripes(0.006, false), f.at_h(0.0, -0.068, 0.002), Vec3::new(0.022, 0.03, 0.002), 0.002, f.rot());
-    guarded(m, f, 0.0, -0.066, true);
-    word(m, f, 0.0, -0.034, 0.0028, "SPIN");
+    m.rbox(&stripes(0.006, false), f.at_h(0.030, -0.070, 0.002), Vec3::new(0.022, 0.030, 0.002), 0.002, f.rot());
+    guarded(m, f, 0.030, -0.068, true);
+    word(m, f, 0.030, -0.034, 0.0028, "SPIN");
 }
 
 /// The glareshield's hood over the upper panel, running forward under the windscreen.
@@ -747,7 +800,7 @@ fn combiner(m: &mut Mesh) {
 
 /// The left vertical console is aft of the lower instrument panel. The
 /// equipment face, flap switch and landing gear lever share this frame.
-fn gear_panel() -> (Face, f32) {
+pub(super) fn gear_panel() -> (Face, f32) {
     let f = lower_face();
     let inner = f.at(-0.372, 0.04) + Vec3::new(0.0, 0.070, 0.215);
     let outer = Vec3::new(-wall_x(inner.z + 0.07, inner.y), inner.y, inner.z + 0.07);
@@ -768,23 +821,51 @@ fn lower_panel(m: &mut Mesh, b: &mut Builder) {
     let bb = f.at(0.0, 0.118);
     quad_to(m, &GREY_DK, [Vec3::new(-0.34, a.y, a.z), Vec3::new(0.34, a.y, a.z), Vec3::new(0.34, bb.y, bb.z), Vec3::new(-0.34, bb.y, bb.z)], EYE);
     ddi(m, &toward_eye(&f, 0.0, -0.005, 0.3), screens::AMPCD, 0.098, 13.0);
-    // Rockers at the AMPCD's corners.
     let g = f.sub(0.0, 0.0, 0.0);
-    // The IFEI: engine readouts on the left screen, fuel and time on the right, its buttons below.
-    let ifei = toward_eye(&g, -0.262, 0.040, 0.35);
-    m.rbox(&BLK, ifei.at_h(0.0, 0.0, 0.010), Vec3::new(0.088, 0.072, 0.010), 0.004, ifei.rot());
+    // The HDG and CRS set switches at the AMPCD's top corners (FO-5 item 48).
+    for (u, s) in [(-0.122f32, "HDG"), (0.122, "CRS")] {
+        word(m, &g, u, 0.106, 0.0028, s);
+        knob(m, &g, u, 0.094, 0.0050, u * 9.0, false);
+    }
+    // The IFEI (FO-5 item 22): the engine window on the left, its six
+    // buttons in a column down the middle, fuel above time on the right.
+    let ifei = toward_eye(&g, -0.230, 0.034, 0.35);
+    m.rbox(&BLK, ifei.at_h(0.0, 0.0, 0.010), Vec3::new(0.080, 0.070, 0.010), 0.004, ifei.rot());
     let h = ifei.sub(0.0, 0.0, 0.020);
-    for (u, id) in [(-0.040, screens::IFEI_L), (0.042, screens::IFEI_R)] {
-        m.rbox(&BLK, h.at_h(u, 0.012, 0.0004), Vec3::new(0.039, 0.046, 0.0012), 0.0015, h.rot());
-        screen_quad(m, &mt(mat::DISPLAY, 0.0, 0.0, 0.0).x(id), h.at_h(u, 0.012, 0.0018), h.ax, h.ay, 0.036, 0.043);
+    for (u, id) in [(-0.044, screens::IFEI_L), (0.044, screens::IFEI_R)] {
+        m.rbox(&BLK, h.at_h(u, 0.002, 0.0004), Vec3::new(0.033, 0.055, 0.0012), 0.0015, h.rot());
+        screen_quad(m, &mt(mat::DISPLAY, 0.0, 0.0, 0.0).x(id), h.at_h(u, 0.002, 0.0018), h.ax, h.ay, 0.030, 0.052);
     }
+    word(m, &h, -0.044, 0.063, 0.0026, "ENG");
+    word(m, &h, 0.044, 0.063, 0.0026, "FUEL");
+    m.rbox(&BEZEL, h.at_h(0.0, 0.002, 0.0015), Vec3::new(0.0105, 0.058, 0.0015), 0.002, h.rot());
     for (i, s) in ["MODE", "QTY", "UP", "DOWN", "ZONE", "ET"].iter().enumerate() {
-        pbutton(m, &h, -0.065 + i as f32 * 0.026, -0.052, 0.0085, 0.0058, style::KEY, sid(s));
+        pbutton(m, &h, 0.0, 0.0445 - i as f32 * 0.0170, 0.0078, 0.0060, style::KEY, sid(s));
     }
-    // Under the IFEI: the clock and the brake pressure gauge.
-    instrument(m, &g, -0.300, -0.072, 0.019, 14.0, 3.0);
-    instrument(m, &g, -0.255, -0.072, 0.019, 21.0, 4.0);
-    // The standby instruments, the RWR scope above them on the right.
+    // Under it: the IFEI brightness knob, the HUD video selector, video record.
+    for (k, u) in [-0.290f32, -0.235, -0.180].iter().enumerate() {
+        knob(m, &g, *u, -0.070, 0.0048, 30.0 + k as f32, false);
+        fake(m, &g, *u, -0.052, 0.012, 0.0026);
+    }
+    // Left of the IFEI: the jettison station select buttons, then the
+    // landing gear and flap position lights (FO-5 items 20, 21).
+    let col = -0.343;
+    plate(m, &g, col - 0.026, -0.100, col + 0.026, 0.110, 41.0);
+    let c = g.sub(0.0, 0.0, 0.0043);
+    fake(m, &c, col, 0.098, 0.018, 0.0028);
+    pbutton(m, &c, col, 0.078, 0.0085, 0.0065, style::BUTTON, sid("CTR"));
+    for (du, dv) in [(-1.0f32, 0.0f32), (1.0, 0.0), (-1.0, 1.0), (1.0, 1.0)] {
+        pbutton(m, &c, col + du * 0.0115, 0.056 - dv * 0.020, 0.0085, 0.0065, style::BUTTON, 0);
+    }
+    light(m, &c, col, -0.004, 0.011, 0.0060, sid("NOSE"), &GREEN_LENS);
+    for (k, s) in ["LEFT", "RIGHT"].iter().enumerate() {
+        light(m, &c, col + (k as f32 - 0.5) * 0.0245, -0.022, 0.0105, 0.0060, sid(s), &GREEN_LENS);
+    }
+    for (k, s) in ["HALF", "FULL"].iter().enumerate() {
+        light(m, &c, col + (k as f32 - 0.5) * 0.0245, -0.048, 0.0105, 0.0060, sid(s), &GREEN_LENS);
+    }
+    light(m, &c, col, -0.066, 0.011, 0.0060, sid("FLAPS"), &mt(mat::PLASTIC, 0.05, 0.04, 0.01));
+    // The standby instruments, the RWR azimuth indicator beside the attitude one.
     instrument(m, &g, 0.168, 0.060, 0.034, 1.0, 5.0);
     m.rbox(&BLK, g.at_h(0.288, 0.060, 0.010), Vec3::new(0.050, 0.048, 0.010), 0.004, g.rot());
     let rw = g.sub(0.288, 0.064, 0.020);
@@ -795,38 +876,171 @@ fn lower_panel(m: &mut Mesh, b: &mut Builder) {
     instrument(m, &g, 0.138, -0.044, 0.026, 0.0, 6.0);
     instrument(m, &g, 0.212, -0.048, 0.030, 2.0, 7.0);
     instrument(m, &g, 0.298, -0.048, 0.030, 5.0, 8.0);
-    word(m, &g, 0.168, 0.105, 0.0028, "CRS");
-    knob(m, &g, 0.122, 0.096, 0.005, 2.0, false);
-    // The ECM panel under the AMPCD, and the striped jettison guard beside it.
+    // The ECM and dispenser panel under the AMPCD, the striped ECM JETT
+    // button left of it, the clock right of it.
     plate(m, &g, -0.105, -0.140, 0.105, -0.108, 31.0);
     let gg = g.sub(0.0, 0.0, 0.0043);
     for i in 0..6 {
         pbutton(m, &gg, -0.07 + i as f32 * 0.028, -0.124, 0.0085, 0.0065, style::BUTTON, 0);
     }
     word(m, &gg, -0.09, -0.112, 0.0026, "ECM");
-    m.rbox(&stripes(0.006, false), g.at_h(0.15, -0.125, 0.004), Vec3::new(0.026, 0.014, 0.004), 0.002, g.rot());
-    // Left of the IFEI, on a wing turned toward the seat: the landing gear
-    // and flap panel (position lights; the gear handle is a piece of its own).
+    m.rbox(&stripes(0.006, false), g.at_h(-0.135, -0.124, 0.004), Vec3::new(0.018, 0.014, 0.004), 0.002, g.rot());
+    pbutton(m, &g.sub(0.0, 0.0, 0.008), -0.135, -0.124, 0.0095, 0.0075, style::BUTTON, sid("JETT"));
+    instrument(m, &g, 0.150, -0.122, 0.016, 14.0, 3.0);
+    // Left of the panel, on a wing turned toward the seat: the LDG GEAR
+    // panel, and under it down to the floor the left vertical console.
     let (wing, hw) = gear_panel();
     m.slab(&GREY, &rrect(hw, 0.078, 0.006), &[], wing.o, wing.ax, wing.ay, 0.02);
     let w = wing.sub(0.0, 0.0, 0.0);
     m.rbox(&BLK, w.at_h(0.0, 0.0, 0.003), Vec3::new(hw - 0.006, 0.074, 0.003), 0.003, w.rot());
     let w = w.sub(0.0, 0.0, 0.006);
-    word(m, &w, 0.0, 0.066, 0.0028, "LDG GEAR");
-    for (i, s) in ["NOSE", "LEFT", "RIGHT"].iter().enumerate() {
-        light(m, &w, 0.022, 0.040 - i as f32 * 0.018, 0.012, 0.0065, sid(s), &GREEN_LENS);
-    }
-    for (i, s) in ["HALF", "FULL"].iter().enumerate() {
-        light(m, &w, 0.022, -0.020 - i as f32 * 0.018, 0.012, 0.0065, sid(s), &GREEN_LENS);
+    ldg_gear(m, &w);
+    super::hotas::gear_handle(b, &w.sub(GEAR_U, GEAR_V, 0.0));
+    let (lv, lhw) = left_vertical();
+    m.slab(&GREY, &rrect(lhw, LV_H, 0.006), &[], lv.o, lv.ax, lv.ay, 0.02);
+    m.rbox(&BLK, lv.at_h(0.0, 0.0, 0.003), Vec3::new(lhw - 0.006, LV_H - 0.004, 0.003), 0.003, lv.rot());
+    left_vertical_console(m, b, &lv.sub(0.0, 0.0, 0.006));
+    // And the same on the right: the arresting hook handle and the landing
+    // checklist, under them the wing fold handle and the caution lights.
+    let (rwg, rhw) = right_panel();
+    m.slab(&GREY, &rrect(rhw, 0.078, 0.006), &[], rwg.o, rwg.ax, rwg.ay, 0.02);
+    m.rbox(&BLK, rwg.at_h(0.0, 0.0, 0.003), Vec3::new(rhw - 0.006, 0.074, 0.003), 0.003, rwg.rot());
+    let r = rwg.sub(0.0, 0.0, 0.006);
+    super::hotas::hook_handle(m, &r.sub(-0.026, -0.010, 0.0));
+    rect(m, &legend_mat(style::PLACARD, 0, Vec3::new(0.7, 0.7, 0.66)), r.at_h(0.022, 0.006, 0.0004), r.ax, r.ay, 0.022, 0.050);
+    word(m, &r, 0.022, 0.066, 0.0026, "LANDING");
+    let (rv, rvhw) = right_vertical();
+    m.slab(&GREY, &rrect(rvhw, LV_H, 0.006), &[], rv.o, rv.ax, rv.ay, 0.02);
+    m.rbox(&BLK, rv.at_h(0.0, 0.0, 0.003), Vec3::new(rvhw - 0.006, LV_H - 0.004, 0.003), 0.003, rv.rot());
+    right_vertical_console(m, &rv.sub(0.0, 0.0, 0.006), rvhw);
+}
+
+/// Where the gear handle's slot is on the LDG GEAR panel (the handle moves
+/// 28 mm up and down from it).
+const GEAR_U: f32 = 0.020;
+const GEAR_V: f32 = 0.020;
+/// Half height of the vertical consoles under the gear and hook panels.
+const LV_H: f32 = 0.100;
+
+/// The LDG GEAR panel (FO-5 item 31): the handle's slot with UP and DN, the
+/// warning tone silence button, the striped DOWN LOCK ORIDE button, the
+/// EMERG ROTATE AND PULL band over the handle.
+fn ldg_gear(m: &mut Mesh, w: &Face) {
+    word(m, w, -0.026, 0.066, 0.0028, "LDG GEAR");
+    m.rbox(&mt(mat::BLACK, 0.004, 0.004, 0.004), w.at_h(GEAR_U, GEAR_V + 0.014, 0.0003), Vec3::new(0.0050, 0.034, 0.0004), 0.0004, w.rot());
+    word(m, w, GEAR_U + 0.027, GEAR_V + 0.032, 0.0030, "UP");
+    word(m, w, GEAR_U + 0.027, GEAR_V - 0.010, 0.0030, "DN");
+    m.rbox(&stripes(0.004, false), w.at_h(GEAR_U, GEAR_V + 0.052, 0.0006), Vec3::new(0.014, 0.0055, 0.0006), 0.0004, w.rot());
+    fake(m, w, -0.034, 0.048, 0.012, 0.0026);
+    rbutton(m, w, -0.034, 0.034, 0.0048);
+    fake(m, w, -0.034, 0.012, 0.012, 0.0026);
+    m.rbox(&stripes(0.004, false), w.at_h(-0.034, -0.004, 0.003), Vec3::new(0.0085, 0.0085, 0.003), 0.002, w.rot());
+    m.lathe(&BEZEL, w.at_h(-0.034, -0.004, 0.006), w.n(), &[[0.0055, 0.0], [0.0055, 0.003], [0.0045, 0.0045], [0.0, 0.0048]], 14, false);
+}
+
+/// The left vertical console: the LDG GEAR panel's face carried on down
+/// under it, narrower where the wall closes in.
+fn left_vertical() -> (Face, f32) {
+    let (wing, hw) = gear_panel();
+    let c = wing.at(0.0, -0.078 - 0.006 - LV_H);
+    let inner = wing.at(hw, 0.0);
+    let out_x = -wall_x(c.z, c.y - LV_H) + 0.006;
+    let hw2 = ((inner.x - out_x).abs() * 0.5).min(hw);
+    (Face::new(c + wing.ax * (hw - hw2), wing.ax, wing.ay), hw2)
+}
+
+/// The right vertical panel, the mirror of the LDG GEAR panel, and the
+/// right vertical console under it.
+fn right_panel() -> (Face, f32) {
+    let f = lower_face();
+    let inner = f.at(0.372, 0.04) + Vec3::new(0.0, 0.070, 0.215);
+    let outer = Vec3::new(wall_x(inner.z + 0.07, inner.y), inner.y, inner.z + 0.07);
+    (Face::new((inner + outer) * 0.5, outer - inner, f.ay), inner.distance(outer) * 0.5 + 0.004)
+}
+fn right_vertical() -> (Face, f32) {
+    let (wing, hw) = right_panel();
+    let c = wing.at(0.0, -0.078 - 0.006 - LV_H);
+    let out_x = wall_x(c.z, c.y - LV_H) - 0.006;
+    let inner = wing.at(-hw, 0.0);
+    let hw2 = ((out_x - inner.x).abs() * 0.5).min(hw);
+    (Face::new(c - wing.ax * (hw - hw2), wing.ax, wing.ay), hw2)
+}
+
+/// A lever-lock toggle on a Hornet panel: a bat handle in a hex-nut bushing.
+fn bat(m: &mut Mesh, f: &Face, u: f32, v: f32, up: bool) {
+    let c = f.at(u, v);
+    let n = f.n();
+    m.lathe(&CHROME, c, n, &[[0.0050, 0.0], [0.0050, 0.0012], [0.0040, 0.0016], [0.0040, 0.0038], [0.0028, 0.0040], [0.0, 0.0040]], 6, false);
+    let tip = c + n * 0.0150 + f.ay * if up { 0.0050 } else { -0.0050 };
+    m.tube(&CHROME, &[c + n * 0.0035, tip], &|t| 0.0014 + 0.0010 * t, 8, true);
+    m.dome(&CHROME, tip, (tip - c).normalize(), 0.0025, 0.0020, 8, 0.0);
+}
+
+/// The left vertical console (FO-5): LAUNCH BAR, FLAP (AUTO, HALF, FULL),
+/// the SELECT JETT knob with its JETT button, LDG/TAXI LIGHT, ANTI SKID,
+/// HOOK BYPASS, the brake accumulator pressure gauge and the EMERG/PARK
+/// brake handle on its striped plate.
+fn left_vertical_console(m: &mut Mesh, b: &mut Builder, l: &Face) {
+    // top row
+    word(m, l, -0.034, 0.088, 0.0024, "LAUNCH BAR");
+    bat(m, l, -0.034, 0.066, true);
+    word(m, l, 0.000, 0.088, 0.0026, "FLAP");
+    word(m, l, 0.000, 0.081, 0.0022, "AUTO");
+    for (dv, s) in [(0.0f32, "HALF"), (-1.0, "FULL")] {
+        word(m, l, 0.015, 0.064 + dv * 0.010, 0.0020, s);
     }
     let mut flap = Mesh::default();
-    toggle(&mut flap, &w, -0.022, -0.050, true);
-    let piece = b.add("flap switch", G_ENGINE, flap, Anim::hinge(Drive::new(Input::FlapLever, 0.74)), w.at(-0.022, -0.050), w.ax, None);
-    b.pieces[piece].hotspot = Some(Hotspot::wheel(w.n() * 0.0145 + w.ay * 0.0055, 0.012, "flaps_up", "flaps_down"));
-    word(m, &w, -0.022, -0.034, 0.0026, "FLAPS");
-    word(m, &w, 0.005, -0.068, 0.0024, "AUTO");
-    // The gear handle's slot.
-    m.rbox(&BLK, w.at_h(-0.022, 0.030, 0.0), Vec3::new(0.005, 0.034, 0.002), 0.002, w.rot());
+    toggle(&mut flap, l, 0.0, 0.066, true);
+    let piece = b.add("flap switch", G_ENGINE, flap, Anim::hinge(Drive::new(Input::FlapLever, 0.74)), l.at(0.0, 0.066), l.ax, None);
+    b.pieces[piece].hotspot = Some(Hotspot::wheel(l.n() * 0.0145 + l.ay * 0.0055, 0.011, "flaps_up", "flaps_down"));
+    // the jettison selector: a big skirted knob with the JETT button in its middle
+    let (ju, jv) = (0.036, 0.058);
+    m.lathe(&KNOB, l.at(ju, jv), l.n(), &[[0.0150, 0.0], [0.0150, 0.0030], [0.0122, 0.0045], [0.0122, 0.0100], [0.0108, 0.0112], [0.0076, 0.0112], [0.0076, 0.0060], [0.0, 0.0060]], 24, false);
+    m.rbox(&INK, l.at_h(ju, jv + 0.0113, 0.0102), Vec3::new(0.0010, 0.0020, 0.0004), 0.0002, l.rot());
+    m.lathe(&BEZEL, l.at_h(ju, jv, 0.006), l.n(), &[[0.0068, 0.0], [0.0068, 0.0030], [0.0058, 0.0042], [0.0, 0.0044]], 18, false);
+    rect(m, &legend_mat(style::KEY, sid("JETT"), Vec3::new(0.02, 0.02, 0.021)), l.at_h(ju, jv, 0.0105), l.ax, l.ay, 0.0048, 0.0026);
+    fake(m, l, ju, 0.088, 0.015, 0.0026);
+    // middle row
+    fake(m, l, -0.034, 0.030, 0.013, 0.0026);
+    bat(m, l, -0.034, 0.012, false);
+    word(m, l, 0.000, 0.030, 0.0022, "ANTI SKID");
+    bat(m, l, 0.000, 0.012, true);
+    // bottom row: hook bypass, the brake gauge, the brake handle
+    word(m, l, -0.034, -0.028, 0.0024, "HOOK");
+    bat(m, l, -0.034, -0.046, true);
+    instrument(m, l, -0.003, -0.050, 0.0140, 21.0, 4.0);
+    let (bu, bv) = (0.034, -0.044);
+    m.rbox(&stripes(0.005, false), l.at_h(bu + 0.002, bv + 0.004, 0.0008), Vec3::new(0.018, 0.022, 0.0008), 0.0006, l.rot());
+    m.rbox(&BLK, l.at_h(bu, bv - 0.004, 0.0018), Vec3::new(0.011, 0.009, 0.0012), 0.003, l.rot());
+    word(m, l, bu + 0.002, bv + 0.032, 0.0024, "EMERG");
+    word(m, l, bu + 0.002, bv - 0.031, 0.0024, "PARK BRK");
+    super::hotas::brake_handle(b, &l.sub(bu, bv - 0.004, 0.003));
+}
+
+/// The right vertical console (FO-5): the WING FOLD handle, the caution
+/// lights panel, the hydraulic pressure gauge and the AV COOL switch.
+fn right_vertical_console(m: &mut Mesh, r: &Face, hw: f32) {
+    // The wing fold handle (decorative: the wings do not fold).
+    word(m, r, -0.018, 0.090, 0.0024, "WING FOLD");
+    m.lathe(&BEZEL, r.at(-0.018, 0.066), r.n(), &[[0.010, 0.0], [0.010, 0.004], [0.008, 0.006], [0.0, 0.006]], 6, false);
+    let root = r.at_h(-0.018, 0.066, 0.006);
+    let tip = root + r.n() * 0.010 + r.ax * 0.030 + r.ay * 0.010;
+    m.tube(&STEEL, &[root, root + r.n() * 0.008, tip], &|_| 0.0040, 10, true);
+    m.dome(&mt(mat::PLASTIC, 0.08, 0.08, 0.085), tip, (tip - root).normalize(), 0.006, 0.006, 12, 0.0);
+    // Caution lights: three columns of four.
+    let names = ["CK SEAT", "APU ACC", "BATT SW", "FCS HOT", "GEN TIE", "", "FUEL LO", "FCES", "", "L GEN", "R GEN", ""];
+    let lens = mt(mat::PLASTIC, 0.06, 0.045, 0.012);
+    let cw = ((hw - 0.006) / 1.5).min(0.030);
+    m.rbox(&BLK, r.at_h(0.0, 0.006, 0.0015), Vec3::new(cw * 1.5 + 0.002, 0.030, 0.0015), 0.002, r.rot());
+    for (i, s) in names.iter().enumerate() {
+        let (cx, cy) = ((i % 3) as f32, (i / 3) as f32);
+        let (u, v) = ((cx - 1.0) * cw, 0.025 - cy * 0.0125);
+        light(m, &r.sub(0.0, 0.0, 0.003), u, v, cw * 0.42, 0.0050, if s.is_empty() { 0 } else { sid(s) }, &lens);
+    }
+    // Hydraulic pressure, and the AV COOL switch.
+    instrument(m, r, -0.020, -0.062, 0.0140, 21.0, 9.0);
+    fake(m, r, 0.022, -0.044, 0.012, 0.0026);
+    bat(m, r, 0.022, -0.064, true);
 }
 
 /// A standby instrument in its black case.
@@ -859,9 +1073,13 @@ fn consoles(m: &mut Mesh, b: &mut Builder) {
         });
         m.tube(&GREY, &[Vec3::new(s * CON_X, CON_Y - 0.004, CON_Z0), Vec3::new(s * CON_X, CON_Y - 0.004, CON_Z1)], &|_| 0.006, 10, true);
     }
-    // Panels, front to back. The face's u runs inboard to outboard, v aft to forward.
-    let left: [(f32, f32, &str); 8] = [(-5.38, -5.25, "ELEC"), (-5.25, -5.06, "FUEL"), (-5.06, -4.92, "EXT LT"), (-4.92, -4.48, ""), (-4.48, -4.30, "APU"), (-4.30, -4.12, "FCS"), (-4.12, -3.95, "COMM"), (-3.95, -3.81, "")];
-    let right: [(f32, f32, &str); 7] = [(-5.38, -5.20, "ELEC"), (-5.20, -4.98, "ECS"), (-4.98, -4.76, "INTR LT"), (-4.76, -4.50, "SNSR"), (-4.50, -4.28, "KY-58"), (-4.28, -4.06, "DEFOG"), (-4.06, -3.81, "")];
+    // Panels, front to back (FO-5 sheet 2). The face's u runs inboard to
+    // outboard, v aft to forward. Left: ground power and fire test, the
+    // throttle quadrant with the exterior lights outboard of it, fuel, APU,
+    // FCS, communication; right: electrical, environment, interior lights,
+    // sensors, KY-58, the map case.
+    let left: [(f32, f32, &str); 7] = [(-5.02, -4.92, "GND PWR"), (-4.92, -4.48, ""), (-4.48, -4.33, "FUEL"), (-4.33, -4.19, "APU"), (-4.19, -4.05, "FCS"), (-4.05, -3.90, "COMM"), (-3.90, -3.81, "")];
+    let right: [(f32, f32, &str); 6] = [(-5.02, -4.88, "ELEC"), (-4.88, -4.72, "ECS"), (-4.72, -4.56, "INTR LT"), (-4.56, -4.36, "SNSR"), (-4.36, -4.16, "KY-58"), (-4.16, -3.81, "")];
     let mut seed = 50.0;
     for (s, list) in [(-1.0f32, &left[..]), (1.0, &right[..])] {
         for &(z0, z1, title) in list {
@@ -872,11 +1090,10 @@ fn consoles(m: &mut Mesh, b: &mut Builder) {
             let (ua, ub) = if s < 0.0 { (-xo, -CON_X - 0.003) } else { (CON_X + 0.003, xo) };
             let (va, vb) = (-z1, -z0);
             if title.is_empty() && s < 0.0 && z0 < -4.6 {
-                // The throttle quadrant's panels either side of it.
-                plate(m, &f, ua, va, ua + 0.09, vb, seed);
-                populate(m, &f, ua + 0.004, va + 0.004, ua + 0.086, vb - 0.004, seed, Some("EXT LT"));
-                plate(m, &f, ub - 0.03, va, ub, vb, seed + 1.0);
-                quadrant(m, &f, ua + 0.09, ub - 0.03, va, vb);
+                // The throttle quadrant, the exterior lights panel outboard of it.
+                plate(m, &f, ua, va, ua + 0.07, vb, seed);
+                populate(m, &f, ua + 0.004, va + 0.004, ua + 0.066, vb - 0.004, seed, Some("EXT LT"));
+                super::hotas::quadrant(m, &f, ua + 0.07, ub, va, vb);
                 continue;
             }
             plate(m, &f, ua, va, ub, vb, seed);
@@ -888,22 +1105,41 @@ fn consoles(m: &mut Mesh, b: &mut Builder) {
             populate(m, &f, ua + 0.004, va + 0.004, ub - 0.004, vb - 0.004, seed, Some(title));
         }
     }
-    // The canopy jettison handle on the right wall, the canopy switch below the rail.
+    // The canopy control switch on the right wall below the rail (OPEN, HOLD, CLOSE).
     let z = -4.62;
     let x = wall_x(z, 0.52) - 0.012;
-    let base = Vec3::new(x, 0.52, z);
-    m.rbox(&BLK, base + Vec3::X * 0.006, Vec3::new(0.008, 0.035, 0.05), 0.004, Quat::IDENTITY);
-    let h: Vec<Vec3> = catmull(&[base + Vec3::new(-0.004, -0.015, -0.035), base + Vec3::new(-0.030, -0.012, -0.030), base + Vec3::new(-0.034, -0.008, 0.0), base + Vec3::new(-0.030, -0.012, 0.030), base + Vec3::new(-0.004, -0.015, 0.035)], 6);
-    m.tube(&stripes(0.012, true), &h, &|_| 0.0065, 10, true);
     let wf = Face::new(Vec3::new(x - 0.001, 0.56, -4.50), Vec3::Z, Vec3::Y);
-    word(m, &wf, 0.0, 0.0, 0.004, "CANOPY");
-    m.rbox(&BLK, wf.at_h(0.0, -0.025, 0.004), Vec3::new(0.02, 0.015, 0.004), 0.003, wf.rot());
+    m.rbox(&BLK, wf.at_h(0.0, -0.022, 0.003), Vec3::new(0.024, 0.032, 0.003), 0.003, wf.rot());
+    word(m, &wf, 0.0, 0.002, 0.0034, "CANOPY");
+    for (k, s) in ["OPEN", "HOLD", "CLOSE"].iter().enumerate() {
+        word(m, &wf.sub(0.0, 0.0, 0.006), 0.012, -0.012 - k as f32 * 0.011, 0.0024, s);
+    }
     let mut canopy = Mesh::default();
-    toggle(&mut canopy, &wf.sub(0.0, -0.025, 0.008), 0.0, 0.0, true);
-    let pivot = wf.at_h(0.0, -0.025, 0.008);
+    toggle(&mut canopy, &wf.sub(-0.006, -0.025, 0.008), 0.0, 0.0, true);
+    let pivot = wf.at_h(-0.006, -0.025, 0.008);
     let piece = b.add("canopy switch", G_ENGINE, canopy, Anim::hinge(Drive::new(Input::Canopy, 0.74)), pivot, wf.ax, None);
     b.pieces[piece].hotspot = Some(Hotspot::click(wf.n() * 0.0145 + wf.ay * 0.0055, 0.012, "canopy"));
-    // On the left wall forward: the yellow and black striped handle by the hood.
+    // The battery switch in the middle of the right console's ELEC panel
+    // (BATT ON forward), and the engine crank switch on the APU panel,
+    // outboard on the left console (L, OFF, R; held to crank).
+    let deck = Face::new(Vec3::new(0.0, CON_Y, 0.0), Vec3::X, -Vec3::Z);
+    let batt_u = (CON_X + wall_x(-4.95, CON_Y)) * 0.5;
+    let crank_u = -(wall_x(-4.26, CON_Y) - 0.045);
+    for (u, v, name, drive, hot) in [
+        (batt_u, 4.95f32, "battery switch", Drive::new(Input::Master, -0.74).offset(0.74), Hotspot::click(Vec3::ZERO, 0.012, "master")),
+        (crank_u, 4.255, "engine crank switch", Drive::new(Input::Ignition, -0.49).offset(0.74), Hotspot::hold(Vec3::ZERO, 0.012, "starter")),
+    ] {
+        let sf = deck.sub(u, v, 0.0052);
+        let mut sw = Mesh::default();
+        m.rbox(&BLK, sf.at_h(0.0, 0.0, -0.001), Vec3::new(0.012, 0.012, 0.002), 0.002, sf.rot());
+        toggle(&mut sw, &sf, 0.0, 0.0, true);
+        let pivot = sf.at_h(0.0, 0.0, 0.0);
+        let piece = b.add(name, G_ENGINE, sw, Anim::hinge(drive), pivot, sf.ax, None);
+        b.pieces[piece].hotspot = Some(Hotspot { at: (sf.n() * 0.0145 + sf.ay * 0.0055).to_array(), ..hot });
+    }
+    word(m, &deck.sub(batt_u, 4.95, 0.0043), 0.0, 0.016, 0.0028, "BATT");
+    word(m, &deck.sub(crank_u, 4.255, 0.0043), 0.0, 0.016, 0.0026, "CRANK");
+    // On the left wall forward: the canopy internal jettison handle, yellow and black, by the hood.
     let lz = -5.13;
     let lx = -(wall_x(lz, 0.6) - 0.012);
     let pts: Vec<Vec3> = (0..=10).map(|i| Vec3::new(lx, 0.50 + 0.13 * i as f32 / 10.0, lz + 0.01 * i as f32 / 10.0)).collect();
@@ -1079,6 +1315,13 @@ pub(crate) fn controls(b: &mut Builder, pedal_adjustment: f32) {
     gh.lathe(&RED_LENS, wheel_c - w.ax * 0.013, w.ax, &[[0.0, 0.0], [0.009, 0.0], [0.009, 0.026], [0.0, 0.026]], 14, false);
     let piece = b.add("gear handle", G_ENGINE, gh, Anim::slide(Drive::new(Input::GearHandle, -0.028), w.ay), w.o, Vec3::X, None);
     b.pieces[piece].hotspot = Some(Hotspot::click(wheel_c - w.o, 0.021, "gear"));
+    // the emergency and parking brake handle beside it, lower and inboard: a t handle pulled out to set.
+    let pb = wing.sub(0.024, -0.024, 0.006);
+    let mut ph = Mesh::default();
+    ph.tube(&STEEL, &[pb.at_h(0.0, 0.0, -0.004), pb.at_h(0.0, 0.0, 0.022)], &|_| 0.004, 10, false);
+    ph.tube(&mt(mat::PLASTIC, 0.08, 0.08, 0.085), &[pb.at_h(-0.022, 0.0, 0.026), pb.at_h(0.022, 0.0, 0.026)], &|_| 0.0055, 10, true);
+    let piece = b.add("parking brake handle", G_ENGINE, ph, Anim::slide(Drive::new(Input::ParkingBrake, 0.03), pb.n()), pb.o, Vec3::X, None);
+    b.pieces[piece].hotspot = Some(Hotspot::click(pb.n() * 0.026, 0.016, "parking_brake"));
 
     // Rudder pedals, hinged at the top of their arms under the panel.
     for s in [-1.0f32, 1.0] {
