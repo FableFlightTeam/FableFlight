@@ -32,16 +32,11 @@ impl Game {
                 _ => {}
             }
         }
-        // the approach trainer flies the autopilot itself (approachfly.rs), faster than real time in the physics steps.
+        // the approach trainer flies the autopilot itself (approachfly.rs), in the physics steps (ap_drive).
         if self.trainer_flying() {
-            if self.mode != Mode::Fly || dt <= 0.0 || self.pause_open {
-                return;
-            }
-            if self.crashed {
+            if self.crashed && self.mode == Mode::Fly {
                 self.approach_handover();
                 self.ap_disconnect(None);
-            } else if self.sim_rate() <= 1.0 {
-                self.approach_drive(dt, c);
             }
             return;
         }

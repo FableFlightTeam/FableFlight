@@ -421,6 +421,14 @@ impl Atc {
         *self = Self { on, auto, com, standby, ..Default::default() };
     }
 
+    /// starts over for a flight that begins in the air (the approach
+    /// trainer's): en route, so its first moment airborne is no takeoff.
+    pub fn reset_airborne(&mut self) {
+        self.reset();
+        self.ground = false;
+        self.phase = Phase::Enroute;
+    }
+
     fn set(&mut self, p: Phase, now: f64) {
         self.phase = p;
         self.t_phase = now;

@@ -365,9 +365,11 @@ impl Game {
             // sim time, its controls held between, so it is as steady at 16x as at 1x.
             const AP_DT: f64 = 1.0 / 60.0;
             let (mut cs, mut ap_due) = (c, 0.0f64);
+            // (the approach trainer flies this way at any rate: a slow frame does not make it a slow pilot)
+            let stepped_ap = rate > 1.0 || self.trainer_flying();
             while self.acc >= h && steps < max_substeps {
                 self.acc -= h;
-                let mut imp = if rate > 1.0 {
+                let mut imp = if stepped_ap {
                     ap_due -= h;
                     if ap_due <= 0.0 {
                         cs = c;
