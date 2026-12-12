@@ -14,18 +14,29 @@ impl ApplicationHandler for App {
             return;
         }
         progress::step("window");
-        // full screen unless windowed or scripted.
-        let scripted = self.args.headless || self.args.bench.is_some() || std::env::args().any(|a| a == "--shot" || a == "--record");
-        let windowed = self.args.windowed.unwrap_or(scripted || !settings::Settings::load().fullscreen);
+        // Window, full screen or across all monitors (display.rs); scripted
+        // runs in a window.
+        let d = self.args.display_settings();
         let title = if self.args.bench.is_some() { "Fable Flight: graphics test" } else { "Fable Flight" };
         // hidden while the game loads, so no blank window sits there for seconds.
         let mut attrs = Window::default_attributes().with_title(title).with_inner_size(winit::dpi::PhysicalSize::new(self.args.size.0, self.args.size.1)).with_visible(false);
-        if !windowed {
-            attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+        match d.mode {
+            display::Mode::Windowed => {}
+            display::Mode::Fullscreen => attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None))),
+            // Made borderless over all of them from the start (a window
+            // manager may not let a mapped window grow past one screen).
+            display::Mode::Span => {
+                if let Some((p, s)) = display::span_box(&d.chosen(&display::layout(el.available_monitors()))) {
+                    attrs = attrs.with_decorations(false).with_position(p).with_inner_size(s);
+                }
+            }
         }
         let window = Arc::new(el.create_window(attrs).expect("window"));
         match Game::new(window, &self.args) {
             Ok(mut g) => {
+                if g.display.mode != display::Mode::Windowed {
+                    g.display.apply(&g.window);
+                }
                 // shown once its first frame is drawn.
                 g.frame();
                 // headless runs stay hidden.

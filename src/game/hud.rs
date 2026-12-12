@@ -275,7 +275,7 @@ impl Game {
             }
             // a ring on each aircraft in range, tags on the nearest that do not overlap.
             if let (true, Some((vp, cam))) = (self.hud_on() && (self.live.enabled() || self.live.ai), self.live_view) {
-                let screen = ctx.content_rect();
+                let screen = ctx.viewport_rect();
                 let painter = ctx.layer_painter(egui::LayerId::background());
                 let mut seen: Vec<(f64, egui::Pos2, &live::Plane)> = Vec::new();
                 for p in &self.live.planes {
@@ -378,7 +378,7 @@ impl Game {
             // The seeker's target: a diamond on the aircraft, and its range.
             if let (true, Some((vp, cam))) = (self.hud_on(), self.live_view) {
                 if let Some(t) = &self.weapons.target_view {
-                    let screen = ctx.content_rect();
+                    let screen = ctx.viewport_rect();
                     let c = vp * (t.pos - cam).as_vec3().extend(1.0);
                     if c.w > 0.0 {
                         let at = egui::pos2(screen.left() + (c.x / c.w * 0.5 + 0.5) * screen.width(), screen.top() + (0.5 - c.y / c.w * 0.5) * screen.height());

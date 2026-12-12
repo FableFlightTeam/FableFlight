@@ -465,11 +465,13 @@ impl Game {
             return;
         }
         // The backdrop dims the scene (darkest behind the buttons) and keeps the mouse from the camera behind it.
-        let screen = ctx.content_rect();
-        egui::Area::new(egui::Id::unique("pause_dim")).order(egui::Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
-            ui.allocate_response(screen.size(), egui::Sense::click());
+        // (Over every screen when the window spans several; the menu's own on the one it is on.)
+        let (whole, screen) = (ctx.viewport_rect(), ctx.content_rect());
+        egui::Area::new(egui::Id::unique("pause_dim")).order(egui::Order::Middle).constrain_to(whole).fixed_pos(whole.min).show(ctx, |ui| {
+            ui.set_clip_rect(whole);
+            ui.allocate_response(whole.size(), egui::Sense::click());
             let p = ui.painter();
-            p.rect_filled(screen, 0.0, Color32::from_black_alpha(150));
+            p.rect_filled(whole, 0.0, Color32::from_black_alpha(150));
             let mut mesh = egui::Mesh::default();
             let (l, r) = (Color32::from_black_alpha(130), Color32::TRANSPARENT);
             let mid = screen.left() + screen.width() * 0.6;

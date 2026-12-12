@@ -838,6 +838,23 @@ impl Game {
         self.step_vr_menu(dt_real);
         self.apply_graphics();
         self.dyn_res();
+        // (Over the chosen monitors, panels included, once the window is up:
+        // X11. Asked again until it holds, as the window manager may place
+        // the window after us when it is shown early, on the start screen.)
+        #[cfg(target_os = "linux")]
+        if self.span_tries > 0 && self.frame > 3 && self.frame % 20 == 0 {
+            let chosen = self.display.chosen(&display::layout(self.window.available_monitors()));
+            let size = self.window.inner_size();
+            if display::span_box(&chosen).is_some_and(|(_, b)| size.width == b.width && size.height + 1 == b.height) {
+                self.span_tries = 0;
+            } else {
+                self.span_tries -= 1;
+                if let Err(e) = display::x11_cover(&self.window, &chosen) {
+                    log::warn!("display: over the monitors: {e}");
+                    self.span_tries = 0;
+                }
+            }
+        }
         let size = self.window.inner_size();
         let (w, h) = (size.width.max(1) as f32, size.height.max(1) as f32);
         // the size the scene is drawn at (graphics settings: render resolution)
@@ -1221,7 +1238,15 @@ impl Game {
         self.update_audio(cam, fire, in_menu, &c, dt, scrape);
 
         let near = if in_menu { (calt * 0.02).clamp(0.4, 20_000.0) as f32 } else if self.cam_mode == 1 && !self.crashed { 0.03f32 } else { 0.25f32 };
-        let proj = perspective_rev(fov, w / h, near);
+        // (Across wide monitors the horizontal angle is kept sane: display.rs.)
+        // The middle of the view goes on the menus' screen across several
+        // monitors (the globe always; in flight unless the view is to be
+        // centred on them all): the projection is shifted sideways.
+        self.view_cx = self.view_centre(in_menu);
+        let shift = (self.view_cx * 2.0 - 1.0) as f32;
+        let fov = if in_menu { fov } else { display::fit_fov(fov, w / h * (1.0 + shift.abs()), self.display.wide_hfov) };
+        let mut proj = perspective_rev(fov, w / h, near);
+        proj.z_axis.x = -shift;
         let view = look_to(Vec3::ZERO, dir.as_vec3(), upv.as_vec3());
         let vp = proj * view;
         // Temporal anti-aliasing: each frame is drawn a different fraction of

@@ -75,7 +75,7 @@ impl Game {
             use egui::{Align2, Color32, RichText};
             let ppp = ctx.pixels_per_point();
             // With a gamepad, X starts at the crosshair in the middle of the screen.
-            let aim = padui::active().then(|| egui::pos2(w * 0.5 / ppp, h * 0.5 / ppp));
+            let aim = padui::active().then(|| egui::pos2(w * self.view_cx as f32 / ppp, h * 0.5 / ppp));
             // Screen position of a place, if it is on the near side of the planet.
             let project = |lat: f64, lon: f64| -> Option<egui::Pos2> {
                 let p = geo::lla_to_pos(lat.to_radians(), lon.to_radians(), 0.0);
