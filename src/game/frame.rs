@@ -1336,11 +1336,21 @@ impl Game {
         // Shadow cascades: three nested boxes around the aircraft, each snapped
         // to its own texel grid so shadows do not shimmer as it moves.
         let shadow_on = mu > 0.04 && !in_menu && self.gfx_eff.shadows != graphics::Level::Off;
+        // The aircraft's own shadow is kept while the sun gives any light (from
+        // up high it still shines below the horizon), and from the seat even
+        // with shadows off: without it the sun shines through the cockpit's walls.
+        let seat_view = self.cam_mode == 1 && !in_menu && !self.crashed && !no_aircraft();
+        let own_shadow = mu > -0.12 && !in_menu && !self.crashed && (self.gfx_eff.shadows != graphics::Level::Off || seat_view);
+        // From the seat the cockpit takes a shadow map of its own, in the
+        // top-right quarter of the aircraft's layer (render.rs PIT_SLOT).
+        let pit_on = own_shadow && seat_view;
         let sres = self.r.shadow_res() as f32;
-        // (the aircraft's layer may use only part of it: Renderer::plane_shadow_res)
-        let pres = self.r.plane_shadow_res() as f32;
+        // (the aircraft's layer may use only part of it: Renderer::plane_shadow_res,
+        // half of its side when the cockpit's map shares it)
+        let pres = if pit_on { sres * 0.5 } else { self.r.plane_shadow_res() as f32 };
         const CASC: [f32; 3] = [260.0, 1500.0, 8500.0];
-        let mut casc_vp = [[[0f32; 4]; 4]; render::CASCADES + 4];
+        let mut casc_vp = [[[0f32; 4]; 4]; render::CASCADES + 5];
+        let mut pit = [0.0f32; 4];
         {
             let right = { let r = DVec3::Z.cross(sun); if r.length_squared() < 1e-6 { DVec3::X } else { r.normalize() } };
             let upl = sun.cross(right);
@@ -1358,6 +1368,25 @@ impl Game {
             let (pr, pb) = (self.plane.shadow_r(), PSHADOW_BACK * self.plane.shadow_r() / PSHADOW_R);
             let lview = look_to(centre + sun.as_vec3() * pb, -sun.as_vec3(), upl.as_vec3());
             casc_vp[3] = (ortho(-pr, pr, -pr, pr, 0.0, PSHADOW_DEPTH) * lview).to_cols_array_2d();
+            if pit_on {
+                // The cockpit's: a box round the cabin about the pilot's eye
+                // (an airliner's flight deck reaching further back), deep
+                // enough sunwards for the whole airframe to cast into it.
+                let big = self.spec.span > 30.0;
+                let r = if big { 3.6 } else { 1.8 };
+                let e = self.spec.eye;
+                let c = glam::Vec3::new(0.0, e.y - 0.1, e.z + r * 0.3);
+                let centre = (self.plane.model_pos() - cam).as_vec3() + self.plane.rot.as_quat() * c;
+                let back = self.plane.shadow_r() * 2.2;
+                let texel = 2.0 * r / pres;
+                let snap = |v: f32| (v / texel).floor() * texel - v;
+                let (rt, ut) = (right.as_vec3(), upl.as_vec3());
+                let centre = centre + rt * snap(centre.dot(rt)) + ut * snap(centre.dot(ut));
+                let lview = look_to(centre + sun.as_vec3() * back, -sun.as_vec3(), ut);
+                let depth = back + r * 2.0;
+                casc_vp[render::PIT_SLOT] = (ortho(-r, r, -r, r, 0.0, depth) * lview).to_cols_array_2d();
+                pit = [texel, 0.0015 / depth, 0.5, 1.0];
+            }
         }
         // The two outer cascades take turns: the one skipped keeps last
         // frame's map, its matrix moved by how far the camera has moved since.
@@ -1408,7 +1437,7 @@ impl Game {
             vol_e: [0.0; 4],
             vol_n: [0.0; 4],
             pshadow_vp: casc_vp[3],
-            pshadow: [self.plane.shadow_r() * 2.0 / pres, 0.0012 / PSHADOW_DEPTH, pres / sres, if shadow_on && !self.crashed { 1.0 } else { 0.0 }],
+            pshadow: [self.plane.shadow_r() * 2.0 / pres, 0.0012 / PSHADOW_DEPTH, pres / sres, if own_shadow { 1.0 } else { 0.0 }],
             taa: [jitter.x * 0.5, -jitter.y * 0.5, if self.gfx.taa { 1.0 } else { 0.0 }, 0.0],
             plane_inv: [[0.0; 4]; 4],
             plane_prev: [[0.0; 4]; 4],
@@ -1482,6 +1511,8 @@ impl Game {
             mist: [[0; 4]; morning::MIST_V4],
             ctr: [[0.0; 4]; 2 * contrails::MAX_SHADOWS],
             ctr_n: [0.0; 4],
+            pit_vp: casc_vp[render::PIT_SLOT],
+            pit,
         };
         if self.gfx.contrails && !in_menu {
             // (Last frame's trails: they are stepped further on, with the world.)
@@ -1631,6 +1662,7 @@ impl Game {
             // occluders first so hidden pixels are never shaded, the cockpit from the seat, the skin from outside.
             let seat = self.cam_mode == 1;
             let n = self.model.pieces.len();
+            let (cabin, dome, panel) = self.cabin_lights();
             let order: Vec<usize> = (0..n).filter(|&i| self.piece_inner[i] == seat).chain((0..n).filter(|&i| self.piece_inner[i] != seat)).collect();
             for (i, p) in order.into_iter().map(|i| (i, &self.model.pieces[i])) {
                 if (far_out && self.piece_inner[i]) || no_aircraft() {
@@ -1679,6 +1711,9 @@ impl Game {
                         airframe::G_RWING => bend[1],
                         _ => 0.0,
                     },
+                    cabin,
+                    dome,
+                    panel,
                     ..DrawObj::DEFAULT
                 });
             }

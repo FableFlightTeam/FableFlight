@@ -232,6 +232,10 @@ pub struct Plane {
     pub parking_brake: bool,
     pub toe_brake: [f64; 2],
     pub landing_lights: bool,
+    /// the cockpit's lights (plane.wgsl, `cabin`): the panel and instrument
+    /// lighting (integral backlighting and floods), and the dome light
+    pub panel_lights: bool,
+    pub dome_light: bool,
     /// the captain's EFIS range selector's detent (the A350's ND:
     /// 0 ZOOM, 1 10 NM, 2 20, 3 40, 4 80, 5 160, 6 320, 7 640)
     pub nd_range: u8,
@@ -471,6 +475,8 @@ impl Plane {
             parking_brake: false,
             toe_brake: [0.0; 2],
             landing_lights: true,
+            panel_lights: true,
+            dome_light: false,
             nd_range: 2,
             ice: Default::default(),
             ice_env: Default::default(),
@@ -1098,6 +1104,8 @@ impl Plane {
             Input::ParkingBrake => self.parking_brake as u8 as f32,
             Input::Brake(side) => self.toe_brake[if side < 0.0 { 0 } else { 1 }] as f32,
             Input::LandingLights => self.landing_lights as u8 as f32,
+            Input::PanelLights => self.panel_lights as u8 as f32,
+            Input::DomeLight => self.dome_light as u8 as f32,
             Input::FuelValve => self.fuel_selector as u8 as f32,
             Input::PropControl => self.propeller as f32,
             Input::CowlFlaps => self.cowl_flaps as f32,

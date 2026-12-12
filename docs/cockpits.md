@@ -30,3 +30,25 @@ The front-panel and overhead legends, bezels and switches include representative
 | Concorde | Parking brake lever on the pedestal's aft step between the seats | Engine start, fuel and electrical systems, which are the flight engineer's panel (use `F4`) |
 
 Their positions follow the published cockpit layouts as closely as the existing panels allow; the F/A-18 console switches and every new handle still want checking from the seat in the game, and `cargo test` checks that each can be reached and seen from the pilot's eye.
+
+## Cockpit lighting
+
+Every aircraft has two cockpit light switches: the panel lights (`panel_lights`, `F10`, on by default) and the dome light (`dome_light`, `End`, off by default). Both need the electrical bus. The simulator treats each as on or off; the real controls are mostly dimmers, so the knobs that stand for them turn between OFF and fully bright.
+
+- **Panel lights** drive the instruments' and legends' integral lighting, the warm floods from over the pilots' shoulders onto the panel, and the cool glow the displays throw back onto the pilots, yokes and seats (`plane.wgsl` `cabin_light`). The fighters' lighting is night-vision green (F/A-18, F-22) or red (F-4, SR-71), like their panel legends.
+- **Dome light** is a warm white light under the roof. Where the cockpit has a dome light lens (`airframe::lamp::DOME`, which glows when it is on), the light comes from the lens. Otherwise it sits on the centreline a little under the roof and behind the pilots' heads (`game/scene.rs` `cabin_lights`).
+
+| Aircraft | Clickable | Notes |
+| --- | --- | --- |
+| Cessna 172 | PANEL dimmer knob (low on the panel, left of the throttle); dome light switch beside the dome lens in the roof | The C172 POH puts the dome light switch on the overhead console; this cabin has no console, so the switch sits beside the lens. |
+| Beechcraft A36 Bonanza | PANEL and DOME rheostats on the right subpanel | FLOOD and LIGHTS stay decorative. The overhead console's dome lens glows. |
+| Boeing 747-400 | Each pilot's PANEL light knob, outboard under the clock | FLOOD and DSPL stay decorative. No dome light control is modelled: use `End`. |
+| Airbus A350-941 | OVHD INTEG LT knob and the DOME switch on the overhead's INT LT panel | The real DOME switch has BRT, DIM and OFF; here it is on or off. |
+| Gulfstream G650 | MASTER CONTROL (panel lights) and OVHD FLOOD (dome light) on the overhead's COCKPIT LIGHTS panel | The other knobs stay decorative. |
+| DR400, C-130, Concorde, A320, F/A-18, F-4, F-22, SR-71 | None yet | Keys only: `F10` and `End`. |
+
+The cockpit's sunlight comes from its own shadow map when it is seen from the seat: a few millimetres a texel, in the top-right quarter of the aircraft's shadow layer (`render.rs` `PIT_SLOT`). That map is kept while the sun gives any light, and it is drawn from the seat even with shadows off, so the sun no longer shines through the walls at sunrise and sunset or on the Low preset. Sunlight that lands inside the cockpit is bounced once onto the surfaces round it (`plane.wgsl` `sun_bounce`, read from that map). The screen-space ambient occlusion now also darkens the cockpit's small corners.
+
+## Showing the clickable controls
+
+`Delete` (`show_controls`, also in Settings, under HUD and minimap; kept between runs) marks every control the mouse can work with a ring, in the cockpit view only: blue for a click, orange for a hold, green for the wheel. A control hidden behind the panel from where the pilot's head is gets no marker (`game/hotspots.rs` `controls_overlay`). Hovering over a marker still gives the control's name and setting.

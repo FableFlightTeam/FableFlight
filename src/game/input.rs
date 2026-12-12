@@ -1043,6 +1043,22 @@ impl Game {
                 self.status = format!("{} {}", tr_en("Pitot heat"), if self.plane.pitot_heat { tr_en("on") } else { tr_en("off") });
                 self.status_until = self.real + 3.0;
             }
+            // The cockpit's lights (plane.wgsl `cabin_light`).
+            KeyCode::F10 => {
+                self.plane.panel_lights = !self.plane.panel_lights;
+                self.status = format!("{} {}", t!("action.panel_lights"), if self.plane.panel_lights { tr_en("on") } else { tr_en("off") });
+                self.status_until = self.real + 3.0;
+            }
+            KeyCode::Delete => {
+                self.show_controls = !self.show_controls;
+                self.status = format!("{} {}", t!("action.show_controls"), if self.show_controls { tr_en("on") } else { tr_en("off") });
+                self.status_until = self.real + 3.0;
+            }
+            KeyCode::End => {
+                self.plane.dome_light = !self.plane.dome_light;
+                self.status = format!("{} {}", t!("action.dome_light"), if self.plane.dome_light { tr_en("on") } else { tr_en("off") });
+                self.status_until = self.real + 3.0;
+            }
             KeyCode::Home if self.r.xr_active() => {
                 self.r.recenter_vr();
                 self.status = "VR view recentered".into();

@@ -75,6 +75,9 @@ pub mod lamp {
     pub const ANNUNC: f32 = 8.0;
     #[allow(dead_code)] // no aircraft has one yet.
     pub const FORMATION: f32 = 9.0; // electroluminescent formation light strip (a fighter's)
+    /// the cockpit's dome light lens: lit with `Plane::dome_light`, and where
+    /// that light shines from (`Model::lamps`, game/scene.rs `cabin_lights`)
+    pub const DOME: f32 = 21.0;
 }
 
 #[derive(Clone, Copy)]
@@ -621,6 +624,10 @@ pub enum Input {
     ParkingBrake,
     Brake(f32),
     LandingLights,
+    /// the cockpit's lighting switches (0 off, 1 on): the panel and
+    /// instrument lights (integral and flood), and the dome or utility light
+    PanelLights,
+    DomeLight,
     FuelValve,
     PropControl,
     CowlFlaps,
@@ -856,7 +863,8 @@ impl Model {
         let mut acc: Vec<(Lamp, Vec3, f32)> = Vec::new();
         for (pi, p) in self.pieces.iter().enumerate() {
             for v in &p.mesh.v {
-                if v.mat[0] != mat::LAMP || v.mat[3] > lamp::LANDING + 0.5 {
+                // (the outside lights, and the cockpit's dome light)
+                if v.mat[0] != mat::LAMP || (v.mat[3] > lamp::LANDING + 0.5 && (v.mat[3] - lamp::DOME).abs() > 0.5) {
                     continue;
                 }
                 let id = v.mat[3].round() as u32;

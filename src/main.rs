@@ -591,6 +591,10 @@ struct Game {
     hot_keys: HashSet<KeyCode>,
     cockpit_controls: Vec<(aircraft::Hotspot, Option<usize>)>,
     pit_blocks: Vec<(usize, Vec3, Vec3)>,
+    /// which cockpit controls the eye can see (not behind the panel), for
+    /// `show_controls`, and the next to look at: checked a few a frame
+    /// (game/hotspots.rs `controls_overlay`)
+    controls_seen: std::cell::RefCell<(Vec<bool>, usize)>,
     vr_cockpit: vr_cockpit::VrCockpit,
     vr_hand_orbs: [Option<vr_cockpit::VrHandOrbInfo>; 2],
     vr_impact_shock: f32,
@@ -671,6 +675,9 @@ struct Game {
     hud_cockpit: bool,
     /// the flight path marker on the hud (off by default)
     path_marker: bool,
+    /// a marker on every clickable cockpit control, in the cockpit view
+    /// (`show_controls`, Delete; game/hotspots.rs `controls_overlay`)
+    show_controls: bool,
     /// saved full screen choice.
     fullscreen: bool,
     /// flight plan state.

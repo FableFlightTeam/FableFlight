@@ -78,6 +78,9 @@ pub const COVER_N: usize = 64;
 pub const SHORE_SLOT: usize = CASCADES + 2;
 /// Slot of the shore's wide mask's projection (shore.rs).
 pub const SHORE_WIDE_SLOT: usize = CASCADES + 3;
+/// Slot of the cockpit's own shadow map (the top-right quarter of the
+/// aircraft's layer, drawn from the seat: Globals `pit_vp`).
+pub const PIT_SLOT: usize = CASCADES + 4;
 
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
@@ -297,6 +300,11 @@ pub struct Globals {
     pub ctr: [[f32; 4]; 2 * crate::contrails::MAX_SHADOWS],
     /// x how many of them
     pub ctr_n: [f32; 4],
+    /// the cockpit's own shadow map (`PIT_SLOT`), drawn from the seat: its
+    /// light matrix; texel size (m), depth bias, share of the layer's side it
+    /// takes (its top-right corner), w = 1 when in use
+    pub pit_vp: [[f32; 4]; 4],
+    pub pit: [f32; 4],
 }
 
 /// vec4s of Globals.gust (common.wgsl GUST_*)
@@ -639,6 +647,9 @@ struct ObjU {
     crumple_dir: [f32; 4],
     pose: [[f32; 4]; 3],
     flex: [f32; 4],
+    cabin: [f32; 4],
+    dome: [f32; 4],
+    panel: [f32; 4],
 }
 const _: () = assert!(std::mem::size_of::<ObjU>() <= OBJ_STRIDE as usize);
 
@@ -1197,10 +1208,18 @@ pub struct DrawObj {
     /// wing bending: tip deflection over the half-span squared (1/m), 0 for
     /// anything that is not part of a wing
     pub flex: f32,
+    /// the cockpit's lights (plane.wgsl `cabin_light`): panel and instrument
+    /// lighting 0..1, the dome light 0..1, and the aircraft's own interior
+    /// (1: the one being flown, lit by its fine shadow map); then the dome
+    /// light's place in the body frame and its reach (m)
+    pub cabin: [f32; 4],
+    pub dome: [f32; 4],
+    /// where the panel's displays glow from (body frame), and how much of the panel is screens
+    pub panel: [f32; 4],
 }
 
 impl DrawObj {
-    pub const DEFAULT: DrawObj = DrawObj { mesh: 0, model: Mat4::IDENTITY, tint: [0.0; 4], glow: [0.0; 4], params: [[0.0; 4]; 6], cast: 0, glass: false, cut: false, tear: [[0.0; 4]; 2], dmg: [0.0; 4], dmg2: [0.0; 4], crumple: [0.0; 4], crumple_dir: [0.0; 4], pose: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]], flex: 0.0 };
+    pub const DEFAULT: DrawObj = DrawObj { mesh: 0, model: Mat4::IDENTITY, tint: [0.0; 4], glow: [0.0; 4], params: [[0.0; 4]; 6], cast: 0, glass: false, cut: false, tear: [[0.0; 4]; 2], dmg: [0.0; 4], dmg2: [0.0; 4], crumple: [0.0; 4], crumple_dir: [0.0; 4], pose: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]], flex: 0.0, cabin: [0.0; 4], dome: [0.0; 4], panel: [0.0; 4] };
 }
 
 #[derive(Clone)]
@@ -1236,7 +1255,7 @@ pub struct Frame<'a> {
     /// trees (for their leaf cards) and undergrowth near the camera, relative to their tiles
     pub near: Vec<TreeInst>,
     /// shadow cascades, the aircraft's shadow, the 3D tiles' coverage mask
-    pub casc_vp: [[[f32; 4]; 4]; CASCADES + 4],
+    pub casc_vp: [[[f32; 4]; 4]; CASCADES + 5],
     /// bit per cascade kept from an earlier frame and not drawn (main.rs
     /// `casc_keep`: the outer two take turns)
     pub casc_skip: u8,
@@ -3542,7 +3561,7 @@ impl Renderer {
 
         // ---- per-draw uniform pools
         let pool = |label: &str, n: u64| d.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: n * UB_ALIGN, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        let (tile_ub, build_ub, obj_ub, casc_ub) = (pool("tiles", MAX_TILES), pool("builds", MAX_BUILDS + 1 + MAX_FIELDS as u64), pool("objs", MAX_OBJS * OBJ_STRIDE / UB_ALIGN), pool("cascades", CASCADES as u64 + 4));
+        let (tile_ub, build_ub, obj_ub, casc_ub) = (pool("tiles", MAX_TILES), pool("builds", MAX_BUILDS + 1 + MAX_FIELDS as u64), pool("objs", MAX_OBJS * OBJ_STRIDE / UB_ALIGN), pool("cascades", CASCADES as u64 + 5));
         let photo_ub = pool("photo tiles", MAX_PHOTO);
         let bg_tileu = d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &l_tileu, entries: &[buf_res(0, &build_ub, 48)] });
         let bg_casc = d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &l_casc, entries: &[buf_res(0, &casc_ub, 64)] });
@@ -5364,7 +5383,7 @@ impl Renderer {
             }
             q.write_buffer(&self.photo_ub, 0, &blob);
         }
-        let mut blob = vec![0u8; (CASCADES + 4) * UB_ALIGN as usize];
+        let mut blob = vec![0u8; (CASCADES + 5) * UB_ALIGN as usize];
         for (i, m) in f.casc_vp.iter().enumerate() {
             blob[i * 256..i * 256 + 64].copy_from_slice(bytemuck::bytes_of(m));
         }
@@ -5443,7 +5462,7 @@ impl Renderer {
         let stride = OBJ_STRIDE as usize;
         let mut blob = vec![0u8; n_objs * stride];
         for (i, o) in f.objs.iter().take(n_objs).enumerate() {
-            let u = ObjU { model: o.model.to_cols_array_2d(), tint: o.tint, glow: o.glow, params: o.params, tear: o.tear, dmg: o.dmg, dmg2: o.dmg2, crumple: o.crumple, crumple_dir: o.crumple_dir, pose: o.pose, flex: [o.flex, 0.0, 0.0, 0.0] };
+            let u = ObjU { model: o.model.to_cols_array_2d(), tint: o.tint, glow: o.glow, params: o.params, tear: o.tear, dmg: o.dmg, dmg2: o.dmg2, crumple: o.crumple, crumple_dir: o.crumple_dir, pose: o.pose, flex: [o.flex, 0.0, 0.0, 0.0], cabin: o.cabin, dome: o.dome, panel: o.panel };
             blob[i * stride..i * stride + std::mem::size_of::<ObjU>()].copy_from_slice(bytemuck::bytes_of(&u));
         }
         q.write_buffer(&self.obj_ub, 0, &blob);
@@ -6069,23 +6088,31 @@ impl Renderer {
             // The aircraft's own fine shadow map.
             let mut rp = enc.begin_render_pass(&pass_desc(&[], Some(depth_att(&self.shadow[PLANE_LAYER], 1.0))));
             if let (true, Some(generic)) = (f.g.pshadow[3] > 0.0, self.obj_gen.as_ref().and_then(|g| g.rest.as_ref())) {
-                let r = self.plane_shadow_res() as f32;
-                rp.set_viewport(0.0, 0.0, r, r, 0.0, 1.0);
+                // (its share of the layer: Renderer::plane_shadow_res, or half
+                // of it from the seat, which leaves room for the cockpit's own)
+                let r = (f.g.pshadow[2] * self.shadow_res as f32).round();
+                let half = (self.shadow_res / 2) as f32;
                 rp.set_bind_group(0, &self.bg0_pre, &[]);
-                rp.set_bind_group(2, &self.bg_casc, &[PLANE_LAYER as u32 * 256]);
-                for (i, o) in f.objs.iter().take(n_objs).enumerate() {
-                    if o.glass || o.cast & (1 << PLANE_LAYER) == 0 {
+                for (slot, x0, side) in [(PLANE_LAYER, 0.0, r), (PIT_SLOT, half, half)] {
+                    if slot == PIT_SLOT && f.g.pit[3] <= 0.0 {
                         continue;
                     }
-                    rp.set_pipeline(if o.cut { &generic.shadow } else { &generic.shadow_solid });
-                    let m = &self.meshes[o.mesh];
-                    if m.n_idx == 0 {
-                    continue;
-                }
-                rp.set_bind_group(1, m.bind.as_deref().unwrap_or(&self.bg_obj), &[(i as u64 * OBJ_STRIDE) as u32]);
-                    rp.set_vertex_buffer(0, m.vbuf.slice(..));
-                    rp.set_index_buffer(m.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                    rp.draw_indexed(0..m.n_idx, 0, 0..1);
+                    rp.set_viewport(x0, 0.0, side, side, 0.0, 1.0);
+                    rp.set_bind_group(2, &self.bg_casc, &[slot as u32 * 256]);
+                    for (i, o) in f.objs.iter().take(n_objs).enumerate() {
+                        if o.glass || o.cast & (1 << PLANE_LAYER) == 0 {
+                            continue;
+                        }
+                        rp.set_pipeline(if o.cut { &generic.shadow } else { &generic.shadow_solid });
+                        let m = &self.meshes[o.mesh];
+                        if m.n_idx == 0 {
+                            continue;
+                        }
+                        rp.set_bind_group(1, m.bind.as_deref().unwrap_or(&self.bg_obj), &[(i as u64 * OBJ_STRIDE) as u32]);
+                        rp.set_vertex_buffer(0, m.vbuf.slice(..));
+                        rp.set_index_buffer(m.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                        rp.draw_indexed(0..m.n_idx, 0, 0..1);
+                    }
                 }
             }
         }

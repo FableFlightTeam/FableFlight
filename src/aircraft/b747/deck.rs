@@ -460,6 +460,13 @@ fn plate(m: &mut Mesh, f: &Face, u0: f32, v0: f32, u1: f32, v1: f32, seed: f32) 
 
 /// A Boeing rotary knob: cream skirt and grip with a pointer line, a scale round it.
 fn knob(m: &mut Mesh, f: &Face, u: f32, v: f32, r: f32, seed: f32, scale: bool) {
+    knob_grip(m, f, u, v, r, seed);
+    if scale {
+        knob_scale(m, f, u, v, r, seed);
+    }
+}
+/// A knob's grip and pointer (a piece of its own where the knob turns).
+fn knob_grip(m: &mut Mesh, f: &Face, u: f32, v: f32, r: f32, seed: f32) {
     let c = f.at(u, v);
     let n = f.n();
     m.lathe(&CREAM, c, n, &[[r * 1.25, 0.0], [r * 1.25, r * 0.25], [r * 1.05, r * 0.4], [r * 0.95, r * 0.45], [r * 0.95, r * 1.3], [r * 0.85, r * 1.4], [0.0, r * 1.42]], 14, false);
@@ -467,10 +474,11 @@ fn knob(m: &mut Mesh, f: &Face, u: f32, v: f32, r: f32, seed: f32, scale: bool) 
     let a = (hash(seed) - 0.5) * 2.4;
     let rot = f.rot() * Quat::from_rotation_z(a);
     m.rbox(&BTN, c + n * (r * 1.42), Vec3::new(r * 0.12, r * 0.8, 0.0004), 0.0002, rot);
-    if scale {
-        let col = panel_col();
-        rect(m, &legend_mat(style::SCALE, (hash(seed + 3.0) * 9.0) as u32, col), c + n * 0.0004, f.ax, f.ay, r * 2.6, r * 2.6);
-    }
+}
+/// The scale printed round a knob.
+fn knob_scale(m: &mut Mesh, f: &Face, u: f32, v: f32, r: f32, seed: f32) {
+    let col = panel_col();
+    rect(m, &legend_mat(style::SCALE, (hash(seed + 3.0) * 9.0) as u32, col), f.at(u, v) + f.n() * 0.0004, f.ax, f.ay, r * 2.6, r * 2.6);
 }
 /// Bat-handle toggle switch.
 fn toggle(m: &mut Mesh, f: &Face, u: f32, v: f32, up: bool) {
@@ -621,6 +629,7 @@ pub fn build(b: &mut Builder) {
 
     let mut m = Mesh::default();
     let mf = main_panel(&mut m);
+    panel_light_knobs(b, &mf);
     glareshield(&mut m, &mf, b);
     pedestal_fixed(&mut m, b);
     b.fixed("flight deck panels", G_ENGINE, m);
@@ -1306,6 +1315,19 @@ const DU: f32 = 0.11;
 const PFD_U: f32 = 0.55;
 const ND_U: f32 = 0.33;
 
+/// Each pilot's PANEL light knob, outboard under the clock (`main_panel`):
+/// turned clockwise from OFF (the simulator's panel lights are on or off).
+fn panel_light_knobs(b: &mut Builder, f: &Face) {
+    let gq = f.sub(0.0, 0.0, 0.0043);
+    for sx in [-1.0f32, 1.0] {
+        let (u, v, r) = (sx * 0.76 - 0.04, -0.092, 0.0055);
+        let mut k = Mesh::default();
+        knob_grip(&mut k, &gq, u, v, r, sx * 10.0 + 20.0);
+        let i = b.add("panel light knob", G_ENGINE, k, Anim::hinge(Drive::new(Input::PanelLights, -2.0)), gq.at(u, v), gq.n(), None);
+        b.pieces[i].hotspot = Some(Hotspot::click(gq.n() * (r * 1.2), 0.0085, "panel_lights"));
+    }
+}
+
 fn main_panel(m: &mut Mesh) -> Face {
     let f = main_face();
     // The panel itself: a wide band behind the displays, the centre running
@@ -1402,7 +1424,12 @@ fn main_panel(m: &mut Mesh) -> Face {
         pbutton(m, &gq, oo - 0.03, -0.024, 0.016, 0.011, style::BUTTON_LIT, sid("WARNING"));
         pbutton(m, &gq, oo + 0.03, -0.024, 0.016, 0.011, style::BUTTON, sid("CAUTION"));
         for k in 0..3 {
-            knob(m, &gq, oo + (k as f32 - 1.0) * 0.04, -0.092, 0.0055, s + 20.0 + k as f32, true);
+            // (the PANEL knob turns with the panel lights: `panel_light_knobs`)
+            if k == 0 {
+                knob_scale(m, &gq, oo - 0.04, -0.092, 0.0055, s + 20.0);
+            } else {
+                knob(m, &gq, oo + (k as f32 - 1.0) * 0.04, -0.092, 0.0055, s + 20.0 + k as f32, true);
+            }
             label(m, &gq, oo + (k as f32 - 1.0) * 0.04, -0.069, 0.016, 0.003, style::TEXT, [sid("PANEL"), sid("FLOOD"), sid("DSPL")][k]);
         }
         pbutton(m, &gq, oo, -0.155, 0.02, 0.012, style::BUTTON, sid("GND PROX"));

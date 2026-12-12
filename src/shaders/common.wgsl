@@ -201,6 +201,11 @@ struct Globals {
   // one end (camera-relative) + radius (m); the other end + optical depth.
   ctr: array<vec4f, 48>,
   ctr_n: vec4f,  // x how many
+  // The cockpit's own shadow map, from the seat (render.rs PIT_SLOT, pit_shadow):
+  // its light matrix; texel size (m), depth bias, share of the layer's side
+  // (its top-right corner), w = 1 when in use.
+  pit_vp: mat4x4f,
+  pit: vec4f,
 };
 @group(0) @binding(0) var<uniform> G: Globals;
 @group(0) @binding(1) var t_trans: texture_2d<f32>;
@@ -2209,13 +2214,35 @@ fn plane_shadow(P: vec3f, N: vec3f) -> f32 {
   } }
   return sh / 9.0;
 }
+// The cockpit's own, sharper still (a few millimetres a texel; the top-right
+// corner of the aircraft's layer), drawn when seen from the seat: x the light
+// at P, y how far P lies within it (fading out towards its edges).
+fn pit_shadow(P: vec3f, N: vec3f) -> vec2f {
+  if (G.pit.w <= 0.0) { return vec2f(1.0, 0.0); }
+  let tex = G.pit.x;
+  let q = G.pit_vp * vec4f(P + N * tex * 1.5 + G.sun_dir.xyz * tex, 1.0);
+  let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
+  let e = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+  if (e <= 0.004 || q.z <= 0.0 || q.z >= 1.0) { return vec2f(1.0, 0.0); }
+  let texel = 1.0 / f32(textureDimensions(t_shadow).x);
+  let at = uv * G.pit.z + vec2f(1.0 - G.pit.z, 0.0);
+  var sh = 0.0;
+  for (var j = -1; j <= 1; j++) { for (var i = -1; i <= 1; i++) {
+    sh += textureSampleCompareLevel(t_shadow, s_shadow, at + vec2f(f32(i), f32(j)) * texel, 3, q.z - G.pit.y);
+  } }
+  return vec2f(sh / 9.0, smoothstep(0.004, 0.03, e));
+}
+// Sunlight at P: the world's shadows (none when they are off) and the
+// aircraft's own, from the cockpit's map where it covers P.
 fn shadow_at(P: vec3f, N: vec3f) -> f32 {
-  if (G.csm.w <= 0.0) { return 1.0; }
-  return shadow_world(P, N) * plane_shadow(P, N);
+  let pit = pit_shadow(P, N);
+  var own = pit.x;
+  if (pit.y < 1.0) { own = mix(plane_shadow(P, N), pit.x, pit.y); }
+  return shadow_world(P, N) * own;
 }
 fn shadow_world(P: vec3f, N: vec3f) -> f32 {
   let cmask = u32(G.lite.w);
-  if (cmask == 0u) { return 1.0; }
+  if (cmask == 0u || G.csm.w <= 0.0) { return 1.0; }
   var acc = 0.0;
   var rem = 1.0;
   let texel = 1.0 / f32(textureDimensions(t_shadow).x);

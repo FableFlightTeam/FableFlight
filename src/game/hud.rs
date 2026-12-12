@@ -260,6 +260,7 @@ impl Game {
                     self.notices(ctx);
                 }
             }
+            self.controls_overlay(ctx);
             self.hotspot_overlay(ctx);
             // (clean pictures: none in scripted shots and recordings without the HUD)
             if self.show_hud || (self.shots.is_empty() && self.record.is_none()) {

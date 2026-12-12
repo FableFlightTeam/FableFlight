@@ -233,6 +233,8 @@ impl Game {
             "landing_lights" => on_off(p.landing_lights).into(),
             "carb_heat" => on_off(p.carb_heat).into(),
             "pitot_heat" => on_off(p.pitot_heat).into(),
+            "panel_lights" => on_off(p.panel_lights).into(),
+            "dome_light" => on_off(p.dome_light).into(),
             "anti_ice" => on_off(p.anti_ice).into(),
             "fuel_valve" | "fuel_next" => match p.fuel_selector {
                 plane::FuelSelector::Center if std::ptr::eq(self.spec, &aircraft::dr400::SPEC) => "MAIN",
@@ -248,6 +250,66 @@ impl Game {
             "master_arm" => if self.weapons.armed { "ARM" } else { "SAFE" }.into(),
             _ => return None,
         })
+    }
+
+    /// With `show_controls` (Delete), in the cockpit view: a marker on every
+    /// control the mouse can work and the pilot can see, coloured by how it
+    /// works: blue to click, orange to hold, green to turn with the wheel.
+    /// (Whether each is hidden behind the panel is looked at a few at a time,
+    /// within a fraction of a millisecond a frame, as it costs a ray through
+    /// the cockpit's triangles.)
+    pub(crate) fn controls_overlay(&self, ctx: &egui::Context) {
+        use egui::Color32;
+        if !self.show_controls || self.r.xr_active() || self.info_open || self.show_help {
+            return;
+        }
+        let s = self.window.inner_size();
+        let Some((o, _, pose, hs)) = self.cockpit_ray(s.width as f64 * 0.5, s.height as f64 * 0.5) else { return };
+        let Some((vp, cam)) = self.live_view else { return };
+        let mut seen = self.controls_seen.borrow_mut();
+        if seen.0.len() != hs.len() {
+            *seen = (vec![true; hs.len()], 0);
+        }
+        let t0 = Instant::now();
+        for _ in 0..hs.len() {
+            if t0.elapsed().as_secs_f64() > 0.0004 {
+                break;
+            }
+            let i = seen.1 % hs.len();
+            let c = Vec3::from(hs[i].at) - o;
+            let l = c.length();
+            seen.0[i] = l <= hs[i].r || !cockpit::occluded(&self.model.pieces, &pose, &self.pit_blocks, o, c / l, l - hs[i].r - 0.005);
+            seen.1 = i + 1;
+        }
+        let screen = ctx.content_rect();
+        let to_screen = |b: Vec3| -> Option<egui::Pos2> {
+            let w = self.plane.model_pos() + self.plane.rot * b.as_dvec3();
+            let c = vp * (w - cam).as_vec3().extend(1.0);
+            (c.w > 0.0).then(|| egui::pos2(screen.left() + (c.x / c.w * 0.5 + 0.5) * screen.width(), screen.top() + (0.5 - c.y / c.w * 0.5) * screen.height()))
+        };
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        let hovered = self.hotspot_under_mouse();
+        for (i, h) in hs.iter().enumerate() {
+            if !seen.0[i] || Some(i) == hovered {
+                continue;
+            }
+            let at = Vec3::from(h.at);
+            let (Some(c), Some(e)) = (to_screen(at), to_screen(at + Vec3::Y * h.r)) else { continue };
+            if !screen.expand(20.0).contains(c) {
+                continue;
+            }
+            let (r, g, b) = if h.click.is_some() {
+                (110, 190, 255)
+            } else if h.hold.is_some() {
+                (255, 160, 70)
+            } else {
+                (120, 225, 130)
+            };
+            let rad = ((e - c).length() * 0.8).clamp(4.0, 28.0);
+            painter.circle_stroke(c, rad + 1.0, egui::Stroke::new(1.0, Color32::from_black_alpha(110)));
+            painter.circle_stroke(c, rad, egui::Stroke::new(1.5, Color32::from_rgba_unmultiplied(r, g, b, 190)));
+            painter.circle_filled(c, 2.0, Color32::from_rgba_unmultiplied(r, g, b, 220));
+        }
     }
 
     /// The cockpit control under the mouse: a ring round it, what it is, how
