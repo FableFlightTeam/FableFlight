@@ -55,6 +55,7 @@ mod flightplan;
 mod flightsave;
 mod navdata;
 mod approachplan;
+mod approachfly;
 mod plates;
 mod fluid;
 mod dynamic;
