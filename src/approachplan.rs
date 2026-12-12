@@ -1194,14 +1194,33 @@ fn resolve(s: &Src, next: Option<&Src>, at: (f64, f64), alt_now: Option<f64>, lo
             let minute = opt.ground_speed_kt / 60.0;
             let room = limit.map(|l| ((l - 2.0 * r) / (minute * (1.0 + 0.71))).clamp(0.3, 1.0)).unwrap_or(1.0);
             let leg45 = (minute * room).max(2.0 * r + 0.5);
-            let a = f - dir(inb) * minute * room;
-            let b = a + dir(out45) * leg45;
             let side = if t == Turn::Right { 1.0 } else { -1.0 };
             let u = dir(out45);
             let n = DVec2::new(u.y, -u.x) * side;
-            let b2 = b + n * 2.0 * r;
             let back = dir(out45 + 180.0);
-            let hit = ray_line(b2, back, f, dir(inb));
+            let shape = |out: f64| {
+                let a = f - dir(inb) * out;
+                let b = a + dir(out45) * leg45;
+                let b2 = b + n * 2.0 * r;
+                (a, b, b2, ray_line(b2, back, f, dir(inb)))
+            };
+            let mut out = minute * room;
+            // the turn back comes onto the inbound course outside the next fix on it (a mile,
+            // or what the limit leaves: KCCR VOR 19R's FAWNE is 8.5 nm out, inside its 10),
+            // so that fix is flown over rather than joined inside it: outbound for longer.
+            let next_out = next.filter(|n| !n.raw.fix.is_empty() && (n.raw.lat != 0.0 || n.raw.lon != 0.0)).map(|n| (local.xy((n.raw.lat, n.raw.lon)) - f).dot(-dir(inb)));
+            if let (Some(d), (_, _, _, Some(q))) = (next_out.filter(|d| *d > 0.0), shape(out)) {
+                let more = d + 1.0 - (q - f).dot(-dir(inb));
+                let far = |m: f64| {
+                    let (_, b, _, _) = shape(out + m);
+                    (b + n * r - f).length() + r
+                };
+                let over = limit.map_or(0.0, |l| far(more) - l + 0.05).max(0.0);
+                if more > 0.0 && more - over > more - 0.8 {
+                    out += more - over;
+                }
+            }
+            let (a, b, b2, hit) = shape(out);
             let q = hit.unwrap_or(b2 + back * 2.0);
             let mut pts = vec![p, f, a, b];
             pts.extend(arc_pts(b + n * r, r, b, b2, t == Turn::Right).into_iter().skip(1));
@@ -1887,10 +1906,13 @@ mod tests {
         assert_eq!(pt.flown, Flown::Approximated(Approx::ProcedureTurnShape));
         let pi = p.legs.iter().position(|l| l.pt == "PI").unwrap();
         assert!(near(p.fix_along_nm(pi).unwrap(), pt.along_start_nm, 0.01));
-        // the turn comes back onto the inbound course (011 radial, 191 inbound).
-        let back = &p.legs[p.legs.iter().position(|l| l.pt == "PI").unwrap() + 2];
+        // the turn comes back onto the inbound course (011 radial, 191 inbound) outside
+        // FAWNE, 8.5 nm out, and inside the 10 nm limit: FAWNE is flown, then HUKVI.
+        let fawne = &p.legs[pi + 1];
+        assert_eq!((fawne.fix.as_deref(), &fawne.flown), (Some("FAWNE"), &Flown::AsCoded));
+        assert!(dist(pt.end, pt.fix_pos.unwrap()) / NM > dist(fawne.end, pt.fix_pos.unwrap()) / NM && dist(pt.end, pt.fix_pos.unwrap()) / NM < 10.0);
+        let back = &p.legs[pi + 2];
         assert_eq!((back.fix.as_deref(), mag(back)), (Some("HUKVI"), 191.0));
-        assert_eq!(back.flown, Flown::AsCoded);
         assert_eq!(leg(&p, "HUKVI", Segment::Intermediate).alt.unwrap().rule.target(), 1500.0);
         let faf = &p.legs[p.final_app.faf.unwrap()];
         assert_eq!((faf.fix.as_deref(), faf.alt.unwrap().rule.target()), (Some("CCR"), 1100.0));
