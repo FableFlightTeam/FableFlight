@@ -547,7 +547,8 @@ impl Game {
         }
     }
 
-    /// C while a bomb falls: follow the newest one down; C again: back to the
+    /// Switch to the bomb camera (one stop of the C cycle, after the cockpit,
+    /// while a bomb falls), following the newest one down, or off it, back to the
     /// view before. False when there is no bomb camera to switch to or from.
     pub(crate) fn toggle_bomb_cam(&mut self) -> bool {
         if let Some(bc) = self.bomb_cam.take() {

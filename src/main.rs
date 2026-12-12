@@ -602,7 +602,8 @@ struct Game {
     cam_dist: f64,
     cam_mode: u8,
     view_before_tail: u8,
-    /// The bomb camera (C while a bomb falls, game/combat.rs): following the
+    /// The bomb camera (the C cycle's stop after the cockpit while a bomb
+    /// falls, game/combat.rs): following the
     /// newest bomb down, then watching its burst from afar.
     bomb_cam: Option<BombCam>,
     /// the bombs' open parachute, uploaded the first time one is drawn

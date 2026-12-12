@@ -459,16 +459,21 @@ impl Game {
 
     /// Fly another aircraft from the next spawn on: its model is built (once
     /// a session) and swapped in.
-    /// The next view: outside, the cockpit, and the other cockpit of a type that has two.
+    /// The next view: outside, the cockpit, the other cockpit of a type that
+    /// has two, and, while a bomb falls, the bomb camera, then outside again.
     pub(crate) fn next_view(&mut self) {
         self.cancel_cockpit_input();
-        // While a bomb falls, C follows it down (and back again).
-        if self.toggle_bomb_cam() {
+        self.head.center_seat();
+        // Leaving the bomb camera: on round to the outside view.
+        if self.bomb_cam.take().is_some() {
+            self.cam_mode = 0;
+            self.head.rear = false;
             return;
         }
-        self.head.center_seat();
         if self.cam_mode == 1 && !self.head.rear && self.spec.eye2.is_some() {
             self.head.rear = true;
+        } else if self.cam_mode == 1 && self.toggle_bomb_cam() {
+            // after the last cockpit seat, the falling bomb
         } else {
             self.head.rear = false;
             self.cam_mode = if self.cam_mode == 1 { 0 } else { 1 };
