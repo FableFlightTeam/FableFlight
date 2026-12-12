@@ -142,7 +142,8 @@ fn ils_near(lat: f64, lon: f64, radius: f64) -> Vec<(Station, f64)> {
             let (Some(p0), Some(p1)) = (r.pos[0], r.pos[1]) else { continue };
             for e in 0..2 {
                 let (thr, far) = if e == 0 { (p0, p1) } else { (p1, p0) };
-                let elev = a.elev as f64 / 3.28084;
+                // (airports.rs keeps elevations in metres)
+                let elev = a.elev as f64;
                 let t = geo::lla_to_pos(thr.0.to_radians(), thr.1.to_radians(), elev);
                 let f = geo::lla_to_pos(far.0.to_radians(), far.1.to_radians(), elev);
                 let st = Station { kind: Kind::Ils, ident: r.ident[e].clone(), name: a.ident.clone(), freq_khz: 0, lat: far.0, lon: far.1, elev, dme: true, course: bearing(t, f), thr, aim: crate::traffic::aim_dist(r.len) as f64 };
@@ -292,6 +293,11 @@ mod tests {
         assert!(ils.len() >= 4, "{} ILS at EBBR", ils.len());
         let r25l = ils.iter().find(|s| s.0.ident == "25L").unwrap();
         assert!(wrap(r25l.0.course - 245.0).abs() < 5.0, "25L course {}", r25l.0.course);
+        // The glide slope comes down to the airport's height: Monterey is 257 ft (78 m) up.
+        let db = airports::Db::get();
+        let mry = &db.apts[db.find("KMRY").unwrap() as usize];
+        let r28l = near(mry.lat, mry.lon, 8000.0, Kind::Ils).into_iter().find(|s| s.0.name == "KMRY" && s.0.ident == "28L").unwrap().0;
+        assert!((r28l.elev - 78.0).abs() < 2.0, "KMRY 28L glide slope at {} m", r28l.elev);
     }
 
     #[test]
