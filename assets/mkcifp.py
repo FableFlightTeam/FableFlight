@@ -41,7 +41,8 @@
 import datetime, gzip, re, sys
 
 src, out = sys.argv[1], sys.argv[2]
-lines_in = [l.rstrip('\n') for l in open(src, encoding='latin-1')]
+# (records are fixed-width: a line ending of \r\n, as a windows checkout may have, is not part of one.)
+lines_in = [l.rstrip('\r\n') for l in open(src, encoding='latin-1', newline='')]
 recs = [l for l in lines_in if l.startswith('SUSA')]
 
 def f(r, a, b):
