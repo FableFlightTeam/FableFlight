@@ -83,10 +83,38 @@ pub enum ScheduleSource {
     /// Worked out from the aircraft's `Spec` (its approach speed and flaps,
     /// its stall speeds at its weight): an estimate, not the handbook's.
     Derived,
-// (handbook schedules are the next step: step 3)
-#[allow(dead_code)]
-    /// From a handbook, named (step 3 of the trainer fills these in).
-    Handbook(&'static str),
+    /// From the type's handbook, as cited; the figures it does not give are
+    /// listed in `Handbook::estimates` and come from `Schedule::derive`.
+    Handbook(&'static Handbook),
+}
+
+/// A handbook a schedule's figures were read from.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Handbook {
+    /// Like "Cessna 172RG Pilot's Operating Handbook (1981), section 4".
+    pub title: &'static str,
+    pub url: &'static str,
+    /// The schedule's figures the handbook does not give: estimates, said so.
+    pub estimates: &'static [Figure],
+}
+
+/// One of a schedule's figures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Figure {
+    /// The clean initial approach speed.
+    Clean,
+    /// The intermediate segment's speed and flaps.
+    Approach,
+    /// The final approach speed and landing flaps.
+    Final,
+    /// VREF.
+    Vref,
+    /// The go-around's flaps and speed.
+    GoAround,
+    /// The missed approach climb speed.
+    Climb,
+    /// The holding speed (always within the FAA's limits, `Schedule::hold_at`).
+    Hold,
 }
 
 /// How the aircraft is configured and how fast it flies on each part of the
@@ -94,7 +122,7 @@ pub enum ScheduleSource {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Schedule {
     pub source: ScheduleSource,
-    /// Clean, on the initial approach (and in the hold).
+    /// Clean, on the initial approach.
     pub clean_kt: f64,
     /// The approach flaps (lever notch) and the speed with them, from the intermediate segment.
     pub approach_flaps: u8,
@@ -102,10 +130,14 @@ pub struct Schedule {
     /// The landing flaps, set before the final approach fix, and the final approach speed.
     pub landing_flaps: u8,
     pub final_kt: f64,
-    /// Flaps the go-around brings them up to.
+    /// VREF, for the approach category (14 CFR 97.3) and the stabilized approach's speed band.
+    pub vref_kt: f64,
+    /// Flaps the go-around brings them up to, and the speed it climbs away at.
     pub go_around_flaps: u8,
+    pub ga_kt: f64,
     /// The missed approach climb, flaps up.
     pub climb_kt: f64,
+    /// The speed it would hold at, clean; `hold_at` keeps it within the limits.
     pub hold_kt: f64,
     /// Whether the gear goes up and down.
     pub retractable_gear: bool,
@@ -116,6 +148,32 @@ pub struct Schedule {
     pub retract_kt: Vec<f64>,
 }
 
+/// The FAA's maximum holding airspeeds (AIM 5-3-8 j 2): 200 kt up to 6,000 ft
+/// MSL, 230 kt from 6,001 to 14,000 ft, 265 kt above. The trainer keeps to
+/// them on every procedure, the game's generated ones included (ICAO's PANS-OPS
+/// limits differ: 230 kt up to 14,000 ft, 170 kt for categories A and B).
+pub fn max_holding_kt(alt_ft: f64) -> f64 {
+    if alt_ft <= 6000.0 {
+        200.0
+    } else if alt_ft <= 14000.0 {
+        230.0
+    } else {
+        265.0
+    }
+}
+
+/// The approach category for a VREF (14 CFR 97.3: A under 91 kt, B 91 to
+/// 120, C 121 to 140, D 141 to 165, E 166 and over).
+pub fn category(vref_kt: f64) -> char {
+    match vref_kt.round() as i64 {
+        ..=90 => 'A',
+        91..=120 => 'B',
+        121..=140 => 'C',
+        141..=165 => 'D',
+        _ => 'E',
+    }
+}
+
 fn round5(kt: f64) -> f64 {
     (kt / 5.0).round() * 5.0
 }
@@ -123,6 +181,28 @@ fn round5(kt: f64) -> f64 {
 fn vfe_kt(spec: &Spec, notch: u8) -> f64 {
     spec.vfe.get(notch as usize).copied().unwrap_or(1e9) / KT
 }
+
+/// The Cessna 172RG Cutlass's figures, from its 1981 Pilot's Operating Handbook
+/// (Cessna D1194-13-CPS-1758-12/82), section 4, read for this from the scan at
+/// https://blueskyaviation.cz/wp-content/uploads/2023/12/Cessna_172RG_C172RG_Cutlass_1981_POH.pdf
+/// (the one the aircraft's own spec cites). At its 2650 lb maximum weight:
+/// - "Speeds for normal operation" (p. 4-3): normal approach 65-75 KIAS flaps up,
+///   60-70 KIAS flaps 30 deg; short field approach 63 KIAS flaps 30; balked landing
+///   55 KIAS at maximum power, flaps 20; best rate of climb 84 KIAS at sea level.
+/// - "Balked landing" (p. 4-11): full throttle and 2700 rpm, carburettor heat cold,
+///   flaps up to 20 deg, climb at 55 KIAS, the flaps up slowly after 65 KIAS.
+/// - "Before landing" (p. 4-10): gear down below 140 KIAS; flaps 0-10 deg below
+///   130 KIAS, 10-30 deg below 100 KIAS, "as desired" on the approach.
+///
+/// The POH has no instrument approach or holding speeds and no VREF: the initial
+/// and intermediate speeds, the holding speed and VREF are the derived schedule's
+/// estimates (VREF taken as the bottom of the 60-70 KIAS flaps-30 band, for the
+/// stabilized approach's VREF to VREF + 20 kt).
+static C172RG_POH: Handbook = Handbook {
+    title: "Cessna 172RG Pilot's Operating Handbook (1981), section 4",
+    url: "https://blueskyaviation.cz/wp-content/uploads/2023/12/Cessna_172RG_C172RG_Cutlass_1981_POH.pdf",
+    estimates: &[Figure::Clean, Figure::Approach, Figure::Vref, Figure::Hold],
+};
 
 impl Schedule {
     /// From the aircraft as it is (its weight now): the `Spec`'s approach
@@ -146,7 +226,10 @@ impl Schedule {
             approach_kt,
             landing_flaps,
             final_kt,
+            // (most handbooks fly the final at VREF plus 5 kt or more)
+            vref_kt: final_kt - 5.0,
             go_around_flaps: approach_flaps,
+            ga_kt: final_kt,
             climb_kt,
             hold_kt: clean_kt,
             retractable_gear: !s.fixed_gear(),
@@ -154,6 +237,54 @@ impl Schedule {
             max_descent_fpm: if s.is_jet() { 1500.0 } else { 1000.0 },
             retract_kt,
         }
+    }
+
+    /// The type's handbook schedule, where one has been sourced (see the
+    /// handbooks above); the figures it does not give from `derive`.
+    pub fn handbook(p: &Plane) -> Option<Schedule> {
+        let mut s = Schedule::derive(p);
+        match p.spec.keys.first().copied() {
+            Some("c172") if p.spec.name == "Cessna 172RG" => {
+                s.source = ScheduleSource::Handbook(&C172RG_POH);
+                // flaps 10 "as desired" from the intermediate segment (an estimate's speed), 30 to land.
+                s.approach_flaps = 1;
+                s.landing_flaps = 3;
+                s.final_kt = 65.0;
+                s.vref_kt = 60.0;
+                s.go_around_flaps = 2;
+                s.ga_kt = 55.0;
+                s.climb_kt = 84.0;
+                // the flaps come up from 20 slowly once at 65 KIAS.
+                s.retract_kt = vec![0.0, 65.0, 65.0, 65.0];
+                Some(s)
+            }
+            _ => None,
+        }
+    }
+
+    /// The handbook's schedule where there is one, else the derived one.
+    pub fn for_aircraft(p: &Plane) -> Schedule {
+        Schedule::handbook(p).unwrap_or_else(|| Schedule::derive(p))
+    }
+
+    /// Whether a figure is the handbook's (false for a derived schedule and for a handbook's estimates).
+    pub fn from_handbook(&self, f: Figure) -> bool {
+        matches!(self.source, ScheduleSource::Handbook(h) if !h.estimates.contains(&f))
+    }
+
+    /// The approach category (14 CFR 97.3) for this schedule's VREF.
+    pub fn category(&self) -> char {
+        category(self.vref_kt)
+    }
+
+    /// The speed and flaps to hold at an altitude: the holding speed, no faster than
+    /// the FAA's limit there (`max_holding_kt`), with the flaps it takes to fly that
+    /// slowly (the notch whose slowest speed, `retract_kt` of the next, is 5 kt under it).
+    pub fn hold_at(&self, alt_ft: f64) -> (f64, u8) {
+        let kt = self.hold_kt.min(max_holding_kt(alt_ft));
+        let max = self.retract_kt.len().saturating_sub(1) as u8;
+        let flaps = (0..=self.approach_flaps.min(max)).find(|n| self.retract_kt.get(*n as usize + 1).is_none_or(|slow| *slow + 5.0 <= kt)).unwrap_or(self.approach_flaps);
+        (kt, flaps)
     }
 }
 
@@ -909,7 +1040,7 @@ impl Flyer {
         match &self.tracks[k].steer {
             Steer::Path(line) => self.follow = Some(Follow::new(line.clone(), pos, 24)),
             Steer::Hold(h) => {
-                let v = s.gs.max(tas(self.schedule.hold_kt.max(self.target_kt) * KT, s.alt)) * 1.05;
+                let v = s.gs.max(tas(self.schedule.hold_at(s.alt / FT).0.max(self.target_kt) * KT, s.alt)) * 1.05;
                 let r = turn_radius(v);
                 let l = h.leg_nm(v / KT) * NM;
                 let u = dir(h.inbound_true);
@@ -1213,7 +1344,7 @@ impl Flyer {
                 let mut rate = climb;
                 if self.phase == Phase::GoAround {
                     // the power comes up first: the climb as the speed allows.
-                    let short = (self.schedule.final_kt - 5.0 - s.ias / KT).max(0.0);
+                    let short = (self.schedule.ga_kt - 5.0 - s.ias / KT).max(0.0);
                     rate = (climb * (1.0 - short / 15.0)).max(1.0);
                 }
                 self.set_alt(ap, s, target * FT, rate);
@@ -1406,10 +1537,12 @@ impl Flyer {
                 }
             }
             Phase::Landing => (sc.final_kt, sc.landing_flaps, true),
-            Phase::GoAround => (sc.final_kt, sc.go_around_flaps.min(p.flap_set), p.gear_down && !(s.vs > 1.0 && alt_ft > self.ga_alt + 30.0)),
-            Phase::Missed | Phase::Holding => {
-                let up = if self.phase == Phase::Holding { sc.hold_kt } else { sc.climb_kt };
-                (up, 0, false)
+            Phase::GoAround => (sc.ga_kt, sc.go_around_flaps.min(p.flap_set), p.gear_down && !(s.vs > 1.0 && alt_ft > self.ga_alt + 30.0)),
+            Phase::Missed => (sc.climb_kt, 0, false),
+            // (within the FAA's holding speeds at the missed approach altitude, with flaps where that is slow)
+            Phase::Holding => {
+                let (kt, flaps) = sc.hold_at(self.missed_ft);
+                (kt, flaps, false)
             }
             Phase::Rollout | Phase::Done => (0.0, p.flap_set, true),
         };
@@ -1712,7 +1845,7 @@ impl crate::Game {
     pub(crate) fn start_approach(&mut self, setup: Setup) {
         use crate::i18n::t;
         let probe = Plane::spawn(self.spec, 0.6, -2.1, 1000.0, 0.0, self.spec.approach.0 * 1.6);
-        let schedule = Schedule::derive(&probe);
+        let schedule = Schedule::for_aircraft(&probe);
         // the plan's holds and procedure turns timed at this aircraft's speed, with some wind.
         let opt = approachplan::Options { ground_speed_kt: tas(schedule.approach_kt * KT, 1500.0) / KT * 1.2, ..Default::default() };
         let plan = match approachplan::build_with(&setup.airport, &setup.approach, setup.transition.as_deref(), opt) {
@@ -1926,7 +2059,7 @@ mod tests {
     fn fly(c: Case, secs: f64) -> Run {
         let spec = crate::aircraft::by_key(c.key).unwrap();
         let probe = Plane::spawn(spec, 0.6, -2.1, 1000.0, 0.0, spec.approach.0 * 1.6);
-        let sched = Schedule::derive(&probe);
+        let sched = Schedule::for_aircraft(&probe);
         let plan = plan_for(c.apt, c.app, c.trans, &sched);
         let start = Flyer::start_of(&plan, &sched, 60.0).unwrap();
         let mut p = Plane::spawn(spec, start.lat.to_radians(), start.lon.to_radians(), start.alt_ft * FT, start.course.to_radians(), tas(start.ias_kt * KT, start.alt_ft * FT));
@@ -2098,11 +2231,45 @@ mod tests {
     fn schedules() {
         for spec in crate::aircraft::BUILTIN.iter().filter(|s| s.rocket().is_none()) {
             let p = Plane::spawn(spec, 0.6, -2.1, 1000.0, 0.0, spec.approach.0 * 1.6);
-            let s = Schedule::derive(&p);
-            println!("{:16} clean {:.0}  flaps {} {:.0}  flaps {} {:.0}  climb {:.0}  {:?}", spec.name, s.clean_kt, s.approach_flaps, s.approach_kt, s.landing_flaps, s.final_kt, s.climb_kt, s.retract_kt.iter().map(|k| k.round()).collect::<Vec<_>>());
+            let s = Schedule::for_aircraft(&p);
+            let vs = |n: u8| p.stall_ias_at(spec.flap_frac(n)) / KT;
+            let (h6, f6) = s.hold_at(5000.0);
+            let (h14, f14) = s.hold_at(10000.0);
+            println!(
+                "{:16} {} cat {}  clean {:.0}  flaps {} {:.0}  flaps {} {:.0} vref {:.0}  ga flaps {} {:.0}  climb {:.0}  hold {:.0}/{} {:.0}/{}  {:?}  vs {:.0}/{:.0}",
+                spec.name,
+                if matches!(s.source, ScheduleSource::Handbook(_)) { "handbook" } else { "derived " },
+                s.category(),
+                s.clean_kt,
+                s.approach_flaps,
+                s.approach_kt,
+                s.landing_flaps,
+                s.final_kt,
+                s.vref_kt,
+                s.go_around_flaps,
+                s.ga_kt,
+                s.climb_kt,
+                h6,
+                f6,
+                h14,
+                f14,
+                s.retract_kt.iter().map(|k| k.round()).collect::<Vec<_>>(),
+                vs(s.go_around_flaps),
+                vs(s.landing_flaps)
+            );
             assert!(s.final_kt <= s.approach_kt && s.approach_kt <= s.clean_kt, "{}", spec.name);
             assert!(s.approach_kt < vfe_kt(spec, s.approach_flaps) && s.final_kt < vfe_kt(spec, s.landing_flaps), "{}", spec.name);
+            assert!(s.vref_kt <= s.final_kt && s.ga_kt > vs(s.go_around_flaps), "{}", spec.name);
+            // AIM 5-3-8: 200 kt to 6,000 ft, 230 kt to 14,000 ft; with the flaps that makes flyable.
+            assert!(h6 <= 200.0 && h14 <= 230.0, "{}", spec.name);
+            for (kt, f) in [(h6, f6), (h14, f14)] {
+                assert!(kt > 1.15 * vs(f) && kt < vfe_kt(spec, f), "{} holds at {kt} with flaps {f}", spec.name);
+            }
         }
+        assert_eq!(max_holding_kt(6000.0), 200.0);
+        assert_eq!(max_holding_kt(6001.0), 230.0);
+        assert_eq!(max_holding_kt(14001.0), 265.0);
+        assert_eq!((category(90.0), category(91.0), category(121.0), category(141.0), category(166.0)), ('A', 'B', 'C', 'D', 'E'));
     }
 
     #[test]
