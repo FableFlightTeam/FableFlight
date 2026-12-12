@@ -115,6 +115,8 @@ impl Game {
             return;
         }
         let Some(g) = self.gilrs.as_mut() else { return };
+        #[cfg(target_os = "macos")]
+        ds_bt::pump(g);
         let (mut pressed, mut released, mut relayout) = (Vec::new(), Vec::new(), false);
         // A joystick capture (Settings › Controls › Buttons, Axes) takes every device but the pads.
         let stick_capture = self.binds.capture.as_ref().is_some_and(|c| !c.from_pad() && !matches!(c, bind::Capture::Key(_)));

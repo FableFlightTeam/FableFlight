@@ -96,6 +96,8 @@ mod minimap;
 mod missions;
 mod vfrmap;
 mod padmap;
+#[cfg(target_os = "macos")]
+mod ds_bt;
 mod padui;
 mod pave;
 mod photonight;
