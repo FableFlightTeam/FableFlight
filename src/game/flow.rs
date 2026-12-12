@@ -33,6 +33,8 @@ impl Game {
         self.ground = Default::default();
         self.cancel_cockpit_input();
         self.ap.disengage();
+        // (a trainer flight, if one was flying, is over; one starting sets itself up after)
+        self.trainer = None;
         self.hold_spot = None;
         self.plane.parking_brake = false;
         self.mcp_throttle = None;

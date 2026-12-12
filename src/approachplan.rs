@@ -22,9 +22,6 @@
 //! Like the CIFP itself, this is for familiarisation in the sim, not for real
 //! world navigation.
 
-// the approach trainer built on this is the next step; until it lands only the tests use it.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use crate::flightplan::{course, dist};
 use crate::navdata::{self, Coded, RawLeg};
 use glam::DVec2;
@@ -222,6 +219,8 @@ impl AltRule {
         }
     }
 
+// (for the coach, the briefing, the picker and the profile strip: steps 3-5)
+#[allow(dead_code)]
     /// The highest altitude it allows.
     pub fn ceiling(self) -> Option<f64> {
         match self {
@@ -830,6 +829,8 @@ fn generated_missed(fin: &[RawLeg]) -> Vec<Src> {
     ]
 }
 
+// (for the coach, the briefing, the picker and the profile strip: steps 3-5)
+#[allow(dead_code)]
 /// Assembles an approach with ARINC's drawing assumptions (see `Options`).
 pub fn build(apt: &str, name: &str, trans: Option<&str>) -> Result<ApproachPlan, PlanError> {
     build_with(apt, name, trans, Options::default())
@@ -1380,6 +1381,8 @@ fn fix_along(legs: &[PlanLeg], i: usize) -> Option<f64> {
 }
 
 impl ApproachPlan {
+// (for the coach, the briefing, the picker and the profile strip: steps 3-5)
+#[allow(dead_code)]
     /// The legs of one segment, by index.
     pub fn segment(&self, s: Segment) -> std::ops::Range<usize> {
         let a = self.legs.iter().position(|l| l.segment == s).unwrap_or(0);
@@ -1387,11 +1390,15 @@ impl ApproachPlan {
         a..b.max(a)
     }
 
+// (for the coach, the briefing, the picker and the profile strip: steps 3-5)
+#[allow(dead_code)]
     /// Whether the data has a missed approach.
     pub fn has_missed(&self) -> bool {
         self.missed_start.is_some()
     }
 
+// (for the coach, the briefing, the picker and the profile strip: steps 3-5)
+#[allow(dead_code)]
     /// The missed approach hold, if there is one.
     pub fn missed_hold(&self) -> Option<&Hold> {
         self.legs.iter().filter(|l| l.segment == Segment::Hold).find_map(|l| match &l.shape {
@@ -1400,11 +1407,15 @@ impl ApproachPlan {
         })
     }
 
+// (for the coach, the briefing, the picker and the profile strip: steps 3-5)
+#[allow(dead_code)]
     /// Distance to the threshold from a point along the procedure, nm.
     pub fn to_threshold(&self, along_nm: f64) -> Option<f64> {
         Some(self.final_app.threshold_along_nm? - along_nm)
     }
 
+// (for the coach, the briefing, the picker and the profile strip: steps 3-5)
+#[allow(dead_code)]
     /// Each named fix of the approach (not the missed) with its distance to the threshold
     /// along the procedure, nm; a fix flown more than once (a hold or procedure turn at
     /// it) is given where it is last crossed.
@@ -1419,6 +1430,8 @@ impl ApproachPlan {
         out
     }
 
+// (for the coach, the briefing, the picker and the profile strip: steps 3-5)
+#[allow(dead_code)]
     /// Where along the procedure a leg's fix is crossed.
     pub fn fix_along_nm(&self, leg: usize) -> Option<f64> {
         fix_along(&self.legs, leg)
@@ -1461,6 +1474,8 @@ impl ApproachPlan {
         w
     }
 
+// (for the coach, the briefing, the picker and the profile strip: steps 3-5)
+#[allow(dead_code)]
     /// Where a position lies on the drawn procedure, looking from a leg onwards
     /// (pass the last known leg so a hold or a crossing leg is not mistaken for another).
     pub fn locate(&self, pos: (f64, f64), from_leg: usize) -> Option<Located> {
@@ -1504,6 +1519,8 @@ impl ApproachPlan {
             .find(|s| s.name == self.airport && crate::airports::norm_ident(&s.ident) == want)
     }
 
+    // (the plate's briefing, for the coach: step 3)
+    #[allow(dead_code)]
     /// The briefing, in the order a pilot briefs the plate.
     pub fn briefing(&self) -> Briefing {
         briefing(self)
@@ -1737,6 +1754,8 @@ pub struct RunwayGroup {
     pub approaches: Vec<Summary>,
 }
 
+// (for the coach, the briefing, the picker and the profile strip: steps 3-5)
+#[allow(dead_code)]
 /// An airport's approaches grouped by runway: published ones, or the game's generated
 /// ones where the FAA data has none.
 pub fn list(apt: &str) -> Vec<RunwayGroup> {
