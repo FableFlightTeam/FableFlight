@@ -52,6 +52,9 @@ pub struct Coded {
     pub reference: Option<(f64, f64)>,
     /// the speed limit's +, - or @.
     pub speed_desc: Option<char>,
+    /// the variation (east +) the course was made true with where it is not the
+    /// airport's: a vor's station declination, for a leg on one of its radials.
+    pub var: Option<f64>,
 }
 
 impl Coded {
@@ -199,6 +202,7 @@ fn coded(s: &str) -> Coded {
         radius_nm: num(g(15)),
         reference: pos(g(16), g(17)),
         speed_desc: ch(18),
+        var: num(g(19)),
     }
 }
 
@@ -638,6 +642,14 @@ mod tests {
         let pi = db.procs["KCCR"].iter().find(|r| r.trans == "COLLI").unwrap();
         let c = pi.coded.last().unwrap();
         assert_eq!((c.navaid.as_str(), c.turn, c.dist_nm), ("CCR", Some('L'), Some(10.0)));
+        // its course is on the ccr vor's radials: true by the vor's declination (17e), not kccr's 13e.
+        assert_eq!((pi.legs.last().unwrap().course, c.var), (Some(72.6), Some(17.0)));
+        assert_eq!(db.approach("KCCR", "S19R").unwrap().var, 13.0);
+        // so is ksfo's missed approach on the sfo r-281, and the hold on it at vikyu.
+        assert_eq!((i.missed[0].course, i.missed_coded[0].var, i.missed[1].course, i.missed_coded[1].var), (Some(298.1), Some(17.0), Some(298.1), Some(17.0)));
+        // a localizer's course is the airport's.
+        let fin = db.procs["KSFO"].iter().find(|r| r.name == "I28R" && r.trans.is_empty()).unwrap();
+        assert_eq!(fin.coded.last().unwrap().var, None);
         // the sid is read as it always was, without approach columns.
         let sid = db.procs["KSFO"].iter().find(|r| r.name == "SSTIK5" && r.trans == "RW01B").unwrap();
         assert!(sid.coded.is_empty());

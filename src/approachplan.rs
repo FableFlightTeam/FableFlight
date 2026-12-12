@@ -14,8 +14,9 @@
 //! leg (`Flown`), so nothing is drawn wrong silently.
 //!
 //! Courses: the CIFP codes them magnetic; the file has them true, made from the
-//! airport's magnetic variation, which is kept here so the charted number can be
-//! shown. The game's world has no magnetic variation (see gauges.rs), so every
+//! airport's magnetic variation (or, for a leg on a VOR's radial, that VOR's
+//! station declination, as the plate charts it), which is kept here so the
+//! charted number can be shown. The game's world has no magnetic variation (see gauges.rs), so every
 //! course the sim flies is the true one.
 //!
 //! Like the CIFP itself, this is for familiarisation in the sim, not for real
@@ -964,7 +965,9 @@ fn resolve(s: &Src, next: Option<&Src>, at: (f64, f64), alt_now: Option<f64>, lo
     let has_fix = !l.fix.is_empty() && (l.lat != 0.0 || l.lon != 0.0);
     let fixp = (l.lat, l.lon);
     let turn = Turn::from_code(c.turn);
-    let mag = |t: f64| var.map(|v| (t - v).rem_euclid(360.0));
+    // (a leg on a vor's radial is charted by that vor's declination: navdata's per-leg variation)
+    let lvar = var.map(|v| c.var.unwrap_or(v));
+    let mag = |t: f64| lvar.map(|v| (t - v).rem_euclid(360.0));
     let p = local.xy(at);
     let mut leg = PlanLeg {
         pt: l.pt.clone(),
@@ -1836,6 +1839,11 @@ mod tests {
         // missed: climb to 3000 on sfo r-281 to vikyu and hold, right turns, 281 inbound.
         let m = &p.legs[p.missed_start.unwrap()];
         assert_eq!((m.pt.as_str(), m.fix.as_deref(), mag(m), m.navaid.as_deref()), ("CF", Some("VIKYU"), 281.0, Some("SFO")));
+        // (on the sfo vor's radial: true by its 17e declination, through the vor and vikyu)
+        let sfo = crate::nav::near(37.62, -122.37, 5000.0, crate::nav::Kind::Vor).into_iter().find(|s| s.0.ident == "SFO").map(|s| (s.0.lat, s.0.lon));
+        if let Some(sfo) = sfo {
+            assert!(near(m.course_true.unwrap(), course(sfo, m.fix_pos.unwrap()), 0.5), "{:?}", m.course_true);
+        }
         assert_eq!(m.alt.unwrap().rule, AltRule::AtOrAbove(3000.0));
         let h = p.missed_hold().unwrap();
         assert_eq!((h.fix.as_str(), h.turn, h.leg, h.kind), ("VIKYU", Turn::Right, HoldLeg::Minutes(1.0), HoldKind::UntilCleared));
@@ -1934,6 +1942,16 @@ mod tests {
         assert_eq!((fix.as_str(), m.round(), navaid.as_deref()), ("REJOY", 44.0, Some("CCR")));
         let MissedStep::Hold { hold, alt } = &steps[3] else { panic!() };
         assert_eq!((hold.turn, hold.leg, hold.inbound_mag.map(f64::round), alt.unwrap().rule), (Turn::Right, HoldLeg::Minutes(1.0), Some(224.0), AltRule::AtOrAbove(3000.0)));
+        // the radials are the ccr vor's, made true with its declination (17e, kccr's variation
+        // is 13e): the coded courses run along the line through the vor and their fixes.
+        let ccr = pt.fix_pos.unwrap();
+        let rejoy = leg(&p, "REJOY", Segment::Missed);
+        assert!(near(rejoy.course_true.unwrap(), course(ccr, rejoy.fix_pos.unwrap()), 0.3), "{:?}", rejoy.course_true);
+        assert!(near(hold.inbound_true, course(rejoy.fix_pos.unwrap(), ccr), 0.3), "{}", hold.inbound_true);
+        let hukvi = leg(&p, "HUKVI", Segment::Intermediate);
+        assert!(near(hukvi.course_true.unwrap(), course(hukvi.fix_pos.unwrap(), ccr), 0.3));
+        assert!(near(p.final_app.course_true.unwrap(), course(ccr, p.final_app.runway.as_ref().unwrap().threshold), 0.3));
+        assert_eq!(mag(hukvi), 191.0);
     }
 
     #[test]
