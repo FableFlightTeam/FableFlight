@@ -268,6 +268,9 @@ impl Game {
             if self.replay.is_some() {
                 self.replay_bar(ctx);
             }
+            if self.trainer.is_some() && self.loading.is_none() {
+                self.coach_card(ctx);
+            }
             if self.mission.is_some() && self.loading.is_none() {
                 self.mission_card(ctx);
             } else if self.career_flight.is_some() && self.loading.is_none() && !self.pause_open {

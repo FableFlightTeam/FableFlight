@@ -205,6 +205,14 @@ impl Game {
             self.update_loading();
         }
         let loading = self.loading.as_ref().is_some_and(|l| l.done.is_none());
+        // the approach trainer's briefing, paused, once its flight is loaded.
+        if !loading && !in_menu && self.trainer.as_ref().is_some_and(|s| s.brief_pending) {
+            if let Some(s) = self.trainer.as_mut() {
+                s.brief_pending = false;
+            }
+            self.set_pause_menu(true);
+            self.pause_page = menu::Page::Briefing;
+        }
         let scale = if self.paused || in_menu || self.pause_open || self.real < self.hold || loading { 0.0 } else { 1.0 };
         // time acceleration under the autopilot: the whole sim moves on faster, the physics in the same steps.
         let rate = self.sim_rate();
@@ -213,6 +221,7 @@ impl Game {
         if !in_menu && dt > 0.0 && self.replay.is_none() {
             self.mission_step(dt);
             self.career_step(dt);
+            self.coach_frame();
             let (la, lo, _) = geo::pos_to_lla(self.plane.pos);
             self.ai.step(dt, (la.to_degrees(), lo.to_degrees()), &mut self.live);
             if !self.crashed {

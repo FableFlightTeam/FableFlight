@@ -52,7 +52,7 @@ impl Lexicon {
     }
 
     #[cfg(test)]
-    fn knows(&self, word: &str) -> bool {
+    pub(crate) fn knows(&self, word: &str) -> bool {
         self.words.contains_key(&word.to_lowercase())
     }
 

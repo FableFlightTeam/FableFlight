@@ -34,6 +34,10 @@ pub const VOICES: [&str; 12] = [
     "am_michael", "am_adam", "am_eric", "am_liam", "am_onyx", "bm_george", "bm_lewis", "bm_daniel", "af_sarah", "af_nicole", "bf_emma", "bf_isabella",
 ];
 
+/// The approach trainer's coach (approachcoach.rs): a voice none of the
+/// controllers use, in the same voice pack.
+pub const COACH_VOICE: &str = "af_heart";
+
 /// A synthesised message: mono samples at `RATE`.
 #[derive(Clone)]
 pub struct Speech {
@@ -168,7 +172,7 @@ impl Engine {
 /// arrays), each voice 510 rows of 256 little-endian f32.
 fn read_voice(file: &Path, voice: &str) -> Result<Vec<f32>, String> {
     use std::io::Read;
-    if !VOICES.contains(&voice) {
+    if !VOICES.contains(&voice) && voice != COACH_VOICE {
         return Err(format!("no voice {voice}"));
     }
     let f = std::fs::File::open(file).map_err(|e| format!("{}: {e}", file.display()))?;

@@ -46,6 +46,8 @@ impl Station {
     pub const TOWER: Station = Station { drive: 3.0, low: 320.0, high: 3000.0, presence: 1900.0, lift: 3.5 };
     /// Approach and centre: the cleanest, from a radar room's remote transmitters.
     pub const RADAR: Station = Station { drive: 2.0, low: 300.0, high: 3200.0, presence: 2200.0, lift: 2.5 };
+    /// The intercom (the approach trainer's coach): a headset mic, wide and clean.
+    pub const INTERCOM: Station = Station { drive: 1.0, low: 160.0, high: 6000.0, presence: 2600.0, lift: 1.5 };
 }
 
 impl Default for Station {
@@ -148,6 +150,14 @@ impl Transmission {
             signal,
             voice,
         }
+    }
+
+    /// On the intercom: no squelch opening or closing, a full signal.
+    pub fn intercom(voice: Vec<f32>, rate: u32, seed: u32) -> Self {
+        let mut t = Transmission::new(voice, rate, Station::INTERCOM, 1.0, seed);
+        t.lead = 0;
+        t.tail = 0;
+        t
     }
 
     /// Output samples from the squelch opening to it closing.
