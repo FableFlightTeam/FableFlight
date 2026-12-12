@@ -10,6 +10,7 @@
 // Aircraft geometry tables contain physical dimensions in metres (e.g. 1.57 m,
 // 3.14 m, -6.28 m) that trip clippy::approx_constant.
 #![allow(clippy::approx_constant)]
+pub mod a380;
 pub mod b747;
 pub mod c130;
 pub mod c172;
@@ -106,7 +107,7 @@ pub fn animated_hotspots(controls: &[(Hotspot, Option<usize>)], pose: &[glam::Ma
 }
 
 /// The types built into the game, in the order the menu lists them.
-pub static BUILTIN: [&Spec; 11] = [&c172::SPEC, &dr400::SPEC, &b747::SPEC, &c130::SPEC, &fa18::SPEC, &f4::SPEC, &f22::SPEC, &starship::SPEC, &concorde::SPEC, &sr71::SPEC, &g650::SPEC];
+pub static BUILTIN: [&Spec; 12] = [&c172::SPEC, &dr400::SPEC, &b747::SPEC, &a380::SPEC, &c130::SPEC, &fa18::SPEC, &f4::SPEC, &f22::SPEC, &starship::SPEC, &concorde::SPEC, &sr71::SPEC, &g650::SPEC];
 
 /// Types added while the game runs: JSBSim aircraft the player downloaded
 /// (see hangar.rs), each flying with a stand-in from `BUILTIN` as its body.
@@ -470,6 +471,7 @@ pub fn liveries(spec: &Spec) -> &'static [Livery] {
     else if std::ptr::eq(spec, &b747::SPEC) { b747::LIVERIES }
     else if std::ptr::eq(spec, &g650::SPEC) { g650::LIVERIES }
     else if std::ptr::eq(spec, &c130::SPEC) { c130::paint::LIVERIES }
+    else if std::ptr::eq(spec, &a380::SPEC) { a380::paint::LIVERIES }
     else { &[] }
 }
 

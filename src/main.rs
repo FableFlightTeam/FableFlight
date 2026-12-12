@@ -2039,8 +2039,8 @@ impl Game {
         // (The navigation lights, beacon and strobes run off the bus.)
         let (lit, pw) = if p.sys.powered() { (1000.0, 1.0) } else { (0.0, 0.0) };
         g[0][1] += self.radios.alt_error_ft(self.wx.qnh) as f32;
-        if p.spec.id == 9 && p.sys.powered() {
-            // The G650's attitude and heading come from its inertial reference
+        if matches!(p.spec.id, 9 | 11) && p.sys.powered() {
+            // The G650's and the A380's attitude and heading come from their inertial reference
             // units, not the vacuum gyro and DG the gauges model: the aircraft's
             // own, as soon as the bus is powered (the IRS alignment is not simulated).
             let (e, n, u) = geo::enu(p.pos);
@@ -2063,8 +2063,11 @@ impl Game {
             // Concorde's Olympus 593 turbojets: about 350 C idling, 750 C flat out.
             // The Blackbird's J58s: about 400 C idling, 795 C at military power and in afterburner.
             // The G650's BR725s show ITT: taken as about 440 C idling and 870 C at take-off
-            // power, an estimate (no published figures found).)
-            let (idle_t, rise) = match self.spec.id { 2 | 4 => (400.0, 380.0), 3 => (250.0, 330.0), 6 => (350.0, 400.0), 7 => (80.0, 740.0), 9 => (440.0, 430.0), _ => (440.0, 200.0) };
+            // power, an estimate (no published figures found).
+            // The A380's Trent 970s show trimmed TGT, red line 900 C (take-off, 5 min; 850 C
+            // maximum continuous: EASA TCDS E.012): taken as about 480 C idling and 820 C at
+            // TOGA at sea level, ISA [est: no published running figures found].)
+            let (idle_t, rise) = match self.spec.id { 2 | 4 => (400.0, 380.0), 3 => (250.0, 330.0), 6 => (350.0, 400.0), 7 => (80.0, 740.0), 9 => (440.0, 430.0), 11 => (480.0, 350.0), _ => (440.0, 200.0) };
             let egt = oat + (idle_t - oat + rise * x.powf(1.4)) * running;
             // (The C-130's T56s show turbine inlet temperature: taken as about 560 C at
             // low-speed ground idle rising to about 1,010 C at take-off power, the
@@ -2087,7 +2090,7 @@ impl Game {
                 // (The C-130 has no Machmeter: its elevator trim tab indicator reads the pitch trim from that slot.)
                 [if self.spec.id == 10 { p.trim as f32 } else { mach as f32 }, gs as f32, (agl * 3.28084) as f32, tat as f32],
                 [p.throttle as f32, local as f32, p.gear as f32, p.flap_deg() as f32],
-                [lit + card.rem_euclid(360.0), strobe * pw, beacon as f32 * pw, if (if matches!(self.spec.id, 0 | 9 | 10) { p.landing_lights } else { p.gear_down }) && p.sys.powered() { 1.0 } else { 0.0 }],
+                [lit + card.rem_euclid(360.0), strobe * pw, beacon as f32 * pw, if (if matches!(self.spec.id, 0 | 9 | 10 | 11) { p.landing_lights } else { p.gear_down }) && p.sys.powered() { 1.0 } else { 0.0 }],
             ];
         }
         // Row 5's first slot carries the nav lights (on above 1000) and the compass card.
@@ -2512,9 +2515,9 @@ impl Game {
         if pw {
             flags |= mp_proto::F_NAV | mp_proto::F_STROBE | mp_proto::F_BEACON;
         }
-        // (The G650's and the C-130's landing lights follow their switches alone, as
-        // their own exteriors show them.)
-        if pw && (if matches!(p.spec.id, 9 | 10) { p.landing_lights } else { p.gear_down }) {
+        // (The G650's, the C-130's and the A380's landing lights follow their switches
+        // alone, as their own exteriors show them.)
+        if pw && (if matches!(p.spec.id, 9..=11) { p.landing_lights } else { p.gear_down }) {
             flags |= mp_proto::F_LANDING;
         }
         if p.on_ground {
@@ -2841,6 +2844,13 @@ impl Game {
             // The C-130 (id 10): its condition levers are the one fuel control,
             // its ramp switch works the cargo ramp and door, its flap lever and
             // indicator read percent of full travel.
+            // The A380 (id 11): its four ENG MASTERs are the one fuel control, the
+            // ENG START selector the starter, BAT 1 / BAT 2 the battery pair
+            // (AUTO pushed in), the flap lever's CONF.
+            "ignition" if self.spec.id == 11 => format!("{}{}", on_off(p.ignition), if p.starter_on || p.cranking { " · START" } else { "" }),
+            "starter" if self.spec.id == 11 => if p.starter_on || p.cranking { "IGN START" } else if p.running { "NORM · RUNNING" } else { "NORM" }.into(),
+            "battery_l" | "battery_r" if self.spec.id == 11 => if p.pair_on(1, (id == "battery_r") as usize) { "AUTO" } else { "OFF" }.into(),
+            "flaps_up" if self.spec.id == 11 => format!("CONF {}", aircraft::a380::deck::conf_name(p.flap_set)),
             "ignition" if self.spec.id == 10 => format!("{}{}", if p.ignition { "RUN" } else { "GROUND STOP" }, if p.starter_on || p.cranking { " · START" } else { "" }),
             "canopy" if self.spec.id == 10 => if p.canopy_open { "OPEN" } else { "CLOSED" }.into(),
             "flaps_up" if self.spec.id == 10 => format!("{:.0} %", 100.0 * self.spec.flaps.get(p.flap_set as usize).copied().unwrap_or(0.0) / self.spec.flaps.last().copied().unwrap_or(1.0).max(1.0)),
@@ -2942,6 +2952,10 @@ impl Game {
             "speedbrake" if self.spec.chute.is_some() => t!("game.drag_chute"),
             "ignition" if self.spec.id == 10 => t!("game.condition_levers"),
             "canopy" if self.spec.id == 10 => t!("game.cargo_ramp_door"),
+            "ignition" if self.spec.id == 11 => t!("game.engine_masters"),
+            "starter" if self.spec.id == 11 => t!("game.eng_start_selector"),
+            "battery_l" if self.spec.id == 11 => t!("game.a380_bat1"),
+            "battery_r" if self.spec.id == 11 => t!("game.a380_bat2"),
             _ => bind::ACTIONS.iter().find(|a| a.id == id).map(|a| a.label()).unwrap_or_else(|| aircraft::c172::cabin::action_label(id)),
         };
         if aim.is_some() {
@@ -4083,6 +4097,10 @@ impl Game {
             let acc = p.rot * p.sf - up * 9.81;
             let trend = if air.length() > 1.0 { acc.dot(air.normalize()) * 6.0 * 1.943_84 } else { 0.0 };
             data[11] = [p.sys.elec.volts as f32, p.sys.elec.amps as f32, cabin as f32, trend as f32];
+        }
+        if p.spec.id == 11 {
+            // (The A380's VLS and flap lever / slats, in slots only the piston gauges read.)
+            aircraft::a380::deck::globals(p, &mut data);
         }
         data
     }
@@ -6565,7 +6583,13 @@ impl Game {
                 }
             }
             // from far outside the cabin interior cannot be seen, skip its vertices.
-            let far_out = self.cam_mode != 1 && (cam - self.plane.model_pos()).length() > 40.0;
+            // (Far from both the model's origin, which keeps a cabin or cargo hold aft of
+            // the CG drawn as before, and the pilot's eye: an airliner's flight deck is
+            // 25-30 m ahead of its centre and shows through its windows from nearby.)
+            let model_at = self.plane.model_pos();
+            let far_out = self.cam_mode != 1
+                && (cam - model_at).length() > 40.0
+                && (cam - (model_at + self.plane.rot * self.spec.eye.as_dvec3())).length() > 40.0;
             for (i, p) in self.model.pieces.iter().enumerate() {
                 if far_out && self.piece_inner[i] {
                     continue;

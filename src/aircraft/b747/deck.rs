@@ -146,6 +146,23 @@ pub const STRINGS: &[&str] = &[
     "MAX REVERSE", "GROUND STOP", "FEATHER", "KNOTS", "TORQUE", "IN LB X 1000", "TIT", "FUEL FLOW", "PPH X 1000", "PSI",
     "GEARBOX OIL", "OIL QTY", "GALS", "COOLER FLAP", "RADIO ALT", "FT X 100", "UTILITY", "BOOSTER", "AUXILIARY", "BRAKES",
     "RUDDER BOOST", "PSI X 1000", "RUDDER TAB", "LBS X 1000", "RAMP/DOOR", "OPEN", "CLOSE",
+    // The A380's flight deck (a380/deck.rs) and its displays (deck380.wgsl).
+    "DSPL CTL", "OIT", "MFD", "TABLE", "BODY ACCU", "AUTO BRK", "BTV", "LO", "HI", "A-SKID", "UTC", "RST", "LOUD SPKR", "MASK", "MACH", "TRK", "FPA",
+    "SPD MACH", "HDG V/S", "METER", "TRUE", "AP2", "A/THR", "1000", "LS", "VV", "ND MODE", "CSTR", "VORD", "NDB", "WARN", "CAUT", "LAND", "<",
+    "PRIORITY", "FLX MCT", "TOGA", "MASTER 1", "MASTER 2", "MASTER 3", "MASTER 4", "1/2", "PRESS", "EL/AC", "EL/DC", "WHEEL", "F/CTL", "C/B",
+    "CRUISE", "DOOR", "STS", "ALL", "EMER CANC", "TO CONFIG", "ECAM", "VHF 1", "VHF 2", "VHF 3", "HF 1", "HF 2", "SQWK", "TEL", "RMP", "RUD TRIM",
+    "PARK BRK", "SURV", "COCKPIT DOOR", "UNLOCK", "PRINTER", "SD", "MAILBOX", "KCCU", "AGENT", "RAIN RPLNT", "EMER EXIT LT", "NAV LOGO",
+    "RWY TURN OFF", "LAND L", "LAND R", "CALLS", "MECH", "MID", "MASTER SW", "SIGNS", "INT LT", "OVHD INTEG LT", "ICE IND", "STBY COMPASS", "ANN LT",
+    "CREW SUPPLY", "PASSENGER", "MASK MAN ON", "ENG 1", "ENG 2", "ENG 3", "ENG 4", "MAN START 1", "MAN START 2", "MAN START 3", "MAN START 4",
+    "CARGO SMOKE", "BULK", "RCDR EVAC", "GND CTL", "AIR", "PACK 1", "HOT AIR 1", "APU BLEED", "HOT AIR 2", "PACK 2", "ENG 1 BLEED", "ENG 2 BLEED",
+    "X BLEED", "ENG 3 BLEED", "ENG 4 BLEED", "VENTILATION", "AVNCS", "CAB FANS", "EMER ELEC PWR", "EMER GEN", "GEN 1 LINE", "MAN ON", "BAT 1",
+    "ESS BAT", "APU BAT", "BAT 2", "EXT 1", "EXT 2", "EXT 3", "EXT 4", "GEN 1", "GEN 2", "APU GEN A", "APU GEN B", "GEN 3", "GEN 4", "ACTIVE",
+    "ENG MAN START", "FLT CTL", "PRIM 1", "PRIM 2", "PRIM 3", "SEC 1", "SEC 2", "SEC 3", "ELAC", "FEED 1", "FEED 2", "FEED 3", "FEED 4", "OUTR TK",
+    "MID TK", "INR TK", "TRIM TK", "X FEED 1", "X FEED 2", "X FEED 3", "X FEED 4", "ADIRS", "IR 1", "IR 3", "IR 2", "ADR 1", "ADR 3", "ADR 2",
+    "GREEN", "ENG 1A", "ENG 1B", "ENG 2A", "ENG 2B", "YELLOW", "ENG 3A", "ENG 3B", "ENG 4A", "ENG 4B", "LDG ELEV", "MAN V/S", "MAINT", "BLUE SERV",
+    "IGN START", "STEERING", "FLOOD LT", "CONSOLE", "PACK",
+    "1+F", "1 FD 2", "ALL ENG FAIL", "ALT*", "CONFIG", "DELTA P", "FOB", "FUEL LO LVL", "F-PLN", "G/S", "KG", "LDG LT", "L/G", "N3", "QNH", "SPEED BRK",
+    "UNLK", "----", "FD",
 ];
 
 /// Index of a string in `STRINGS` (panics if it is missing: a typo in the layout).
@@ -2291,10 +2308,10 @@ mod tests {
     #[test]
     fn plane_shader_validates() {
         use naga::back::msl;
-        let src = format!("{}\n{}\n{}\n{}\n{}\n{}", include_str!("../../shaders/common.wgsl"), include_str!("../../shaders/plane.wgsl"), strings_wgsl(), include_str!("../../shaders/deck747.wgsl"), include_str!("../../shaders/pit18.wgsl"), include_str!("../../shaders/deck650.wgsl"));
+        let src = format!("{}\n{}\n{}\n{}\n{}\n{}\n{}", include_str!("../../shaders/common.wgsl"), include_str!("../../shaders/plane.wgsl"), strings_wgsl(), include_str!("../../shaders/deck747.wgsl"), include_str!("../../shaders/pit18.wgsl"), include_str!("../../shaders/deck650.wgsl"), include_str!("../../shaders/deck380.wgsl"));
         // the generic shader, and each kind's specialised one (render.rs `specialise`).
         let mut all = vec![("plane (generic)".to_string(), src.clone())];
-        all.extend((0..11).map(|k| (format!("plane #{k}"), crate::render::specialise(&src, k))));
+        all.extend((0..12).map(|k| (format!("plane #{k}"), crate::render::specialise(&src, k))));
         assert!(all[1].1.contains("const KIND: u32 = 0u;") && all[1].1.contains("const INSTR: u32 = 0u;"), "specialise found nothing to rewrite");
         for (label, src) in &all {
             let m = naga::front::wgsl::parse_str(src).unwrap_or_else(|e| panic!("{label}:\n{}", e.emit_to_string(src)));

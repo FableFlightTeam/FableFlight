@@ -440,6 +440,17 @@ pub fn spec_engines(spec: &Spec, stage: usize) -> Vec<EngineMount> {
                 }
                 return out;
             }
+            if key == "a380" {
+                // Four Trent 970s under the wings: each at its core nozzle's exit
+                // (a380::exhaust, right side, as drawn; the left mirrored).
+                let mut out = Vec::with_capacity(4);
+                for e in 0..2 {
+                    let p = crate::aircraft::a380::exhaust(e);
+                    out.push(EngineMount { pos: Vec3::new(-p.x, p.y, p.z), scale, eta, ei_h2o, group: G_LWING });
+                    out.push(EngineMount { pos: p, scale, eta, ei_h2o, group: G_RWING });
+                }
+                return out;
+            }
             if key == "concorde" {
                 let z = fe.nozzle_z as f32;
                 return vec![

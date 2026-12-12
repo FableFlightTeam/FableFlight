@@ -107,7 +107,9 @@ struct Globals {
   // V/S target fpm, trim deg, speedbrake lever, spoilers 0..1); reversers,
   // flags (1 running, 2 starter, 4 fuel on, 8 bus powered, 16 on the ground,
   // 32 park brake), toe brakes 0..1, angle of attack / stall angle; battery
-  // volts and amps, cabin altitude ft, airspeed trend (kt in 6 s).
+  // volts and amps, cabin altitude ft, airspeed trend (kt in 6 s). The A380
+  // (a380/deck.rs `globals`) puts its VLS (kt) in row 0's w and its flap
+  // lever's notch + half the slats' extension in row 2's x.
   cockpit: array<vec4f, 12>,
   // Snow lying on the ground (snow.rs `globals`): snow line under the camera
   // (m), its change northwards (m per m), +1 / -1 for the north / south pole,

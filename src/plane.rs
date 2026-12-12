@@ -5541,4 +5541,453 @@ mod tests {
         // Reversing propellers take a good share of the work off the brakes.
         assert!(roll < 0.85 * roll_brakes, "{roll} {roll_brakes}");
     }
+
+    // ---------------------------------------------------------------- the Airbus A380-841
+    // Targets, their sources and which of them are estimates: aircraft/a380/flight.rs.
+
+    const A380: &Spec = &crate::aircraft::a380::SPEC;
+    // A380-841 weight variant WV008 (kg): maximum take-off and landing
+    // weights [Airbus AC p30], and the operating empty weight [AC p132]; the
+    // gear's and the tyres' speed limits.
+    use crate::aircraft::a380::flight::{MLW as A380_MLW, MTOW as A380_MTOW, OEW as A380_OEW, TYRE_KT as A380_TYRE_KT, VLO_KT as A380_VLO_KT};
+
+    /// The fuel that makes an A380 (with its usual payload) weigh `kg`.
+    fn a380_fuel_for(kg: f64) -> f64 {
+        let fuel = kg - A380.mass + 0.5 * A380.fuel_kg;
+        assert!(fuel >= 0.0 && fuel <= A380.fuel_kg + 50.0, "{kg} kg needs {fuel} kg of fuel");
+        fuel.min(A380.fuel_kg)
+    }
+
+    /// Its 1 g stall (m/s, sea level) at `kg` with the flap lever at `notch`.
+    fn a380_vs(kg: f64, notch: u8) -> f64 {
+        let s = A380;
+        let f = s.flap_frac(notch);
+        let slats = if notch >= s.slats_at { 1.0 } else { 0.0 };
+        let cl = s.cl0 + s.flap_cl * f + s.cl_a * (s.stall_alpha - s.stall_flap * f + s.stall_slat * slats);
+        (2.0 * kg * 9.81 / (RHO0 * s.wing_area * cl)).sqrt()
+    }
+
+    /// In the air at `alt` and true airspeed `v`, weighing `kg`, clean and trimmed level.
+    fn a380_at(kg: f64, alt: f64, v: f64) -> Plane {
+        let mut p = Plane::spawn(A380, 0.6, -2.1, alt, 0.0, v);
+        p.fuel = a380_fuel_for(kg);
+        p.configure(0, false, 0.0);
+        p
+    }
+
+    #[test]
+    fn performance_is_an_a380() {
+        let w = empty_world();
+        let s = A380;
+        let fe = match &s.engine {
+            Engine::Fan(f) => f,
+            _ => unreachable!(),
+        };
+
+        // Stalls (1 g). CONF FULL at the maximum landing weight: the AC's
+        // final approach speed, 138 kt at 395 t, is VLS = 1.23 VS1g. Clean at
+        // MTOW sets the S speed (1.23 VS1g); CONF 2 at 500 t a V2 near 150 kt
+        // (1.13 VS1g at the least).
+        let (full, clean_mlw, clean_mtow, conf2_500) =
+            (a380_vs(395_000.0, 5) * KT, a380_vs(A380_MLW, 0) * KT, a380_vs(A380_MTOW, 0) * KT, a380_vs(500_000.0, 3) * KT);
+        println!("A380 stall: CONF FULL at 395 t {full:.0} kt (VLS {:.0}); clean {clean_mlw:.0} kt at MLW, {clean_mtow:.0} kt at MTOW (S {:.0}); CONF 2 at 500 t {conf2_500:.0} kt (V2 >= {:.0}); CONF 1+F/2/3 at MTOW {:.0}/{:.0}/{:.0} kt",
+            1.23 * full, 1.23 * clean_mtow, 1.13 * conf2_500, a380_vs(A380_MTOW, 2) * KT, a380_vs(A380_MTOW, 3) * KT, a380_vs(A380_MTOW, 4) * KT);
+        assert!((1.23 * full - 138.0).abs() < 2.5, "{full}");
+        assert!(clean_mlw > 135.0 && clean_mlw < 150.0 && clean_mtow > 160.0 && clean_mtow < 180.0, "{clean_mlw} {clean_mtow}");
+        assert!(1.13 * conf2_500 > 142.0 && 1.13 * conf2_500 < 158.0, "{conf2_500}");
+
+        // The drag polar: best lift over drag about 19-20, at a speed near the
+        // "green dot" the crews fly clean (about 235 kt at 500 t).
+        let ld_max = 1.0 / (2.0 * (s.cd0 * s.k_ind).sqrt());
+        let green = (2.0 * 500_000.0 * 9.81 / (RHO0 * s.wing_area * (s.cd0 / s.k_ind).sqrt())).sqrt() * KT;
+        println!("best L/D {ld_max:.1} at {green:.0} kt EAS at 500 t");
+        assert!(ld_max > 18.5 && ld_max < 21.0 && green > 225.0 && green < 265.0, "{ld_max} {green}");
+
+        // Static thrust: four 334.29 kN Trent 970-84s, under a quarter of MTOW.
+        let t0 = Plane::fan_thrust(fe, 1.0, 0.0, 0.0);
+        println!("static thrust {:.0} kN = {:.3} of MTOW", t0 / 1000.0, t0 / (A380_MTOW * 9.81));
+        assert!(t0 / (A380_MTOW * 9.81) > 0.22 && t0 / (A380_MTOW * 9.81) < 0.25);
+        // Ground idle near the ICAO databank's 7% flow (4 x 0.255 kg/s).
+        let idle = Plane::spawn_ground(s, 0.6, -2.1, 0.0, 0.0, 0.0);
+        let idle_ff = s.fuel_flow[0] + (s.fuel_flow[1] - s.fuel_flow[0]) * Plane::fan_thrust(fe, idle.n1, 0.0, 0.0) / t0;
+        println!("fuel flow idling {idle_ff:.2} kg/s, full thrust {:.1} kg/s (ICAO 1.02 and 10.42)", s.fuel_flow[1]);
+        assert!(idle_ff > 0.9 && idle_ff < 1.6, "{idle_ff}");
+
+        // Cruise at FL350, Mach 0.85, at 450 t: some 11-13 t/h, alpha a few degrees.
+        let h = 10_668.0;
+        let mut p = a380_at(450_000.0, h, 0.85 * sound_speed(h));
+        let thr = p.throttle;
+        println!("cruise trim at 450 t: alpha {:.1} deg, throttle {thr:.2}, N1 {:.0}%", p.trim.to_degrees(), p.n1 * 100.0);
+        let (va, vs) = fly(&mut p, &w, 120.0, thr, hold_alt(h));
+        let burn = p.fuel_flow * 3600.0;
+        let drag = p.drag_level(va, h, 0.0, 0.0);
+        // Breguet from MTOW to the maximum passenger payload's landing
+        // weight with reserves (52 t + 21 t over the empty weight), the
+        // specific range scaling with 1/weight: the AC's chart gives 7,950 nm
+        // with its climb and descent.
+        let range = va / p.fuel_flow * p.mass() * (A380_MTOW / (A380_OEW + 52_000.0 + 21_000.0)).ln() / 1852.0;
+        println!("cruise: M {:.3}, {:.0} KTAS, {:.0} KIAS, vs {vs:.2} m/s, alpha {:.1} deg, L/D {:.1}, {burn:.0} kg/h, N1 {:.0}%; Breguet range with 52 t: {range:.0} nm",
+            va / sound_speed(h), va * KT, p.ias() * KT, p.alpha.to_degrees(), p.mass() * 9.81 / drag, p.n1 * 100.0);
+        assert!((va / sound_speed(h) - 0.85).abs() < 0.02 && vs.abs() < 0.5 && p.notes.is_empty(), "{} {vs}", va / sound_speed(h));
+        assert!(p.alpha.to_degrees() > 1.5 && p.alpha.to_degrees() < 4.0, "{}", p.alpha.to_degrees());
+        // A real one: Qantas's Los Angeles-Sydney (QF32's captain's figures),
+        // 6,957 air nm at Mach 0.84, taking off at 568.6 t and burning 195.6 t
+        // from brake release to the runway's end.
+        let qf = va / p.fuel_flow * p.mass() * (568_600.0f64 / 373_000.0).ln() / 1852.0;
+        println!("the same at Qantas's weights: {qf:.0} nm (flown: 6,957)");
+        assert!(burn > 11_000.0 && burn < 13_000.0, "{burn}");
+        assert!(range > 7_800.0 && range < 9_000.0, "{range}");
+        assert!(qf > 6_950.0 && qf < 8_000.0, "{qf}");
+
+        // Flat out at FL350 at the reference mass: past MMO (0.89), held back
+        // by the drag rise short of its dive Mach (0.96), shaking but whole.
+        let mut p = a380_at(s.mass, h, 0.85 * sound_speed(h));
+        let (vm, _) = fly(&mut p, &w, 300.0, 1.0, hold_alt(h));
+        println!("flat out at FL350: M {:.3}, notes {:?}", vm / sound_speed(h), p.notes);
+        assert!(vm / sound_speed(h) > 0.88 && vm / sound_speed(h) < 0.95 && p.notes.is_empty(), "{}", vm / sound_speed(h));
+
+        // Climb left at full thrust and Mach 0.85 (fpm): FL350 is about its
+        // ceiling at 450 t, FL430 (the 43,100 ft limit) reachable light; not
+        // at MTOW, which starts its cruise near FL300.
+        let climb = |kg: f64, alt: f64| {
+            let mut p = Plane::spawn(s, 0.6, -2.1, alt, 0.0, 200.0);
+            p.fuel = a380_fuel_for(kg);
+            let v = 0.85 * sound_speed(alt);
+            (p.thrust(1.0, v, alt) - p.drag_level(v, alt, 0.0, 0.0)) * v / (kg * 9.81) * 196.85
+        };
+        let (c350, c430, c430_mtow, c300_mtow, c100) =
+            (climb(450_000.0, 10_668.0), climb(350_000.0, 13_106.0), climb(A380_MTOW, 13_106.0), climb(A380_MTOW, 9_144.0), climb(A380_MTOW, 3_048.0));
+        println!("climb left at M0.85: {c350:.0} fpm FL350 at 450 t, {c430:.0} FL430 at 350 t, {c430_mtow:.0} FL430 at MTOW, {c300_mtow:.0} FL300 at MTOW, {c100:.0} FL100 at MTOW");
+        assert!(c350 > 200.0 && c350 < 1_000.0, "{c350}");
+        assert!(c430 > 100.0 && c430 < 800.0, "{c430}");
+        assert!(c430_mtow < 0.0 && c300_mtow > 0.0 && c300_mtow < 700.0, "{c430_mtow} {c300_mtow}");
+
+        // Go-around: flight idle to 90% of full thrust in 5-8 s (CS 25.119 allows 8).
+        let (h, v) = (300.0, 72.0);
+        let mut p = Plane::spawn(s, 0.6, -2.1, h, 0.0, v);
+        p.throttle = 0.0;
+        p.settle_engine(v, h);
+        let dt = 1.0 / 120.0;
+        let mut t = 0.0;
+        while p.power * fe.n as f64 * fe.thrust < 0.9 * p.thrust(1.0, p.airspeed().length(), h) && t < 20.0 {
+            assert!(p.step(dt, &Controls { throttle_set: Some(1.0), ..Default::default() }, &w).is_none());
+            t += dt;
+        }
+        println!("idle to 90% thrust: {t:.1} s");
+        assert!(t > 4.5 && t < 8.0, "{t}");
+
+        // Full sidestick roll at 250 KIAS: normal law's 15 deg/s.
+        let mut p = a380_at(s.mass, 1500.0, 250.0 / KT * (RHO0 / density(1500.0)).sqrt());
+        let mut best: f64 = 0.0;
+        for _ in 0..(5.0 / dt) as usize {
+            assert!(p.step(dt, &Controls { roll: 1.0, ..Default::default() }, &w).is_none());
+            best = best.max(p.omega.z.abs());
+        }
+        println!("roll rate at 250 KIAS: {:.1} deg/s", best.to_degrees());
+        assert!(best.to_degrees() > 12.0 && best.to_degrees() < 18.0, "{}", best.to_degrees());
+
+        // Normal law in pitch: the full sidestick asks for 2.5 g, no more;
+        // full forward for -1 g (wings level, 300 KIAS, 10,000 ft). (The
+        // shared law clamps the angle of attack it asks for, not the load,
+        // and its pitch damping holds the load some 10-15% of the way short
+        // of the clamp low down; tuned so that no pull anywhere overshoots
+        // into the structure's fatigue: `an_a380_cannot_overstress_in_normal_law`.)
+        let g_at = |stick: f64| {
+            let h = 3_048.0;
+            let mut p = a380_at(s.mass, h, 300.0 / KT * (RHO0 / density(h)).sqrt());
+            let (mut most, mut held): (f64, f64) = (1.0, 0.0);
+            for k in 0..(4.0 / dt) as usize {
+                assert!(p.step(dt, &Controls { pitch: stick, ..Default::default() }, &w).is_none());
+                most = if stick > 0.0 { most.max(p.g_load) } else { most.min(p.g_load) };
+                if k as f64 * dt > 3.0 {
+                    held += p.g_load * dt;
+                }
+            }
+            (most, held, p.notes.clone())
+        };
+        let ((pull, pull_held, n1), (push, push_held, n2)) = (g_at(1.0), g_at(-1.0));
+        println!("full sidestick at 300 KIAS: {pull:.2} g back at most ({pull_held:.2} held), {push:.2} g forward ({push_held:.2} held)");
+        assert!(pull < 2.7 && pull_held > 2.2 && pull_held < 2.6 && push > -1.15 && push_held > -1.1 && push_held < -0.7 && n1.is_empty() && n2.is_empty(), "{pull} {pull_held} {push} {push_held} {n1:?} {n2:?}");
+
+        // Trimmed and let go (250 KIAS, 10,000 ft, clean, the power left
+        // alone): it holds its speed and height, the phugoid damping out.
+        let h = 3_048.0;
+        let v0 = 250.0 / KT * (RHO0 / density(h)).sqrt();
+        let mut p = a380_at(s.mass, h, v0);
+        p.vel += p.up() * 2.0;
+        let ias0 = cas_from(v0, h) * KT;
+        let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+        for k in 0..(180.0 / dt) as usize {
+            assert!(p.step(dt, &Controls::default(), &w).is_none());
+            if k as f64 * dt > 120.0 {
+                let ias = p.ias() * KT;
+                (lo, hi) = (lo.min(ias), hi.max(ias));
+            }
+        }
+        let (_, _, hh) = geo::pos_to_lla(p.pos);
+        let bank = p.right().dot(p.pos.normalize()).asin().to_degrees();
+        println!("hands off from {ias0:.0} KIAS: {lo:.0}-{hi:.0} KIAS after 2 min, height {:+.0} m, bank {bank:.1} deg after 3 min", hh - h);
+        assert!((lo - ias0).abs() < 8.0 && (hi - ias0).abs() < 8.0 && (hh - h).abs() < 250.0 && bank.abs() < 5.0, "{lo} {hi} {hh} {bank}");
+
+        // The game's final: CONF FULL, gear down, a 3 degree glide, hands off,
+        // at the reference mass (above MLW: VLS there is some 147 kt).
+        let (va, notch) = s.approach;
+        let mut p = Plane::spawn(s, 0.6, -2.1, 400.0, 0.0, va);
+        let sink = va * 3f64.to_radians().sin();
+        p.configure(notch, true, sink);
+        let thr = p.throttle;
+        let (v, vs) = fly(&mut p, &w, 30.0, thr, |_| 0.0);
+        println!("game's approach at {:.0} t: throttle {thr:.2}, {:.0} kt (VLS {:.0}), {:.0} fpm, alpha {:.1} deg", p.mass() / 1000.0, v * KT, 1.23 * a380_vs(p.mass(), 5) * KT, vs * 196.85, p.alpha.to_degrees());
+        assert!((v - va).abs() < 3.0 && (vs + sink).abs() < 1.0, "{v} {vs}");
+        assert!(va > 1.23 * a380_vs(s.mass, 5) && !p.stalled && p.notes.is_empty());
+    }
+
+    /// Normal law keeps the structure whole: full back stick (and a full
+    /// forward-to-full-back reversal), clean and with the flaps out, light
+    /// and heavy, low and high, never loads it past the point where the
+    /// spar starts to fatigue (`g_limit` + 0.2 g, plane.rs's damage model)
+    /// and never accrues any fatigue.
+    #[test]
+    fn an_a380_cannot_overstress_in_normal_law() {
+        let w = empty_world();
+        let s = A380;
+        let dt = 1.0 / 120.0;
+        let mut worst: (f64, String) = (0.0, String::new());
+        let (mut rows, mut bad) = (Vec::new(), Vec::new());
+        for kg in [330_000.0, s.mass, A380_MTOW] {
+            for (alt, kias, notch) in [(1_500.0, 200.0, 0u8), (1_500.0, 250.0, 0), (1_500.0, 340.0, 0), (3_048.0, 300.0, 0), (7_000.0, 320.0, 0), (10_668.0, 280.0, 0), (1_500.0, 175.0, 3), (600.0, 165.0, 5)] {
+                for reversal in [false, true] {
+                    let mut v = kias / KT * (RHO0 / density(alt)).sqrt();
+                    // (the true speed for that indicated one, by iteration)
+                    for _ in 0..4 {
+                        v *= kias / KT / cas_from(v, alt);
+                    }
+                    if v / sound_speed(alt) > 0.88 {
+                        continue;
+                    }
+                    let mut p = Plane::spawn(s, 0.6, -2.1, alt, 0.0, v);
+                    p.fuel = a380_fuel_for(kg);
+                    p.configure(notch, notch > 0, 0.0);
+                    let thr = p.throttle;
+                    let mut most: f64 = 1.0;
+                    let mut fat: f32 = 0.0;
+                    for k in 0..(8.0 / dt) as usize {
+                        let t = k as f64 * dt;
+                        let pitch = if reversal && t < 2.0 { -1.0 } else { 1.0 };
+                        let _ = p.step(dt, &Controls { pitch, throttle: thr, ..Default::default() }, &w);
+                        most = most.max(p.g_load);
+                        fat = fat.max(p.dmg.fatigue);
+                    }
+                    rows.push(format!("{:.0} t, {alt:.0} m, {kias:.0} KIAS, CONF {}{}: {most:.2} g (fatigue {fat:.2})", kg / 1000.0, crate::aircraft::a380::deck::conf_name(notch), if reversal { ", reversal" } else { "" }));
+                    if most > worst.0 {
+                        worst = (most, rows.last().unwrap().clone());
+                    }
+                    if !(fat <= 0.0 && p.notes.is_empty() && most < s.g_limit as f64 + 0.2) {
+                        bad.push(format!("{} {:?}", rows.last().unwrap(), p.notes));
+                    }
+                }
+            }
+        }
+        println!("{}", rows.join("\n"));
+        println!("highest: {}", worst.1);
+        assert!(bad.is_empty(), "past the fatigue threshold ({:.1} g):\n{}", s.g_limit + 0.2, bad.join("\n"));
+    }
+
+    #[test]
+    fn an_a380_stands_on_its_gear() {
+        let w = flat_world();
+        let s = A380;
+        for kg in [s.mass, A380_MTOW] {
+            let mut p = Plane::spawn_ground(s, 37.6, -122.37, 0.0, 0.5, 0.0);
+            p.fuel = a380_fuel_for(kg);
+            p.hold = false;
+            p.t = 2.0;
+            let dt = 1.0 / 180.0;
+            for _ in 0..(10.0 / dt) as usize {
+                assert!(p.step(dt, &Controls { brake: true, ..Default::default() }, &w).is_none());
+            }
+            let pitch = p.forward().dot(p.pos.normalize()).asin().to_degrees();
+            // What each leg carries: its spring at its compression.
+            let load: Vec<f64> = s.gear.iter().enumerate().map(|(i, l)| l.k * p.compress[i]).collect();
+            let total: f64 = load.iter().sum();
+            let nose = load[0] / total;
+            println!("on its gear at {:.0} t: pitch {pitch:.2} deg, compress {:?}, nose {:.1}%, wing/body per strut {:.2}, carried {:.2} of the weight, notes {:?}",
+                kg / 1000.0, &p.compress[..s.gear.len()], nose * 100.0, load[1] / load[3], total / (kg * 9.81), p.notes);
+            // (the AC's static loads at MRW: nose 7.0% at the forward CG
+            // (37.8% MAC), 5.7% at the aft (41%); each wing gear carries two
+            // thirds of what each body gear does)
+            assert!(nose > 0.045 && nose < 0.09 && (load[1] / load[3] - 0.667).abs() < 0.08, "{nose}");
+            assert!(pitch.abs() < 1.5 && p.vel.length() < 0.1 && (total / (kg * 9.81) - 1.0).abs() < 0.03);
+            assert!(p.compress[..s.gear.len()].iter().zip(s.gear).all(|(c, l)| *c < 0.8 * l.travel));
+            assert!(p.notes.is_empty() && p.dmg.gear.iter().all(|g| *g), "{:?}", p.notes);
+        }
+    }
+
+    #[test]
+    fn an_a380_takes_off_and_climbs() {
+        let w = flat_world();
+        let s = A380;
+        // At MTOW, sea level, ISA, CONF 2, full thrust (TOGA).
+        let mut p = Plane::spawn_ground(s, 37.6, -122.37, 0.0, 0.5, 0.0);
+        p.hold = false;
+        p.t = 2.0;
+        p.fuel = a380_fuel_for(A380_MTOW);
+        p.flap_set = 3;
+        p.flaps = s.flap_frac(3);
+        p.slats = 1.0;
+        let vs2 = a380_vs(A380_MTOW, 3);
+        let vr = 1.10 * vs2 * KT;
+        let dt = 1.0 / 120.0;
+        let start = p.pos;
+        let (mut lifted, mut at35, mut t) = (None, None, 0.0);
+        let (mut want, mut last, mut most): (f64, f64, f64) = (0.0, 0.0, 0.0);
+        let (mut want_climb, mut last_ias) = (12.5f64, 0.0f64);
+        let (mut at_1000, mut at_10000, mut top) = (None, None, None);
+        let pitch_of = |p: &Plane| p.forward().dot(p.pos.normalize()).asin().to_degrees();
+        let top_alt = 9_144.0;
+        while t < 3600.0 && top.is_none() {
+            let v = p.vel.length();
+            let pitch_deg = pitch_of(&p);
+            let rate = (pitch_deg - last) / dt;
+            last = pitch_deg;
+            let (_, _, hh) = geo::pos_to_lla(p.pos);
+            let ias = p.ias() * KT;
+            let agl = hh - p.wheel_height();
+            if p.on_ground {
+                most = most.max(pitch_deg);
+            }
+            // Rotate at VR (1.10 VS1g), 3 degrees a second to 10 (the tail
+            // meets the runway near 11.5), then on to 12.5 once off; from 1,500
+            // ft fly the speed: V2 + 10 until then, the flaps to CONF 1 past
+            // 185 kt and up past S (1.23 VS1g clean), 250 kt below 10,000 ft,
+            // then 300 kt to Mach 0.84 and Mach 0.84.
+            if lifted.is_some() && agl > 450.0 {
+                let s_speed = 1.23 * a380_vs(p.mass(), 0) * KT;
+                if ias > 185.0 && p.flap_set > 1 {
+                    p.flap_set = 1;
+                }
+                if ias > s_speed && p.flap_set == 1 && p.flaps < 0.01 {
+                    p.flap_set = 0;
+                }
+                let mut target = if hh < 3048.0 { 250.0 } else if p.mach() < 0.84 { 300.0 } else { ias * 0.84 / p.mach() };
+                if p.flaps > 0.01 {
+                    target = target.min(212.0);
+                }
+                let accel = (ias - last_ias) / dt;
+                want_climb = (want_climb + ((ias - target) * 0.04 + accel * 0.6) * dt).clamp(1.0, 18.0);
+                want = want_climb;
+            } else if lifted.is_some() {
+                let v2 = 1.13 * a380_vs(p.mass(), 3) * KT;
+                let accel = (ias - last_ias) / dt;
+                want_climb = (want_climb + ((ias - (v2 + 10.0)) * 0.04 + accel * 0.6) * dt).clamp(8.0, 16.0);
+                want = want_climb.min(want + 3.0 * dt);
+            } else if ias > vr {
+                want = (want.max(pitch_deg + 3.0) + 3.0 * dt).min(10.0);
+                want_climb = 12.5;
+            }
+            last_ias = ias;
+            let pitch = if ias > vr { ((want - pitch_deg) * 0.25 - rate * 0.08).clamp(-1.0, 1.0) } else { 0.0 };
+            let roll_err = -p.right().dot(p.pos.normalize());
+            let c = Controls { throttle: 1.0, pitch, roll: (-roll_err * 3.0 + p.omega.z * 0.5).clamp(-1.0, 1.0), ..Default::default() };
+            assert!(p.step(dt, &c, &w).is_none(), "{:?}", p.notes);
+            if lifted.is_none() && !p.on_ground && t > 5.0 {
+                lifted = Some(((p.pos - start).length(), ias, v * KT, t));
+            }
+            if lifted.is_some() && at35.is_none() && agl > 10.67 {
+                at35 = Some(((p.pos - start).length(), ias));
+                p.toggle_gear();
+            }
+            if at_1000.is_none() && hh > 304.8 {
+                at_1000 = Some(t);
+            }
+            if at_10000.is_none() && hh > 3_048.0 {
+                at_10000 = Some(t);
+            }
+            if hh > top_alt {
+                top = Some(t);
+            }
+            t += dt;
+        }
+        let (dist, vlo, gs, tlo) = lifted.expect("it never left the ground");
+        let (d35, v35) = at35.expect("never reached 35 ft");
+        println!("take-off at 575 t, CONF 2: VR {vr:.0} kt; off after {dist:.0} m and {tlo:.0} s at {vlo:.0} KIAS ({gs:.0} kt over the ground), at most {most:.1} deg nose up on the runway; 35 ft after {d35:.0} m at {v35:.0} KIAS (x 1.15 = {:.0} m)", d35 * 1.15);
+        // (the AC's take-off field length at 575 t, sea level ISA, about 2,900
+        // m: 1.15 times the all-engine distance to 35 ft when that governs)
+        assert!(dist > 1_800.0 && dist < 2_600.0, "{dist}");
+        assert!(d35 * 1.15 > 2_400.0 && d35 * 1.15 < 3_200.0, "{d35}");
+        // (off before the tyres' 204 kt over the ground; the gear up at 35 ft, under VLO)
+        assert!(vlo > 150.0 && vlo < 180.0 && gs < A380_TYRE_KT && v35 < A380_VLO_KT, "{vlo} {gs} {v35}");
+        assert!(most < 11.0, "{most}");
+        let (t1, t10, ttop) = (at_1000.expect("never reached 1,000 ft"), at_10000.expect("never reached 10,000 ft"), top.expect("never reached FL300"));
+        let fuel_used = a380_fuel_for(A380_MTOW) - p.fuel;
+        println!("1,000 ft after {t1:.0} s; 10,000 ft after {:.1} min ({:.0} fpm on average from 1,000 ft); FL300 after {:.1} min, burning {:.1} t; {:.0} KIAS, M {:.2}, {:.0} kg/h, flaps {:.2}, gear {:.2}",
+            t10 / 60.0, 9_000.0 / ((t10 - t1) / 60.0), ttop / 60.0, fuel_used / 1000.0, p.ias() * KT, p.mach(), p.fuel_flow * 3600.0, p.flaps, p.gear);
+        // [est] heavy, some 1,500-2,500 fpm low down, and about 20-35 minutes
+        // to its initial cruise level
+        assert!(t10 - t1 > 3.5 * 60.0 && t10 - t1 < 8.0 * 60.0, "{}", (t10 - t1) / 60.0);
+        assert!(ttop > 15.0 * 60.0 && ttop < 40.0 * 60.0, "{}", ttop / 60.0);
+        assert!(p.flaps < 0.01 && p.gear < 0.01);
+        assert!(p.notes.is_empty() && p.dmg.gear.iter().all(|g| *g), "{:?}", p.notes);
+    }
+
+    #[test]
+    fn an_a380_approaches_and_lands() {
+        let w = flat_world();
+        let s = A380;
+        let vls = 1.23 * a380_vs(A380_MLW, 5);
+        // On a 3 degree glide at MLW, gear down, CONF FULL, VAPP = VLS + 5 kt.
+        let v = vls + 5.0 / KT;
+        let mut p = Plane::spawn(s, 0.6, -2.1, 600.0, 0.0, v);
+        p.fuel = a380_fuel_for(A380_MLW);
+        let sink = v * 3f64.to_radians().sin();
+        p.configure(5, true, sink);
+        let thr = p.throttle;
+        let (va, vs) = fly(&mut p, &w, 60.0, thr, |_| 0.0);
+        let ld = p.mass() * 9.81 / p.drag_level(va, 600.0, p.flaps, 1.0);
+        let pitch = p.forward().dot(p.pos.normalize()).asin().to_degrees();
+        println!("approach at {:.0} t: {:.0} kt (VLS {:.0}), {:.0} fpm, alpha {:.1} deg, pitch {pitch:.1} deg, N1 {:.0}%, lift over drag {ld:.1}, {:.0} kg/h",
+            p.mass() / 1000.0, va * KT, vls * KT, vs * 196.85, p.alpha.to_degrees(), p.n1 * 100.0, p.fuel_flow * 3600.0);
+        assert!((va - v).abs() < 3.0 && (vs + sink).abs() < 1.0, "{va} {vs}");
+        assert!(p.alpha.to_degrees() > 4.0 && p.alpha.to_degrees() < 8.0 && pitch > 1.0 && pitch < 5.0 && !p.stalled && p.notes.is_empty());
+        assert!(p.n1 > 0.45 && p.n1 < 0.78 && ld > 6.5 && ld < 9.5, "{} {ld}", p.n1);
+
+        // Over the threshold at 50 ft and VLS (138 kt), then down: ground
+        // spoilers and full manual braking, with and without the inboard
+        // reversers.
+        let wheels = -s.gear.iter().map(|l| l.at.y).fold(0.0f64, f64::min);
+        let land = |reverse: bool| {
+            let mut p = Plane::spawn(s, 37.6, -122.37, 15.24 + wheels, 0.5, vls);
+            p.t = 2.0;
+            p.fuel = a380_fuel_for(A380_MLW);
+            p.configure(5, true, vls * 3f64.to_radians().sin());
+            let dt = 1.0 / 120.0;
+            let start = p.pos;
+            let (mut t, mut down, mut sink) = (0.0, None, 0.0f64);
+            while t < 60.0 {
+                let touched = down.is_some();
+                let c = Controls { throttle: -1.0, brake: touched, reverse: touched && reverse, pitch: if touched { -0.1 } else { 0.1 }, ..Default::default() };
+                let vn = p.vel.dot(p.pos.normalize());
+                assert!(p.step(dt, &c, &w).is_none(), "{:?}", p.notes);
+                if down.is_none() && p.on_ground {
+                    down = Some((p.pos, p.ias() * KT));
+                    sink = -vn;
+                }
+                t += dt;
+            }
+            let (down, vtd) = down.expect("it never touched down");
+            let (air, roll) = ((down - start).length(), (p.pos - down).length());
+            println!("landing at {:.0} t from 50 ft at {:.0} KIAS, reverse {reverse}: {air:.0} m to touch down at {vtd:.0} KIAS sinking {:.0} fpm, {roll:.0} m on the runway, {:.0} m in all; {:.1} m/s after 60 s, spoilers {:.2}, reversers {:.2}, notes {:?}",
+                p.mass() / 1000.0, vls * KT, sink * 196.85, air + roll, p.vel.length(), p.spoilers, p.reverser, p.notes);
+            assert!(p.vel.length() < 1.0 && p.notes.is_empty() && p.dmg.gear.iter().all(|g| *g), "{} {:?}", p.vel.length(), p.notes);
+            assert!(sink < 3.0, "{sink}");
+            (air, roll)
+        };
+        let (air, roll) = land(true);
+        let (air_b, roll_b) = land(false);
+        // (the AC's landing field length at 394 t, sea level, about 1,925 m:
+        // the demonstrated distance from 50 ft with full braking and no
+        // reverse, 1,155 m, divided by 0.6)
+        assert!(air_b + roll_b > 950.0 && air_b + roll_b < 1_350.0, "{air_b} {roll_b}");
+        assert!(air + roll < air_b + roll_b && roll < 0.97 * roll_b, "{roll} {roll_b}");
+    }
 }
