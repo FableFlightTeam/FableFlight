@@ -83,6 +83,8 @@ pub enum ScheduleSource {
     /// Worked out from the aircraft's `Spec` (its approach speed and flaps,
     /// its stall speeds at its weight): an estimate, not the handbook's.
     Derived,
+// (handbook schedules are the next step: step 3)
+#[allow(dead_code)]
     /// From a handbook, named (step 3 of the trainer fills these in).
     Handbook(&'static str),
 }
@@ -497,9 +499,6 @@ impl HoldRun {
         two.extend(one.into_iter().skip(1));
         Line::new(two)
     }
-    fn perimeter(&self) -> f64 {
-        Line::new(self.racetrack()).len()
-    }
 }
 
 /// Points on an arc round a centre from a to b, clockwise or not.
@@ -714,6 +713,8 @@ impl Flyer {
         self.t
     }
 
+// (for the coach, the profile strip and the video chapters: steps 3-6)
+#[allow(dead_code)]
     pub fn progress(&self) -> Progress {
         let leg = &self.plan.legs[self.leg.min(self.plan.legs.len() - 1)];
         let to_fix = match (&self.tracks[self.leg].steer, &self.follow) {
@@ -737,6 +738,8 @@ impl Flyer {
         }
     }
 
+// (for the coach: step 3)
+#[allow(dead_code)]
     /// Whether the game's ILS is flown (APR) on the final.
     pub fn uses_ils(&self) -> bool {
         self.apr_ok
@@ -1318,7 +1321,9 @@ impl Flyer {
         let tau = if jet { 4.0 } else { 2.2 };
         let vs_app = nominal.max(1.5);
         let h_flare = (vs_app * tau).clamp(4.0, 18.0);
-        if !self.flare && wheels < h_flare {
+        // (and not on a ground height far from the runway's published one)
+        let near_runway = s.alt - st_elev(&self.plan) - p.wheel_height() < h_flare + 30.0;
+        if !self.flare && wheels < h_flare && near_runway {
             self.flare = true;
             self.flare_power = (p.throttle, p.throttle);
             self.log(Event::Flare { height_ft: wheels / FT });
@@ -1531,6 +1536,11 @@ impl Flyer {
     }
 }
 
+/// The runway threshold's published elevation (m).
+fn st_elev(plan: &ApproachPlan) -> f64 {
+    plan.final_app.runway.as_ref().map_or(0.0, |r| r.elev_ft) * FT
+}
+
 /// How each leg of a plan is flown.
 fn tracks(plan: &ApproachPlan, flat: &Flat, start: DVec2) -> Vec<Track> {
     let n = plan.legs.len();
@@ -1584,6 +1594,276 @@ fn tracks(plan: &ApproachPlan, flat: &Flat, start: DVec2) -> Vec<Track> {
     out
 }
 
+// ---------------------------------------------------------------- in the game
+
+/// A trainer flight as the command line asks for it (--fly-approach and its options).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Setup {
+    pub airport: String,
+    /// The approach's CIFP ident (I28R, R28LY, S19R) or a generated one (G25L).
+    pub approach: String,
+    pub transition: Option<String>,
+    pub ending: Ending,
+    /// The pilot's DA or MDA from the plate, feet MSL; never guessed.
+    pub minimums_ft: Option<f64>,
+    /// Seconds of the procedure flown before the picture starts (stopping short of the landing).
+    pub skip_secs: f64,
+    /// The local hour (--time), else noon.
+    pub hour: Option<f64>,
+    /// The weather was given (--weather): else clear skies.
+    pub weather_given: bool,
+}
+
+impl Setup {
+    /// `AIRPORT,APPROACH[,TRANSITION]`.
+    pub fn parse(arg: &str) -> Result<Setup, String> {
+        let parts: Vec<&str> = arg.split(',').map(str::trim).collect();
+        if parts.len() < 2 || parts.len() > 3 || parts.iter().any(|p| p.is_empty()) {
+            return Err(format!("--fly-approach: expected AIRPORT,APPROACH[,TRANSITION], got '{arg}'"));
+        }
+        Ok(Setup {
+            airport: parts[0].to_uppercase(),
+            approach: parts[1].to_uppercase(),
+            transition: parts.get(2).map(|t| t.to_uppercase()),
+            ending: Ending::Land,
+            minimums_ft: None,
+            skip_secs: 0.0,
+            hour: None,
+            weather_given: false,
+        })
+    }
+}
+
+/// A trainer flight in the game: the flyer, and whether it still has the aircraft.
+pub struct Session {
+    pub flyer: Flyer,
+    /// Flying; false once it has stopped or handed over (the flight's log is kept).
+    pub active: bool,
+    /// the game runway's threshold (radians)
+    thr: Option<(f64, f64)>,
+    /// events already shown
+    shown: usize,
+}
+
+impl Flyer {
+    /// Along the game's runway from its threshold, and off its centreline (right +), metres.
+    pub fn strip_position(&self, p: &Plane) -> Option<(f64, f64)> {
+        self.strip.map(|_| self.on_strip(self.pos(p)))
+    }
+}
+
+/// What the pilot is told of an event, if anything.
+fn event_text(fl: &Flyer, e: &Event) -> Option<String> {
+    use crate::i18n::t;
+    Some(match e {
+        Event::Started => {
+            let m = fl.minimums;
+            let kind = match m.kind {
+                MinimumsKind::Decision => t!("trainer.da").to_string(),
+                MinimumsKind::Descent => t!("trainer.mda").to_string(),
+            };
+            let source = match m.source {
+                MinimumsSource::Entered => String::new(),
+                MinimumsSource::TrainerDefault => t!("trainer.default_minimums").to_string(),
+            };
+            t!("trainer.started", fl.plan.title.as_str(), fl.plan.airport.as_str(), kind, m.ft.round(), source)
+        }
+        Event::FixCrossed { fix, alt_ft, ias_kt, .. } => t!("trainer.fix", fix.as_str(), alt_ft.round(), ias_kt.round()),
+        Event::SegmentStarted(sg) => match sg {
+            Segment::Initial => t!("trainer.segment_initial").to_string(),
+            Segment::Intermediate => t!("trainer.segment_intermediate").to_string(),
+            Segment::Final => t!("trainer.segment_final").to_string(),
+            Segment::Missed => t!("trainer.segment_missed").to_string(),
+            Segment::Hold => return None,
+        },
+        Event::ApproachArmed => t!("trainer.apr_armed").to_string(),
+        Event::LocalizerCaptured => t!("trainer.localizer").to_string(),
+        Event::GlideslopeCaptured => t!("trainer.glideslope").to_string(),
+        Event::GlidepathIntercepted => t!("trainer.glidepath").to_string(),
+        Event::Flaps { deg, .. } => t!("trainer.flaps", deg.round()),
+        Event::Gear { down: true } => t!("trainer.gear_down").to_string(),
+        Event::Gear { down: false } => t!("trainer.gear_up").to_string(),
+        Event::Speedbrake { out: true } => t!("trainer.speedbrake_out").to_string(),
+        Event::Speedbrake { out: false } => t!("trainer.speedbrake_in").to_string(),
+        Event::MinimumsReached { .. } => t!("trainer.minimums").to_string(),
+        Event::Visual => t!("trainer.visual").to_string(),
+        Event::GoAround { .. } => t!("trainer.go_around").to_string(),
+        Event::MissedAltitude { alt_ft } => t!("trainer.missed_altitude", alt_ft.round()),
+        Event::HoldEntered { fix, entry } => {
+            let how = match entry {
+                Entry::Direct => t!("trainer.entry_direct").to_string(),
+                Entry::Teardrop => t!("trainer.entry_teardrop").to_string(),
+                Entry::Parallel => t!("trainer.entry_parallel").to_string(),
+            };
+            t!("trainer.hold_entered", fix.as_str(), how)
+        }
+        Event::HoldCircuit { fix, n } => t!("trainer.hold_circuit", fix.as_str(), n),
+        Event::Flare { .. } => t!("trainer.flare").to_string(),
+        Event::Touchdown { sink_fpm, from_threshold_m, off_centreline_m, .. } => t!("trainer.touchdown", sink_fpm.round(), from_threshold_m.round(), off_centreline_m.abs().round()),
+        Event::Stopped { .. } => t!("trainer.stopped").to_string(),
+        Event::HandedOver(_) => t!("trainer.handed_over").to_string(),
+    })
+}
+
+impl crate::Game {
+    /// Starts a trainer flight: the aircraft some way before the procedure's
+    /// first fix, at its altitude and speed, engines running, in daylight and
+    /// clear skies unless the command line set them, the autopilot flying it.
+    pub(crate) fn start_approach(&mut self, setup: Setup) {
+        use crate::i18n::t;
+        let probe = Plane::spawn(self.spec, 0.6, -2.1, 1000.0, 0.0, self.spec.approach.0 * 1.6);
+        let schedule = Schedule::derive(&probe);
+        // the plan's holds and procedure turns timed at this aircraft's speed, with some wind.
+        let opt = approachplan::Options { ground_speed_kt: tas(schedule.approach_kt * KT, 1500.0) / KT * 1.2, ..Default::default() };
+        let plan = match approachplan::build_with(&setup.airport, &setup.approach, setup.transition.as_deref(), opt) {
+            Ok(p) => p,
+            Err(e) => {
+                log::warn!("--fly-approach {} {}: {e:?}", setup.airport, setup.approach);
+                self.status = t!("trainer.no_approach", setup.approach.as_str(), setup.airport.as_str());
+                self.status_until = self.real + 10.0;
+                return;
+            }
+        };
+        let Some(start) = Flyer::start_of(&plan, &schedule, 90.0) else {
+            self.status = t!("trainer.no_approach", setup.approach.as_str(), setup.airport.as_str());
+            self.status_until = self.real + 10.0;
+            return;
+        };
+        let hour = setup.hour.unwrap_or(12.0);
+        if !setup.weather_given {
+            self.wx.live = false;
+            self.wx.preset("clear");
+        }
+        self.wx.real_time = false;
+        self.menu.hour = hour;
+        self.utc = (hour - start.lon / 15.0).rem_euclid(24.0);
+        self.set_pause_menu(false);
+        self.info_open = false;
+        self.atc.reset();
+        self.plan.clear();
+        self.mode = crate::Mode::Fly;
+        self.respawn_at(start.lat.to_radians(), start.lon.to_radians(), start.alt_ft * FT, start.course.to_radians(), tas(start.ias_kt * KT, start.alt_ft * FT));
+        let thr = plan.final_app.runway.as_ref().map(|r| {
+            let t = r.game_threshold.unwrap_or(r.threshold);
+            (t.0.to_radians(), t.1.to_radians())
+        });
+        let mut flyer = Flyer::new(plan, schedule, setup.ending, setup.minimums_ft, &start);
+        let ils = flyer.plan.game_ils();
+        flyer.use_ils(ils.as_ref());
+        if let Some(st) = ils {
+            self.radios.tune_nav(st, self.plane.pos);
+        }
+        flyer.engage(&mut self.ap, &self.plane);
+        self.trainer = Some(Session { flyer, active: true, thr, shown: 0 });
+        if setup.skip_secs > 0.0 {
+            self.approach_skip(setup.skip_secs);
+        }
+        self.approach_news();
+        self.loading = Some(crate::Loading::new(self.real));
+    }
+
+    /// Flies the first `secs` of the trainer flight at once, before the
+    /// picture starts, stopping short of the landing.
+    fn approach_skip(&mut self, secs: f64) {
+        let dt = 1.0 / 120.0;
+        let Some(mut ses) = self.trainer.take() else { return };
+        let t0 = ses.flyer.time();
+        while ses.flyer.time() - t0 < secs && !matches!(ses.flyer.phase(), Phase::Landing | Phase::Rollout | Phase::Done) {
+            let mut c = Controls::default();
+            let ground = self.approach_ground(&ses);
+            let nav = self.radios.nav.as_ref().map(|st| autopilot::Nav { st, reading: crate::nav::nav_reading(st, self.radios.obs, self.plane.pos), obs: self.radios.obs });
+            if ses.flyer.step(&mut self.plane, &mut self.ap, nav.as_ref(), ground, &mut c, dt).is_err() {
+                ses.active = false;
+                break;
+            }
+            if self.plane.step(dt, &c, &self.world).is_some() {
+                // (into the ground: left for the flight to show)
+                break;
+            }
+            self.plane.notes.clear();
+            self.plane.shed.clear();
+        }
+        self.trainer = Some(ses);
+        // the camera comes along.
+        self.cam_pos = self.plane.pos - self.plane.forward() * self.spec.cam_dist;
+        self.cam_dir = -self.plane.forward();
+        self.prev_cam = self.cam_pos;
+        self.gauges = crate::gauges::Gauges::new(&self.plane, self.frame ^ 0x9e37);
+    }
+
+    /// The ground's height under the aircraft for the trainer (m), where the
+    /// scenery there is in at full detail (a far, coarse tile can be a hundred
+    /// metres out; without it the flyer takes the runway's published elevation).
+    /// Short of the runway, for the landing, the runway's own height is taken,
+    /// not the ground under the approach lights.
+    fn approach_ground(&self, ses: &Session) -> Option<f64> {
+        let fine = |lat: f64, lon: f64| self.world.ground_zoom(lat, lon).is_some_and(|z| z >= self.world.max_zoom.min(14));
+        let at = |lat: f64, lon: f64| if fine(lat, lon) { self.world.ground(lat, lon).map(|g| g.h) } else { None };
+        let short = ses.flyer.strip_position(&self.plane).is_some_and(|(along, _)| along < 0.0);
+        if short && ses.flyer.phase() == Phase::Landing {
+            return ses.thr.and_then(|(a, b)| at(a, b));
+        }
+        let (la, lo, _) = geo::pos_to_lla(self.plane.pos);
+        at(la, lo)
+    }
+
+    /// Whether the trainer is flying the aircraft.
+    pub(crate) fn trainer_flying(&self) -> bool {
+        self.trainer.as_ref().is_some_and(|s| s.active)
+    }
+
+    /// One step of the trainer's flying (in place of the autopilot's own).
+    pub(crate) fn approach_drive(&mut self, dt: f64, c: &mut Controls) {
+        let Some(mut ses) = self.trainer.take() else { return };
+        if !ses.active {
+            self.trainer = Some(ses);
+            return;
+        }
+        let ground = self.approach_ground(&ses);
+        let r = {
+            let nav = self.radios.nav.as_ref().map(|st| autopilot::Nav { st, reading: crate::nav::nav_reading(st, self.radios.obs, self.plane.pos), obs: self.radios.obs });
+            ses.flyer.step(&mut self.plane, &mut self.ap, nav.as_ref(), ground, c, dt)
+        };
+        let phase = ses.flyer.phase();
+        if r.is_err() || phase == Phase::Done {
+            ses.active = false;
+        }
+        self.trainer = Some(ses);
+        self.approach_news();
+        // time back to real time for the landing, and with the pilot's hands.
+        if matches!(phase, Phase::Landing | Phase::Rollout | Phase::Done) || r.is_err() {
+            self.warp = 1;
+        }
+        if let Err(Stop::Autopilot(why)) = r {
+            self.ap_disconnect(Some(why));
+        }
+    }
+
+    /// The pilot has taken the aircraft (the autopilot disconnected, a mode changed): the trainer stops flying.
+    pub(crate) fn approach_handover(&mut self) {
+        let Some(ses) = self.trainer.as_mut().filter(|s| s.active) else { return };
+        ses.active = false;
+        ses.flyer.log(Event::HandedOver(Stop::Pilot));
+        self.approach_news();
+    }
+
+    /// The trainer's news on the status line.
+    fn approach_news(&mut self) {
+        let Some(ses) = self.trainer.as_mut() else { return };
+        let mut said = None;
+        for l in &ses.flyer.events()[ses.shown..] {
+            if let Some(s) = event_text(&ses.flyer, &l.event) {
+                said = Some(s);
+            }
+        }
+        ses.shown = ses.flyer.events().len();
+        if let Some(s) = said {
+            self.status = s;
+            self.status_until = self.real + 6.0;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1611,7 +1891,6 @@ mod tests {
         ias_kt: f64,
         trk: f64,
         ground: bool,
-        path_ft: Option<f64>,
         /// round the racetrack, the entry done
         looping: bool,
     }
@@ -1687,7 +1966,7 @@ mod tests {
             if k % 30 == 0 {
                 let s = State::of(&p);
                 let (la, lo, _) = geo::pos_to_lla(p.pos);
-                samples.push(Sample { t: fl.t, phase: fl.phase, leg: fl.leg, pos: (la.to_degrees(), lo.to_degrees()), alt_ft: s.alt / FT, along: fl.along_nm, ias_kt: s.ias / KT, trk: s.trk, ground: p.on_ground, path_ft: fl.path_ft, looping: fl.hold.as_ref().is_some_and(|h| matches!(h.stage, HoldStage::Loop(_))) });
+                samples.push(Sample { t: fl.t, phase: fl.phase, leg: fl.leg, pos: (la.to_degrees(), lo.to_degrees()), alt_ft: s.alt / FT, along: fl.along_nm, ias_kt: s.ias / KT, trk: s.trk, ground: p.on_ground, looping: fl.hold.as_ref().is_some_and(|h| matches!(h.stage, HoldStage::Loop(_))) });
             }
             let finished = match c.ending {
                 Ending::Land => fl.phase == Phase::Done,

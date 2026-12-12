@@ -789,6 +789,9 @@ struct Game {
     challenge_records: challenge::Records,
     pending_challenge: Option<usize>,
     pending_mission: Option<&'static missions::Mission>,
+    /// the approach trainer's flight (approachfly.rs), and one to start when the world is up (--fly-approach)
+    trainer: Option<approachfly::Session>,
+    pending_trainer: Option<approachfly::Setup>,
     pause_at: Option<(menu::Page, Option<settings_ui::Section>, f64)>,
     /// when to open the flight menu, for scripted screenshots.
     radial_at: Option<f64>,

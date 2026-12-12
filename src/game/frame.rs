@@ -155,6 +155,9 @@ impl Game {
         if let Some(m) = self.pending_mission.take() {
             self.start_mission(m);
         }
+        if let Some(s) = self.pending_trainer.take() {
+            self.start_approach(s);
+        }
         // Released once the ground under the wheels is there in full detail.
         if let Some((lat, lon, until)) = self.hold_spot {
             let fine = self.world.ground_zoom(lat, lon).is_some_and(|z| z >= self.world.max_zoom.min(16));
