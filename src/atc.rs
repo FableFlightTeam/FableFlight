@@ -660,7 +660,8 @@ impl Atc {
                 let ta = &db.apts[to as usize];
                 let r2 = runway_for(ta, c.wind_from, c.wind_kt).unwrap_or_else(|| "?".into());
                 self.say(c.now, Who::Pilot, &st, format!("{st}, {you}, {:.0} feet, inbound {}, request approach.", (c.alt_ft / 100.0).round() * 100.0, place_name(ta)));
-                let down = ((ta.elev as f64 + 2500.0) / 500.0).round() * 500.0;
+                // (airports.rs keeps elevations in metres)
+                let down = ((ta.elev as f64 / airports::FT as f64 + 2500.0) / 500.0).round() * 500.0;
                 self.alt_ft = Some(down.max(c.alt_ft.min(down)));
                 let twr = freq_of(to, &[Kind::Twr, Kind::Ctaf, Kind::Unic]).map(|t| format!(" Contact {} {} at ten miles.", t.name(), mhz(t.mhz))).unwrap_or_default();
                 let text = if self.ifr {
@@ -1343,5 +1344,15 @@ mod tests {
         assert_eq!(say("FABLE 21"), "Fable Two One");
         let rwy = runway_for(&db.apts[egll as usize], 270.0, 15.0).expect("runway");
         assert!(rwy.starts_with("27"), "{rwy}");
+    }
+
+    #[test]
+    fn the_descent_for_a_high_field_stays_above_it() {
+        let (den, c) = denver(false, 12_000.0);
+        let app = stations(den).into_iter().find(|f| matches!(f.kind, Kind::App | Kind::Dep)).expect("approach");
+        let mut atc = Atc { com: app.mhz, ..Default::default() };
+        atc.call(Req::Inbound, "N172SP", &c);
+        // about 2500 ft over the field, to the 500: 8000, not 4000 (below the runway).
+        assert_eq!(atc.alt_ft, Some(8000.0));
     }
 }
