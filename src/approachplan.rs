@@ -462,6 +462,9 @@ pub struct RunwayInfo {
     /// and how far it lies from the CIFP's, metres.
     pub game_threshold: Option<(f64, f64)>,
     pub game_offset_m: Option<f64>,
+    /// The game's threshold at the far end of the same runway: with `game_threshold`,
+    /// the centreline an aircraft lands and rolls out on in the game.
+    pub game_far: Option<(f64, f64)>,
 }
 
 /// A localizer the approach flies.
@@ -1320,7 +1323,7 @@ pub fn runway_info(apt: &str, rwy: &str) -> Option<RunwayInfo> {
     let game = adb.find(apt).and_then(|i| {
         let a = &adb.apts[i as usize];
         a.rwys.iter().find_map(|r| {
-            (0..2).find(|e| crate::airports::norm_ident(&r.ident[*e]) == want).map(|e| ((a.elev / crate::airports::FT) as f64, r.pos[e], r.len as f64, r.disp[e] as f64))
+            (0..2).find(|e| crate::airports::norm_ident(&r.ident[*e]) == want).map(|e| ((a.elev / crate::airports::FT) as f64, r.pos[e], r.len as f64, r.disp[e] as f64, r.pos[1 - e]))
         })
     });
     let cifp = ndb.runway_end(apt, rwy);
@@ -1334,6 +1337,7 @@ pub fn runway_info(apt: &str, rwy: &str) -> Option<RunwayInfo> {
         displaced_m: cifp.map(|c| c.displaced_ft * 0.3048).or(game.map(|g| g.3)).unwrap_or(0.0),
         game_offset_m: game_threshold.map(|g| dist(g, threshold)),
         game_threshold,
+        game_far: game.and_then(|g| g.4),
     })
 }
 
@@ -1806,6 +1810,9 @@ mod tests {
         let rw = f.runway.as_ref().unwrap();
         assert_eq!((rw.ident.as_str(), rw.elev_ft), ("28R", 13.0));
         assert!(rw.game_offset_m.unwrap() < 150.0);
+        // (the game's centreline runs on to its 10L end, the runway's true course)
+        let far = rw.game_far.unwrap();
+        assert!(near(course(rw.game_threshold.unwrap(), far), 298.0, 1.0));
 
         // missed: climb to 3000 on sfo r-281 to vikyu and hold, right turns, 281 inbound.
         let m = &p.legs[p.missed_start.unwrap()];
@@ -1983,7 +1990,10 @@ mod tests {
 
         // an rf leg is an arc about its centre: kpsp's rnav (rnp) z rwy 31 is one of the 111 finals with one.
         let mut checked = 0;
-        for (apt, list) in &navdata::Db::get().approaches {
+        // (in a fixed order, so the same approaches are checked every run)
+        let mut apts: Vec<_> = navdata::Db::get().approaches.iter().collect();
+        apts.sort_by(|a, b| a.0.cmp(b.0));
+        for (apt, list) in apts {
             for a in list.iter().take(3) {
                 let Ok(p) = build(apt, &a.name, None) else { continue };
                 for l in &p.legs {
@@ -1991,8 +2001,10 @@ mod tests {
                     if l.flown != Flown::AsCoded {
                         continue;
                     }
-                    // the coded radius against the fix: within the data's rounding.
-                    assert!(near(dist(centre, l.end) / NM, radius_nm, 0.05), "{apt} {}", a.name);
+                    // the coded radius against the fix: within the data's rounding (a tenth
+                    // of a mile on the distance, plus the fix's own: KFXY VOR-A's HAYOR is
+                    // 19.95 nm from MCW on its 20 nm arc).
+                    assert!(near(dist(centre, l.end) / NM, radius_nm, 0.06), "{apt} {}", a.name);
                     assert!(near(dist(centre, l.start) / NM, radius_nm, 0.3), "{apt} {}", a.name);
                     assert!(l.length_nm > 0.0 && l.length_nm <= 2.0 * std::f64::consts::PI * radius_nm);
                     checked += 1;
