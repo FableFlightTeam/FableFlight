@@ -189,6 +189,8 @@ pub const STRINGS: &[&str] = &[
     "RUDDER BOOST", "PSI X 1000", "RUDDER TAB", "LBS X 1000", "RAMP/DOOR", "OPEN", "CLOSE",
     // The Raptor's cockpit and its displays (f22/pit.rs, pit18.wgsl `display22`).
     "JETT", "MARK", "COM1", "COM2", "STPT", "OTHR", "HUD", "CANOPY JETT", "AB", "TSD", "SMS", "ASD", "DSD", "FTIT", "THRUST", "CHAFF", "FLARE", "SFG", "KCAS", "ICAWS", "BULL",
+    // The B-2's engine start panel and weapons panel (b2/pit.rs).
+    "ENG 3", "ENG 4", "WEAPONS", "BAY DOORS",
 ];
 
 /// Index of a string in `STRINGS` (panics if it is missing: a typo in the layout).
@@ -2726,7 +2728,7 @@ mod tests {
     #[test]
     fn plane_shader_validates() {
         use naga::back::msl;
-        let src = format!("{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}", include_str!("../../shaders/common.wgsl"), include_str!("../../shaders/plane.wgsl"), strings_wgsl(), include_str!("../../shaders/deck747.wgsl"), include_str!("../../shaders/pit18.wgsl"), include_str!("../../shaders/deck650.wgsl"), include_str!("../../shaders/deck350.wgsl"), include_str!("../../shaders/skin320.wgsl"));
+        let src = format!("{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}", include_str!("../../shaders/common.wgsl"), include_str!("../../shaders/plane.wgsl"), strings_wgsl(), include_str!("../../shaders/deck747.wgsl"), include_str!("../../shaders/pit18.wgsl"), include_str!("../../shaders/deck650.wgsl"), include_str!("../../shaders/deck350.wgsl"), include_str!("../../shaders/skin320.wgsl"), include_str!("../../shaders/deckb2.wgsl"));
         // the generic shader, and each kind's specialised one (render.rs `specialise`).
         let mut all = vec![("plane (generic)".to_string(), src.clone())];
         all.extend((0..14).map(|k| (format!("plane #{k}"), crate::render::specialise(&src, k))));

@@ -21,6 +21,7 @@ mod helis;
 mod turbines;
 mod lighthouses;
 mod smoke;
+mod nuke;
 mod harvest;
 mod calendar;
 mod carlights;
@@ -601,6 +602,11 @@ struct Game {
     cam_dist: f64,
     cam_mode: u8,
     view_before_tail: u8,
+    /// The bomb camera (C while a bomb falls, game/combat.rs): following the
+    /// newest bomb down, then watching its burst from afar.
+    bomb_cam: Option<BombCam>,
+    /// the bombs' open parachute, uploaded the first time one is drawn
+    chute_mesh: Option<usize>,
     cam_pos: DVec3,
     cam_dir: DVec3,
     cam_look: DVec3,
@@ -712,6 +718,9 @@ struct Game {
     crash_at: Option<f64>,
     boost_at: Option<f64>,
     stage_at: Option<f64>,
+    drop_at: Option<f64>,
+    bomb_cam_at: Option<f64>,
+    nuke_at: Vec<(f64, f64, f64)>,
     engines: Option<usize>,
     hold: f64,
     gilrs: Option<gilrs::Gilrs>,
@@ -866,6 +875,8 @@ struct Game {
     flash: Vec<(String, f64)>,
     /// a weapon's fireball for the renderer's light: position, power, when
     weapon_flash: Option<(DVec3, f32, f64)>,
+    /// active atmospheric nuclear detonations (nuke.rs)
+    nukes: nuke::Nukes,
     /// aircraft shot down and still falling: they burn on the way down and
     /// blow up again where they hit the ground
     kills: Vec<Kill>,
@@ -1378,6 +1389,23 @@ fn open_gamepads() -> Option<gilrs::Gilrs> {
         log::info!("gamepad: {} mapping {:?}", p.os_name(), p.mapping_source());
     }
     Some(g)
+}
+
+/// The bomb camera (game/combat.rs `bomb_camera`): the view it was switched
+/// on from, and what it is watching.
+struct BombCam {
+    /// `cam_mode` and the rear seat to go back to
+    back: (u8, bool),
+    /// the way it looks down the bomb's path, eased (unit)
+    dir: DVec3,
+    /// the bomb's last way over the ground (unit), and where it last was
+    heading: DVec3,
+    last: DVec3,
+    /// when (real time) the bomb went
+    gone: Option<f64>,
+    /// where it watches the burst from, once chosen, and the point it looks at
+    vantage: Option<DVec3>,
+    look: Option<DVec3>,
 }
 
 /// An aircraft shot down, on its way to the ground.

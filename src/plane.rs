@@ -297,6 +297,13 @@ pub struct Plane {
     /// a sliding canopy, 0 shut .. 1 open, and which way it is going
     pub canopy: f64,
     pub canopy_open: bool,
+    /// a bomber's rotary launchers' angles (rad), and the weapons still aboard:
+    /// their mass (kg) and the station of their middle (m aft of the datum); weapons.rs sets them
+    pub launcher: [f64; 2],
+    /// the weapons' master arm (weapons.rs keeps it; here for the switch in the cockpit)
+    pub master_arm: bool,
+    pub stores: f64,
+    pub stores_at: f64,
     /// per landing gear leg (see `Spec::gear`): how far its oleo or spring is
     /// compressed (m), how far its wheels have turned (rad) and how fast (rad/s)
     pub compress: [f64; MAX_GEAR],
@@ -513,6 +520,10 @@ impl Plane {
             gear_down: spec.fixed_gear(),
             canopy: 0.0,
             canopy_open: false,
+            launcher: [0.0; 2],
+            master_arm: false,
+            stores: 0.0,
+            stores_at: 0.0,
             compress: [0.0; MAX_GEAR],
             wheel_rot: [0.0; MAX_GEAR],
             wheel_spin: [0.0; MAX_GEAR],
@@ -683,14 +694,14 @@ impl Plane {
         if let Some(rk) = self.spec.rocket() {
             return self.rocket_mass(rk).0;
         }
-        self.spec.mass + self.fuel - 0.5 * self.spec.fuel_kg + self.payload - self.spec.payload[0] + self.ice.mass(self.spec.wing_area)
+        self.spec.mass + self.fuel - 0.5 * self.spec.fuel_kg + self.payload - self.spec.payload[0] + self.stores + self.ice.mass(self.spec.wing_area)
     }
 
     /// Centre of gravity, as a fraction of the mean aerodynamic chord: where
     /// the fuel and the payload put it, against the reference at `spec.mass`.
     pub fn cg(&self) -> f64 {
         let s = self.spec;
-        let moment = (self.fuel - 0.5 * s.fuel_kg) * s.fuel_arm + (self.payload - s.payload[0]) * s.payload[2];
+        let moment = (self.fuel - 0.5 * s.fuel_kg) * s.fuel_arm + (self.payload - s.payload[0]) * s.payload[2] + self.stores * self.stores_at;
         s.cg[0] + self.cg_shift + moment / self.mass() / s.mac
     }
 
@@ -1108,6 +1119,8 @@ impl Plane {
             Input::Canopy => self.canopy as f32,
             Input::Speedbrake => self.speedbrake as f32,
             Input::NdRange => self.nd_range as f32,
+            Input::MasterArm => self.master_arm as u8 as f32,
+            Input::Launcher(k) => self.launcher.get(k as usize).copied().unwrap_or(0.0) as f32,
         }
     }
 
@@ -1559,6 +1572,99 @@ impl Plane {
             self.note(if self.spec.is_jet() { format!("ENGINE DAMAGED ({why})") } else { format!("ENGINE DAMAGED, LOSING OIL ({why})") });
         }
     }
+    /// A nuclear blast wave reaching the aircraft (nuke.rs, game/frame.rs)
+    /// with peak overpressure `psi`. The blast wind behind it is flown
+    /// through as wind (`Nukes::wind_at`); this is the crushing jump in
+    /// pressure itself. Aircraft are fragile against it: G&D ch. 12 has
+    /// transports and fighters damaged from ~1 psi and destroyed by ~3-6 psi
+    /// (parked, broadside; taken here for one in flight, which also meets
+    /// the gust). Thresholds are estimates within those ranges.
+    pub fn blast_wave(&mut self, psi: f32) {
+        if psi < 0.3 {
+            return;
+        }
+        let why = "BLAST";
+        for g in 0..self.dmg.scuff.len() {
+            self.scuff(g, (0.05 * psi).min(0.8));
+        }
+        // The panels and windows take it first, then the engines choke on it.
+        if psi > 1.3 {
+            self.crack_windshield(why);
+        }
+        if psi > 1.2 {
+            self.engine_hit(((psi - 1.2) * 0.3).min(1.0), why);
+        }
+        if psi > 2.0 {
+            self.dmg.hull = (self.dmg.hull + 0.18 * (psi - 2.0)).min(1.0);
+            for s in 0..2 {
+                if self.rng.f() < (psi - 2.0) * 0.4 {
+                    let hang = self.rng.f() < 0.5;
+                    self.lose_aileron(s, hang, why);
+                }
+                if self.rng.f() < (psi - 2.4) * 0.3 {
+                    self.lose_elevator(s, false, why);
+                }
+            }
+            let w = DVec3::new(self.rng.range(-0.3, 0.3) as f64, self.rng.range(-0.2, 0.2) as f64, self.rng.range(-0.5, 0.5) as f64);
+            self.kick(w * (psi as f64 - 2.0).min(3.0));
+        }
+        if psi > 3.5 {
+            // A wing panel folds up.
+            let s = (self.rng.f() * 2.0) as usize;
+            let at = self.rng.range(0.55, 0.85);
+            self.snap_wing(s, self.sta(at), 1.0, 0.3, true, why);
+        }
+        if psi > 5.0 {
+            // The airframe comes apart.
+            for s in 0..2 {
+                let at = self.rng.range(0.25, 0.5);
+                let up = self.rng.f() < 0.5;
+                self.snap_wing(s, self.sta(at), 1.0, 0.0, up, why);
+            }
+            self.engine_hit(1.0, why);
+            self.dmg.hull = 1.0;
+            self.dmg.smoke_black = true;
+            self.release_folds();
+        }
+    }
+
+    /// The fireball's heat reaching a new stage of damage (nuke.rs
+    /// `HEAT_STAGES`; 4 is also flying into the fireball).
+    pub fn thermal_flash(&mut self, stage: u8, engulfed: bool) {
+        let why = if engulfed { "FIREBALL" } else { "THERMAL FLASH" };
+        let k = stage as f32 * 0.18;
+        for g in 0..self.dmg.scuff.len() {
+            self.scuff(g, k);
+        }
+        match stage {
+            0 => {}
+            1 => self.note(format!("PAINT SCORCHED ({why})")),
+            2 => {
+                self.crack_windshield(why);
+                self.note(format!("SKIN CHARRING ({why})"));
+            }
+            3 => {
+                self.engine_hit(0.5, why);
+                self.dmg.hull = (self.dmg.hull + 0.4).min(1.0);
+                self.dmg.smoke_black = true;
+                for s in 0..2 {
+                    self.lose_aileron(s, true, why);
+                }
+                self.note(format!("SKIN BUCKLED, ON FIRE ({why})"));
+            }
+            _ => {
+                for s in 0..2 {
+                    let at = self.rng.range(0.2, 0.45);
+                    self.snap_wing(s, self.sta(at), 1.0, 0.0, true, why);
+                }
+                self.engine_hit(1.0, why);
+                self.dmg.hull = 1.0;
+                self.dmg.smoke_black = true;
+                self.release_folds();
+                self.note(format!("STRUCTURE FAILED ({why})"));
+            }
+        }
+    }
     fn crack_windshield(&mut self, why: &str) {
         if self.dmg.crack[2] > 0.0 {
             return;
@@ -1941,7 +2047,7 @@ impl Plane {
             + spec.cd_flap[0] * self.flaps
             + spec.cd_flap[1] * self.flaps * self.flaps
             + spec.spoiler_cd * self.spoilers
-            + 0.03 * self.canopy
+            + spec.canopy_cd() * self.canopy
             + spec.chute.as_ref().map_or(0.0, |ch| ch.cda * self.spoilers / spec.wing_area)
             + self.wave_cd(mach)
             + 0.02 * rag;
@@ -2676,7 +2782,7 @@ impl Plane {
             let cd = cd
                 + self.ice.drag_add()
                 // An open canopy: the cockpit is a hole in the airframe.
-                + 0.03 * self.canopy
+                + spec.canopy_cd() * self.canopy
                 + spec.chute.as_ref().map_or(0.0, |ch| ch.cda * self.spoilers / area)
                 + self.wave_cd(mach)
                 + 0.02 * rag

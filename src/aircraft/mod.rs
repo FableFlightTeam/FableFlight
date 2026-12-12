@@ -12,6 +12,7 @@
 #![allow(clippy::approx_constant)]
 pub mod a320;
 pub mod a350;
+pub mod b2;
 pub mod b747;
 pub mod bonanza;
 pub mod c130;
@@ -110,7 +111,7 @@ pub fn animated_hotspots(controls: &[(Hotspot, Option<usize>)], pose: &[glam::Ma
 }
 
 /// The types built into the game, in the order the menu lists them.
-pub static BUILTIN: [&Spec; 14] = [&c172::SPEC, &dr400::SPEC, &bonanza::SPEC, &b747::SPEC, &c130::SPEC, &fa18::SPEC, &f4::SPEC, &f22::SPEC, &starship::SPEC, &concorde::SPEC, &sr71::SPEC, &g650::SPEC, &a350::SPEC, &a320::SPEC];
+pub static BUILTIN: [&Spec; 15] = [&c172::SPEC, &dr400::SPEC, &bonanza::SPEC, &b747::SPEC, &c130::SPEC, &fa18::SPEC, &f4::SPEC, &f22::SPEC, &b2::SPEC, &starship::SPEC, &concorde::SPEC, &sr71::SPEC, &g650::SPEC, &a350::SPEC, &a320::SPEC];
 
 /// Types added while the game runs: JSBSim aircraft the player downloaded
 /// (see hangar.rs), each flying with a stand-in from `BUILTIN` as its body.
@@ -550,6 +551,38 @@ pub struct MissileStation {
     pub name: &'static str,
 }
 
+/// A bomber's weapon bays (weapons.rs): rotary launchers, each turning the
+/// next weapon down to the bottom to drop it, and the weapons on them. The
+/// bay doors are the aircraft's `canopy` (`Plane::canopy`, the canopy key).
+pub struct Bay {
+    /// what the weapons are called, and what each weighs (kg)
+    pub name: &'static str,
+    pub mass: f64,
+    /// how far aft of the reference CG the weapons' middles are (m)
+    pub at: f64,
+    /// the launchers' pieces, and each weapon's piece with the launcher it hangs on
+    pub launchers: &'static [&'static str],
+    pub weapons: &'static [(&'static str, usize)],
+    /// how far a launcher turns between weapons (rad), and how fast (rad/s)
+    pub step: f64,
+    pub rate: f64,
+    /// how hard each weapon is thrown clear of the launcher (m/s, down), its
+    /// drag coefficient on its cross-section `area` (m²), its blast's power
+    pub eject: f64,
+    pub cd: f64,
+    pub area: f64,
+    pub power: f32,
+    /// thermonuclear yield in kilotons TNT (0 = conventional bomb)
+    pub yield_kt: f32,
+    /// airburst fuze height above ground/water (m; 0 = contact burst)
+    pub burst_agl: f64,
+    /// a retarding parachute's drag area once open (m²; 0 = none), and the
+    /// height above the ground it is let out at (m; or a second after
+    /// release, if dropped lower than that)
+    pub chute_area: f64,
+    pub chute_agl: f64,
+}
+
 /// A paint scheme the aircraft picker offers for a type (`liveries`). The
 /// shader takes it as `Paint::a` .. `Paint::d` and `Paint::title` (plane.wgsl);
 /// what the colours and the style mean is up to each type's livery function.
@@ -833,6 +866,15 @@ impl Spec {
     /// them modelled; other types get an empty list.)
     pub fn missiles(&self) -> &'static [MissileStation] {
         if self.keys.contains(&"fa18") { &fa18::MISSILES } else { &[] }
+    }
+    /// Its weapon bays, if it is a bomber.
+    pub fn bay(&self) -> Option<&'static Bay> {
+        if self.keys.first() == Some(&"b2") { Some(&b2::BAY) } else { None }
+    }
+    /// The drag coefficient (on the wing area) of what the canopy key opens,
+    /// fully open: a canopy, a door or a ramp, or the B-2's bay doors.
+    pub fn canopy_cd(&self) -> f64 {
+        if self.bay().is_some() { b2::BAY_CD } else { 0.03 }
     }
     /// Its fly-by-wire normal law, if it is an Airbus (every other type flies
     /// its `Handling` alone).

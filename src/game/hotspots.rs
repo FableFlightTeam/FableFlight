@@ -185,6 +185,9 @@ impl Game {
             // indicator read percent of full travel.
             "ignition" if self.spec.id == 11 => format!("{}{}", if p.ignition { "RUN" } else { "GROUND STOP" }, if p.starter_on || p.cranking { " · START" } else { "" }),
             "canopy" if self.spec.id == 11 => if p.canopy_open { "OPEN" } else { "CLOSED" }.into(),
+            // The B-2's weapon bay doors, its pickle button's bombs left.
+            "canopy" if self.spec.bay().is_some() => if p.canopy >= 0.98 { "OPEN" } else if p.canopy > 0.0 { "MOVING" } else { "CLOSED" }.into(),
+            "fire_missile" if self.weapons.has_bombs() => format!("{} LEFT", self.weapons.bombs_left().iter().sum::<usize>()),
             "flaps_up" if self.spec.id == 11 => format!("{:.0} %", 100.0 * self.spec.flaps.get(p.flap_set as usize).copied().unwrap_or(0.0) / self.spec.flaps.last().copied().unwrap_or(1.0).max(1.0)),
             "ignition" if self.spec.is_jet() => format!("{}{}", if p.ignition { "RUN" } else { "CUTOFF" }, if p.starter_on || p.cranking { " · START" } else { "" }),
             "ignition" => format!("{}{}", on_off(p.ignition), if p.starter_on || p.cranking { " · START" } else { "" }),
@@ -303,6 +306,8 @@ impl Game {
             "speedbrake" if self.spec.chute.is_some() => t!("game.drag_chute"),
             "ignition" if self.spec.id == 11 => t!("game.condition_levers"),
             "canopy" if self.spec.id == 11 => t!("game.cargo_ramp_door"),
+            "canopy" if self.spec.bay().is_some() => t!("game.weapon_bay_doors"),
+            "fire_missile" if self.spec.bay().is_some() => t!("game.release_bomb"),
             _ => bind::ACTIONS.iter().find(|a| a.id == id).map(|a| a.label()).unwrap_or_else(|| aircraft::c172::cabin::action_label(id)),
         };
         if aim.is_some() || self.vcursor {

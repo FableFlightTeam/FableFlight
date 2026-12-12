@@ -2492,6 +2492,9 @@ fn surface(in: VOut) -> Shaded {
         if (kind() == 6u || kind() == 12u || kind() == 13u) { rough = 0.16 + 0.08 * ns.g; }
         // (The G650's: a business jet's deep gloss, polished.)
         if (kind() == 9u) { rough = 0.12 + 0.06 * ns.g; }
+        // (The B-2's satin coating, its sheen differing panel to panel: the
+        // lighter sealant tape and sanded patches flatter, fresh coating glossier; b2_paint.py.)
+        if (kind() == 14u) { rough = 0.42 + 0.10 * ns.g + clamp((luma(paint.rgb) - 0.074) * 9.0, -0.14, 0.22); }
       }
       // Each skin panel's paint aged a little differently.
       albedo *= 0.985 + 0.03 * fine.a * select(0.4, 1.0, id == 1u);
@@ -2880,6 +2883,12 @@ fn surface(in: VOut) -> Shaded {
         // The G650's PlaneView displays, SMCs, MCDUs and readouts (deck650.wgsl).
         emit = display650(did, in.uv, duv) * G.sun_dir.w * mix(0.07, 0.01, night);
         albedo = vec3f(0.010, 0.011, 0.013);
+        rough = 0.1;
+        ssr = 0.3;
+      } else if (did >= 48u && did < 60u && kind() == 14u && KIND == 99u) {
+        // The B-2's colour displays and keypad windows (deckb2.wgsl `displayb2`).
+        emit = displayb2(did, in.uv, duv) * G.sun_dir.w * mix(0.06, 0.009, night);
+        albedo = vec3f(0.010, 0.011, 0.012);
         rough = 0.1;
         ssr = 0.3;
       } else if (did >= 40u && did < 48u && kind() == 4u && (KIND == 99u || KIND == 4u)) {

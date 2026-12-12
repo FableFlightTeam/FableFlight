@@ -637,6 +637,10 @@ pub enum Input {
     Speedbrake,
     /// an EFIS range selector's detent (`Plane::nd_range`: 0 ZOOM, 1 10 NM .. 7 640 NM)
     NdRange,
+    /// how far a bomb bay's rotary launcher has turned (rad; `Plane::launcher`)
+    Launcher(u8),
+    /// the weapons' master arm switch (`Plane::master_arm`: 0 safe, 1 armed)
+    MasterArm,
 }
 
 /// How an input is shaped before it moves a piece.

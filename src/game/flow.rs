@@ -13,7 +13,9 @@ impl Game {
     }
 
     pub(crate) fn missiles_refusal(&self) -> &'static str {
-        if self.weapons.has_weapons() {
+        if self.weapons.has_bombs() {
+            t!("game.bombs_are_for_arcade_mode")
+        } else if self.weapons.has_weapons() {
             t!("game.missiles_are_for_arcade_mode")
         } else {
             t!("game.no_missiles_on_this_aircraft")
@@ -63,6 +65,10 @@ impl Game {
         self.gauges = gauges::Gauges::new(&self.plane, self.frame ^ 0x9e37);
         self.weapons.reset(self.spec, &self.model.pieces);
         self.weapon_flash = None;
+        self.nukes.clear();
+        if let Some(bc) = self.bomb_cam.take() {
+            (self.cam_mode, self.head.rear) = bc.back;
+        }
         self.kills.clear();
         self.contrails.clear();
     }

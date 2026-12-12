@@ -289,6 +289,45 @@ static JET: &[List] = &[
     ] },
 ];
 
+/// the B-2: a jet's flow with no flaps and no reversers, the drag rudders its speedbrake.
+static BOMBER: &[List] = &[
+    List { name: "Before start", items: &[
+        i("Crew compartment preparation", "COMPLETE", Is::Hand),
+        i("Ejection seats", "ARMED", Is::Hand),
+        i("Battery", "ON", Is::Master(true)),
+        i("Parking brake", "SET", Is::ParkingBrake(true)),
+        i("Gear handle", "DOWN", Is::GearDown),
+        i("Engine start switches", "OFF", Is::Running(false)),
+    ] },
+    List { name: "Engine start", items: &[
+        i("Engine area", "CLEAR", Is::Hand),
+        i("Engines 1 to 4", "START", Is::Running(true)),
+        i("Engine indications", "STABLE AT IDLE", Is::Hand),
+    ] },
+    List { name: "Before takeoff", items: &[
+        i("Flight controls", "CHECKED", Is::Hand),
+        i("Trim", "TAKEOFF", Is::Hand),
+        i("Speedbrake", "CLOSED", Is::SpeedbrakeIn),
+        i("Landing lights", "ON", Is::Lights(true)),
+        i("Parking brake", "RELEASED", Is::ParkingBrake(false)),
+    ] },
+    List { name: "After takeoff", items: &[
+        i("Landing gear", "UP", Is::GearUp),
+        i("Autopilot", "AS REQUIRED", Is::Hand),
+    ] },
+    List { name: "Landing", items: &[
+        i("Altimeters", "SET", Is::Hand),
+        i("Landing gear", "DOWN", Is::GearDown),
+        i("Speedbrake", "AS REQUIRED", Is::Hand),
+    ] },
+    List { name: "Shutdown", items: &[
+        i("Aircraft", "STOPPED", Is::Stopped),
+        i("Parking brake", "SET", Is::ParkingBrake(true)),
+        i("Engine start switches", "OFF", Is::Running(false)),
+        i("Battery", "OFF", Is::Master(false)),
+    ] },
+];
+
 /// concorde: the flap lever is its nose and visor (up, 5°, 12.5°).
 static SST: &[List] = &[
     List { name: "Before start", items: &[
@@ -446,6 +485,7 @@ pub fn lists(spec: &Spec) -> &'static [List] {
         8 => PISTON_FIXED,
         1 | 9 | 12 | 13 => JET,
         6 => SST,
+        14 => BOMBER,
         2 | 3 | 4 | 7 => FIGHTER,
         _ if body.contains("747") || body.contains("650") => JET,
         _ if spec.is_jet() => FIGHTER,

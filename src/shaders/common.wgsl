@@ -201,6 +201,15 @@ struct Globals {
   // one end (camera-relative) + radius (m); the other end + optical depth.
   ctr: array<vec4f, 48>,
   ctr_n: vec4f,  // x how many
+  // Nuclear detonations (nuke.rs `Detonation::globals`, nuke_cloud and
+  // nuke_ground below), NUKE_ROWS each: burst point (camera-relative) +
+  // shock radius (m); cleared radius, rim width (m), age (s), evaporated
+  // radius (m); column punched through the clouds (radius, top above ground
+  // zero), the shock's ripple (m), its condensation; how far the hole has
+  // drifted with the clouds (camera frame, m); burst height, fireball radius,
+  // fire radius (m), ground glow 0..1.
+  nuke: array<vec4f, 20>,
+  nuke_n: vec4f, // x how many
 };
 @group(0) @binding(0) var<uniform> G: Globals;
 @group(0) @binding(1) var t_trans: texture_2d<f32>;
@@ -1597,6 +1606,435 @@ const EF_MEAN = 0.48;
 // envelope), a broad swell instead of a flat sheet butting into a wall.
 const DECK_SWELL = 650.0;
 const DECK_SWELL_D = 3500.0;
+// ------------------------------------------------------------- nuclear detonations
+// Rows of G.nuke a detonation (nuke.rs G_ROWS).
+const NUKE_ROWS = 5;
+// What a nuclear detonation does to the weather clouds around it (nuke.rs
+// `Detonation::globals`). The thermal pulse burns off the nearest cloud at
+// once; behind the shock, cloud out to ~1.5-2 psi is dried by the
+// compression and heat, and what is left is shoved outward into a denser
+// bank round the hole (mass kept: the sample is taken from where the cloud
+// came from); beyond the hole the passing shock jolts the cloud outward,
+// thins it where the front compresses it and condenses it again for a moment
+// in its negative phase; the fireball and stem punch a column through every
+// layer. The hole drifts on with the clouds and slowly fills in again.
+// pp: planet-centred. Returns where to sample the cloud (planet-centred) and
+// a density multiplier.
+fn nuke_cloud(pp: vec3f) -> vec4f {
+  var p = pp;
+  var m = 1.0;
+  let cnt = min(i32(G.nuke_n.x + 0.5), 4);
+  for (var i = 0; i < cnt; i++) {
+    let a = G.nuke[i * NUKE_ROWS];
+    let b = G.nuke[i * NUKE_ROWS + 1];
+    let c = G.nuke[i * NUKE_ROWS + 2];
+    // Fast scalar early-out: skips 95%+ of weather-cloud samples & retired scars.
+    let rc = b.x;
+    let w = b.y;
+    let rs = a.w;
+    let max_r = max(max(select(0.0, rc + w, rc > 1.0), b.w), max(select(0.0, rs + 700.0, c.z > 1.0), c.x * 1.25));
+    if (max_r <= 1.0) { continue; }
+    let s = G.nuke[i * NUKE_ROWS + 3];
+    let o = a.xyz - G.planet.xyz;
+    let dv = pp - o;
+    let rmax_pad = max_r + length(s.xyz) + 250.0;
+    if (dot(dv, dv) > rmax_pad * rmax_pad) { continue; }
+    let up = normalize(o);
+    // The column of hot gas rising over the burst.
+    let hz = dot(dv, up);
+    if (hz < c.y && c.x > 1.0) {
+      let rh = length(dv - up * hz);
+      m *= smoothstep(c.x * 0.75, c.x * 1.2, rh);
+    }
+    let hc = o + s.xyz;
+    let v = p - hc;
+    let r = max(length(v), 1.0);
+    let dir = v / r;
+    // Burned off by the thermal pulse.
+    if (b.w > 1.0) { m *= smoothstep(b.w * 0.7, b.w, r); }
+    // Dried out behind the shock, the rest shoved out into a bank.
+    if (rc > 1.0) {
+      m *= smoothstep(rc, rc + 0.08 * w, r);
+      let r1 = rc + w;
+      if (r < r1) {
+        // (in units of r1: the cubes stay well inside f32)
+        let u0 = rc / r1;
+        let u = r / r1;
+        let k = 1.0 / max(1.0 - u0 * u0 * u0, 1e-3);
+        let src = pow(max(u * u * u - u0 * u0 * u0, 0.0) * k, 1.0 / 3.0) * r1;
+        p = hc + dir * src;
+        let f = (r - rc) / w;
+        m *= 1.0 + 0.7 * (1.0 - f) * (1.0 - f);
+      }
+    }
+    // The shock running on through the cloud beyond.
+    if (c.z > 1.0 && r < rs + 600.0) {
+      let lam = 250.0 + 0.04 * rs;
+      let x1 = (r - (rs - lam)) / lam;
+      let e1 = exp(-x1 * x1);
+      p -= dir * (c.z * e1);
+      let x2 = (r - (rs - 4.0 * lam)) / (2.0 * lam);
+      m *= (1.0 - 0.45 * c.w * e1) * (1.0 + 1.2 * c.w * exp(-x2 * x2));
+    }
+    if (m <= 0.001) { return vec4f(pp, 0.0); }
+  }
+  return vec4f(p, m);
+}
+
+// Light from the ground a nuclear detonation has set burning (camera-relative
+// P on the ground): cracked molten vitrified crust inside the fireball
+// footprint, and a multi-scale raging firestorm & smoldering ember carpet out
+// to ~10 cal/cm² (`fire_radius`, ~11 km for 1.2 Mt).
+fn nuke_ground(P: vec3f) -> vec3f {
+  var e = vec3f(0.0);
+  let cnt = min(i32(G.nuke_n.x + 0.5), 4);
+  for (var i = 0; i < cnt; i++) {
+    let s = G.nuke[i * NUKE_ROWS + 3];
+    if (s.w <= 1.0) { continue; }
+    let a = G.nuke[i * NUKE_ROWS];
+    let b = G.nuke[i * NUKE_ROWS + 1];
+    let g = G.nuke[i * NUKE_ROWS + 4];
+    let fire_r = g.z;
+    let fb = g.y;
+    let rmax = max(fire_r, fb * 1.35);
+    let dv = P - a.xyz;
+    if (dot(dv, dv) > (rmax + g.x + 400.0) * (rmax + g.x + 400.0)) { continue; }
+    let up = normalize(a.xyz - G.planet.xyz);
+    let gz = a.xyz - up * g.x;
+    let v = P - gz;
+    let hv = v - up * dot(v, up);
+    let rh = length(hv);
+    if (rh > rmax) { continue; }
+    let age = b.z;
+    // Large-scale incommensurate rotated Perlin-Worley (.r) samples with heavy
+    // domain warping — completely eliminates any repeating tile/Worley waffle grid!
+    let n0 = textureSampleLevel(t_noise, s_repeat, hv / 2600.0 + vec3f(f32(i) * 0.31), 0.0);
+    let w0 = (n0.rgb - 0.5) * 520.0;
+    let hw1 = vec3f(
+      (hv.x + w0.x) * 0.602 - (hv.y + w0.y) * 0.798,
+      (hv.x + w0.x) * 0.798 + (hv.y + w0.y) * 0.602,
+      hv.z + w0.z,
+    );
+    let n1 = textureSampleLevel(t_noise, s_repeat, hw1 / 1150.0 + vec3f(0.37, f32(i) * 0.53, 0.11), 0.0);
+    let w1 = (n1.rgb - 0.5) * 180.0;
+    let hw2 = vec3f(
+      (hv.x + w1.x) * 0.857 + (hv.y + w1.y) * 0.515,
+      -(hv.x + w1.x) * 0.515 + (hv.y + w1.y) * 0.857,
+      hv.z + w1.z,
+    );
+    let n2 = textureSampleLevel(t_noise, s_repeat, hw2 / 460.0 + vec3f(0.19, 0.71, f32(i) * 0.29), 0.0);
+    let night_k = night_at(up);
+    // 1. Cracked molten / vitrified crust cooling inside the fireball footprint.
+    if (g.w > 0.008 && rh < fb * 1.28) {
+      let edge_n = (n0.r - 0.5) * 0.42 * fb + (n1.r - 0.5) * 0.18 * fb;
+      let hot = g.w * (1.0 - smoothstep(0.12 * fb, 1.08 * fb + edge_n, rh));
+      // Organic tectonic lava/ember veins using smooth warped Perlin (.r), zero grid dots!
+      let vein0 = pow(smoothstep(0.45, 0.96, 1.0 - abs(n1.r * 2.0 - 1.0)), 1.9);
+      let vein1 = pow(smoothstep(0.48, 0.96, 1.0 - abs(n2.r * 2.0 - 1.0)), 2.2);
+      let pool = smoothstep(0.42, 0.82, n0.r * 0.55 + n1.r * 0.45);
+      let fissure = clamp(vein0 * 0.65 + vein1 * 0.45 * pool + pool * 0.25, 0.0, 1.0);
+      let crust = 0.10 + 1.10 * fissure * (0.45 + 0.70 * n0.r);
+      let tk = mix(vec3f(0.98, 0.12, 0.012), vec3f(1.0, 0.52, 0.13), clamp(hot * (0.50 + 0.65 * fissure), 0.0, 1.0));
+      let core_gain = mix(17.0, 8.0, night_k);
+      e += tk * (core_gain * hot * hot * crust);
+    }
+    // 2. Clustered urban & forest firestorm pockets across the devastation zone
+    //    (macro cluster mask leaves vast blackened charred wastelands between burning
+    //    fire fronts — realistic conflagrations, never uniform orange confetti!).
+    if (fire_r > 1.0 && rh > 0.25 * fb && rh < fire_r) {
+      let fl = textureSampleLevel(t_noise, s_repeat, hw2 / 95.0 + up * (age * 0.55), 0.0);
+      let x = rh / fire_r;
+      let lit = smoothstep(0.8 + 18.0 * x, 14.0 + 60.0 * x, age);
+      let edge = 1.0 - smoothstep(0.76, 1.0, x);
+      // Macro fire-cluster patches (~1.5..2.5 km scale) so ~70% of the wasteland stays
+      // stark blackened charcoal & ash while fierce fires rage in organic pockets & lines!
+      let cluster = smoothstep(0.44 + 0.20 * x, 0.72 + 0.14 * x, n0.r * 0.62 + n1.r * 0.38);
+      let thr = mix(0.55, 0.78, x);
+      let core_f = smoothstep(thr, thr + 0.08, n1.r * 0.45 + n2.r * 0.55) * cluster;
+      let ember = smoothstep(thr - 0.11, thr + 0.04, n1.r * 0.42 + n2.r * 0.58) * cluster * (1.0 - x * 0.60);
+      let flick = 0.55 + 1.05 * fl.r * fl.g;
+      // Tempered for night exposure while staying vividly fiery in daylight!
+      let gain = mix(1.0, 0.36, night_k);
+      e += (vec3f(1.0, 0.40, 0.07) * (3.6 * core_f * flick) + vec3f(0.95, 0.18, 0.02) * (0.65 * ember * (0.7 + 0.6 * fl.r))) * lit * edge * gain;
+    }
+  }
+  return e;
+}
+
+// City lights left on: none where the shock has gone by (out to ~30 km the
+// grid is down and the buildings wrecked or dark).
+fn nuke_lights(P: vec3f) -> f32 {
+  var k = 1.0;
+  let cnt = min(i32(G.nuke_n.x + 0.5), 4);
+  for (var i = 0; i < cnt; i++) {
+    let a = G.nuke[i * NUKE_ROWS];
+    let r = length(P - a.xyz);
+    let rs = min(a.w, 30000.0);
+    k *= smoothstep(rs * 0.97, rs * 1.03 + 200.0, r);
+  }
+  return k;
+}
+
+// Fraction of snow left un-vaporised by the thermal pulse (0 inside burn zone, 1 outside).
+fn nuke_snow_melt(P: vec3f) -> f32 {
+  var k = 1.0;
+  let cnt = min(i32(G.nuke_n.x + 0.5), 4);
+  for (var i = 0; i < cnt; i++) {
+    let s = G.nuke[i * NUKE_ROWS + 3];
+    if (s.w <= 1.0) { continue; }
+    let a = G.nuke[i * NUKE_ROWS];
+    let b = G.nuke[i * NUKE_ROWS + 1];
+    let g = G.nuke[i * NUKE_ROWS + 4];
+    let r_burn = max(g.z, s.w * 2.15);
+    let r = length(P - a.xyz);
+    let therm = smoothstep(0.2, 2.0, b.z);
+    k *= mix(1.0, smoothstep(r_burn * 0.85, r_burn * 1.30, r), therm);
+  }
+  return k;
+}
+
+// Multi-zone physical ground devastation albedo (terrain, roads, 3D photo tiles):
+// Zone 0 (fireball footprint): vitrified obsidian-black & pulverized ash crater floor.
+// Zone 1 (0..R5, > 5 psi): obliterated charcoal-soot & grey rubble wasteland with
+//   stark radial blast-wind scour streaks radiating outward from ground zero.
+// Zone 2 (R5..fire_r): seared, desiccated dead brown-grey & fire-scarred earth.
+// Preserves underlying satellite luma/geography so ruined cities & hills stay recognizable.
+fn nuke_terrain_albedo(P: vec3f, albedo_in: vec3f) -> vec3f {
+  var alb = albedo_in;
+  let cnt = min(i32(G.nuke_n.x + 0.5), 4);
+  for (var i = 0; i < cnt; i++) {
+    let s = G.nuke[i * NUKE_ROWS + 3];
+    let r5 = s.w;
+    if (r5 <= 1.0) { continue; }
+    let a = G.nuke[i * NUKE_ROWS];
+    let b = G.nuke[i * NUKE_ROWS + 1];
+    let g = G.nuke[i * NUKE_ROWS + 4];
+    let r_burn = max(g.z, r5 * 2.15);
+    let rmax = r_burn * 1.32;
+    let dv = P - a.xyz;
+    if (dot(dv, dv) > (rmax + g.x + 400.0) * (rmax + g.x + 400.0)) { continue; }
+    let up = normalize(a.xyz - G.planet.xyz);
+    let gz = a.xyz - up * g.x;
+    let v = P - gz;
+    let hv = v - up * dot(v, up);
+    let r = length(hv);
+    if (r > rmax) { continue; }
+    let fb = max(g.y, 100.0);
+    let shock_k = smoothstep(a.w + 140.0, a.w - 40.0, r);
+    let therm_k = smoothstep(0.25, 2.2, b.z);
+    if (shock_k <= 0.001 && therm_k <= 0.001) { continue; }
+
+    // Smooth rotated domain-warped Perlin-Worley (.r) — zero square tile/Worley waffle!
+    let n0 = textureSampleLevel(t_noise, s_repeat, hv / 2800.0 + vec3f(f32(i) * 0.31), 0.0);
+    let tw = (n0.rgb - 0.5) * 480.0;
+    let hw1 = vec3f(
+      (hv.x + tw.x) * 0.643 - (hv.y + tw.y) * 0.766,
+      (hv.x + tw.x) * 0.766 + (hv.y + tw.y) * 0.643,
+      hv.z + tw.z,
+    );
+    let n1 = textureSampleLevel(t_noise, s_repeat, hw1 / 920.0 + vec3f(0.41, f32(i) * 0.59, 0.19), 0.0);
+    // Stark radial blast-wind scour streaks fanning outward from ground zero!
+    let rdir = hv / max(r, 1.0);
+    let streak_n = textureSampleLevel(t_noise, s_repeat, rdir * 2.8 + rdir * (r * 0.00014) + vec3f(f32(i) * 0.73), 0.0);
+    let scour = smoothstep(0.28, 0.78, streak_n.r * 0.72 + n1.r * 0.28);
+
+    let lum = clamp(luma(alb), 0.015, 0.65);
+    let jitter = (n0.r - 0.5) * 0.28 + (n1.r - 0.5) * 0.14;
+
+    // Outer thermal sear & scorch (out to ~13 km for 1.2 Mt).
+    let sear_u = r / max(r_burn, 200.0) + jitter * 0.85;
+    let sear_k = (1.0 - smoothstep(0.55, 1.18, sear_u)) * therm_k;
+    let dead_earth = mix(vec3f(0.065, 0.052, 0.040), vec3f(0.14, 0.115, 0.088), n0.r) * (0.55 + 1.65 * lum);
+    let soot_patch = vec3f(0.024, 0.021, 0.019) * (0.72 + 0.56 * n1.r);
+    let seared = mix(dead_earth, soot_patch, smoothstep(0.42, 0.74, n0.r * 0.55 + n1.r * 0.45) * 0.68);
+    alb = mix(alb, seared, sear_k * 0.88);
+
+    // Heavy blast obliteration & ash/rubble blanketing (0..R5 ~5.3 km).
+    let oblit_u = r / r5 + jitter * 0.48 - scour * 0.18;
+    let oblit_k = (1.0 - smoothstep(0.52, 1.16, oblit_u)) * shock_k;
+    let ash_grey = vec3f(0.115, 0.105, 0.098) * (0.48 + 1.45 * lum) * (0.75 + 0.50 * n1.r);
+    let char_blk = vec3f(0.018, 0.016, 0.015) * (0.75 + 0.50 * n0.r);
+    let wasteland = mix(char_blk, ash_grey, clamp(0.28 + 0.46 * scour + 0.25 * n0.r, 0.0, 1.0));
+    alb = mix(alb, wasteland, oblit_k * 0.94);
+
+    // Inner fireball vaporization floor & vitrified obsidian/ejecta ring (0..1.4*fb ~1.7 km).
+    let core_u = r / (fb * 1.40) + jitter * 0.35 - scour * 0.12;
+    let core_k = (1.0 - smoothstep(0.30, 1.05, core_u)) * max(shock_k, therm_k * 0.7);
+    let vitrified = mix(vec3f(0.010, 0.009, 0.009), vec3f(0.055, 0.048, 0.042), scour * 0.62 + n1.r * 0.38);
+    alb = mix(alb, vitrified, core_k * 0.95);
+  }
+  return alb;
+}
+
+// Per-tree nuclear blast & thermal destruction result (trees.wgsl):
+// - keep < 0.5: completely vaporised / blown flat off the earth (cull vertex)
+// - strip > 0.5: foliage & leaf cards incinerated/stripped (bare charred snag only)
+// - char_k 0..1: thermal scorching -> jet-black charcoal
+// - tilt: radial blowdown vector in local (east, north) radians (Tunguska pattern!)
+// - scale_h / scale_w: trunk snap & crown stripping scale multipliers
+struct NukeTree {
+  keep: f32,
+  strip: f32,
+  char_k: f32,
+  tilt: vec2f,
+  scale_h: f32,
+  scale_w: f32,
+};
+
+fn nuke_tree(base: vec3f, e: vec3f, n: vec3f, is_imp: bool) -> NukeTree {
+  var out = NukeTree(1.0, 0.0, 0.0, vec2f(0.0), 1.0, 1.0);
+  let cnt = min(i32(G.nuke_n.x + 0.5), 4);
+  for (var i = 0; i < cnt; i++) {
+    let s = G.nuke[i * NUKE_ROWS + 3];
+    let r5 = s.w;
+    if (r5 <= 1.0) { continue; }
+    let a = G.nuke[i * NUKE_ROWS];
+    let b = G.nuke[i * NUKE_ROWS + 1];
+    let g = G.nuke[i * NUKE_ROWS + 4];
+    let r_burn = max(g.z, r5 * 2.15);
+    let rmax = r_burn * 1.25;
+    let dv = base - a.xyz;
+    if (dot(dv, dv) > (rmax + g.x + 400.0) * (rmax + g.x + 400.0)) { continue; }
+    let up = normalize(a.xyz - G.planet.xyz);
+    let gz = a.xyz - up * g.x;
+    let v = base - gz;
+    let hv = v - up * dot(v, up);
+    let r = length(hv);
+    if (r > rmax) { continue; }
+
+    // World-stable per-tree random hash (using small displacement from ground zero!).
+    let cell = floor(hv * 0.25);
+    let h1 = hash3(cell + vec3f(f32(i) * 13.7, 3.1, 7.9));
+    let h2 = hash3(cell * 1.37 + vec3f(19.3, f32(i) * 5.7, 2.3));
+    let shock_k = smoothstep(a.w + 100.0, a.w - 30.0, r);
+    let therm_k = smoothstep(0.25, 2.2, b.z);
+
+    // 1. Total vaporization / obliteration core (0..~3.8 km for 1.2 Mt): NOTHING survives!
+    let vap_r = r5 * select(0.60 + 0.24 * h1, 0.72 + 0.28 * h1, is_imp);
+    if (shock_k > 0.5 && r < vap_r) {
+      out.keep = 0.0;
+      return out;
+    }
+
+    // 2. Heavy blast blowdown & incinerated snag ring (~3.5..7.5 km):
+    //    Tunguska-style radial forest blowdown away from ground zero!
+    let heavy_r = r5 * (1.28 + 0.26 * h2);
+    if (shock_k > 0.05 && r < heavy_r) {
+      let hk = smoothstep(heavy_r, vap_r * 0.92, r) * shock_k;
+      if (is_imp) {
+        // Impostors cannot lie flat horizontally; cull ~75% as blown flat/destroyed
+        // and shrink survivors into thin, short, jet-black burnt snags!
+        if (h2 < 0.78 * hk) {
+          out.keep = 0.0;
+          return out;
+        }
+        out.scale_h = min(out.scale_h, mix(1.0, 0.34 + 0.28 * h1, hk));
+        out.scale_w = min(out.scale_w, mix(1.0, 0.38 + 0.22 * h1, hk));
+      } else {
+        // Close-up 3D trees: strip ALL leaves & topple radially away from ground zero!
+        if (hk > 0.25) { out.strip = 1.0; }
+        let rdir = hv / max(r, 1.0);
+        let rad_en = vec2f(dot(rdir, e), dot(rdir, n));
+        let fall_ang = hk * mix(0.45, 1.48, smoothstep(0.15, 0.85, h2));
+        out.tilt += rad_en * fall_ang;
+        out.scale_h = min(out.scale_h, mix(1.0, 0.42 + 0.48 * h1, hk));
+        out.scale_w = min(out.scale_w, mix(1.0, 0.65 + 0.25 * h1, hk));
+      }
+      out.char_k = max(out.char_k, clamp(0.65 + 0.35 * hk, 0.0, 1.0));
+    }
+
+    // 3. Thermal burn / scorched dead forest (~7..12 km) + outer blast lean.
+    let burn_u = r / max(r_burn, 200.0) + (h1 - 0.5) * 0.22;
+    let ck = (1.0 - smoothstep(0.48, 1.15, burn_u)) * therm_k;
+    out.char_k = max(out.char_k, ck);
+    if (!is_imp && shock_k > 0.05 && r < r5 * 1.75) {
+      let lean_k = smoothstep(r5 * 1.75, r5 * 1.15, r) * shock_k;
+      let rdir = hv / max(r, 1.0);
+      out.tilt += vec2f(dot(rdir, e), dot(rdir, n)) * (lean_k * (0.12 + 0.28 * h2));
+      if (lean_k > 0.5 && h1 < 0.65) { out.strip = 1.0; }
+    }
+  }
+  return out;
+}
+
+// Building collapse check in vertex shader (buildings.wgsl `vs` and `vs_shadow`):
+// Inside fireball footprint (~1.7 km): all buildings obliterated.
+// Inside 5-psi heavy blast zone (~5.3 km): residential/low buildings & street fixtures
+// flattened to pulverized wasteland; only heavy reinforced concrete towers survive as
+// gutted, blackened, windowless shells (matching Hiroshima / Nagasaki / G&D ch. 5).
+fn nuke_building_gone(P: vec3f, height_m: f32, kind: u32, seed: f32) -> bool {
+  let cnt = min(i32(G.nuke_n.x + 0.5), 4);
+  for (var i = 0; i < cnt; i++) {
+    let s = G.nuke[i * NUKE_ROWS + 3];
+    let r5 = s.w;
+    if (r5 <= 1.0) { continue; }
+    let a = G.nuke[i * NUKE_ROWS];
+    let g = G.nuke[i * NUKE_ROWS + 4];
+    let fb = max(g.y, 100.0);
+    let rmax = r5 * 1.35;
+    let dv = P - a.xyz;
+    if (dot(dv, dv) > (rmax + g.x + 300.0) * (rmax + g.x + 300.0)) { continue; }
+    let up = normalize(a.xyz - G.planet.xyz);
+    let gz = a.xyz - up * g.x;
+    let v = P - gz;
+    let r = length(v - up * dot(v, up));
+    if (r > a.w) { continue; }
+    // Fireball vaporization / total crater obliteration: nothing survives.
+    if (r < fb * 1.45) { return true; }
+    // Street lamps, signals & rooftop fixtures snapped inside ~1.25 * R5.
+    if ((kind == 5u || kind == 3u) && r < r5 * (1.15 + 0.20 * seed)) { return true; }
+    // Bridges (kind == 4u) survive outside fireball; residential/low buildings flattened inside R5.
+    if (kind != 4u) {
+      let collapse_r = select(r5 * (0.42 + 0.24 * seed), r5 * (0.84 + 0.24 * seed), height_m < 22.0);
+      if (r < collapse_r) { return true; }
+    }
+  }
+  return false;
+}
+
+// Per-fragment building blast & fire damage (buildings.wgsl):
+// x = char/soot darkening 0..1, y = shattered window glass 0..1, z = gutted interior fire glow.
+fn nuke_building_damage(P: vec3f) -> vec3f {
+  var char_k = 0.0;
+  var shatter = 0.0;
+  var fire_g = 0.0;
+  let cnt = min(i32(G.nuke_n.x + 0.5), 4);
+  for (var i = 0; i < cnt; i++) {
+    let s = G.nuke[i * NUKE_ROWS + 3];
+    let r5 = s.w;
+    if (r5 <= 1.0) { continue; }
+    let a = G.nuke[i * NUKE_ROWS];
+    let b = G.nuke[i * NUKE_ROWS + 1];
+    let g = G.nuke[i * NUKE_ROWS + 4];
+    let r_burn = max(g.z, r5 * 2.25);
+    let rmax = max(r_burn * 1.2, r5 * 2.5);
+    let dv = P - a.xyz;
+    if (dot(dv, dv) > (rmax + g.x + 400.0) * (rmax + g.x + 400.0)) { continue; }
+    let up = normalize(a.xyz - G.planet.xyz);
+    let gz = a.xyz - up * g.x;
+    let v = P - gz;
+    let hv = v - up * dot(v, up);
+    let r = length(hv);
+    if (r > rmax) { continue; }
+    let shock_k = smoothstep(a.w + 100.0, a.w - 30.0, r);
+    let therm_k = smoothstep(0.25, 2.2, b.z);
+    // Windows blown out by blast wave out to ~1.2 psi (~2.2 * R5 ~ 12 km for 1.2 Mt).
+    shatter = max(shatter, smoothstep(r5 * 2.35, r5 * 1.85, r) * shock_k);
+    // Thermal charring & soot blackening.
+    char_k = max(char_k, smoothstep(r_burn * 1.15, r5 * 0.45, r) * max(therm_k * 0.8, shock_k));
+    // Gutted interior fires burning inside surviving shells within fire_r.
+    let fire_r = g.z;
+    if (fire_r > 1.0 && r < fire_r * 0.92) {
+      let n1 = textureSampleLevel(t_noise, s_repeat, v / 42.0 + vec3f(f32(i) * 0.41, 0.13, 0.27), 0.0);
+      let fl = textureSampleLevel(t_noise, s_repeat, v / 14.0 + up * (b.z * 0.9), 0.0);
+      let x = r / fire_r;
+      let lit = smoothstep(2.0 + 20.0 * x, 16.0 + 55.0 * x, b.z);
+      let f = smoothstep(mix(0.46, 0.72, x), mix(0.56, 0.80, x), n1.r * 0.6 + n1.g * 0.4);
+      fire_g += f * lit * (1.0 - x) * (0.45 + 1.1 * fl.r * fl.g) * 3.8;
+    }
+  }
+  return vec3f(char_k, shatter, fire_g);
+}
 // How far the rain deck swells up (m) at sd (m) from a storm tower's envelope:
 // highest against the tower, falling away from it (a fillet, not a
 // flat-topped plateau, which stood round the tower as a pale skirt), and
@@ -1606,6 +2044,12 @@ fn deck_swell(sd: f32, wx: Weather) -> f32 {
   return DECK_SWELL * wx.ns * sx * sx * mix(0.35, 1.5, wx.cell);
 }
 fn cloud_shape_f(pp: vec3f, h: f32, wx: Weather, detail: bool, fine: f32) -> f32 {
+  if (G.nuke_n.x < 0.5) { return cloud_shape_f0(pp, h, wx, detail, fine); }
+  let nk = nuke_cloud(pp);
+  if (nk.w <= 0.0) { return 0.0; }
+  return cloud_shape_f0(nk.xyz, h + length(nk.xyz) - length(pp), wx, detail, fine) * nk.w;
+}
+fn cloud_shape_f0(pp: vec3f, h: f32, wx: Weather, detail: bool, fine: f32) -> f32 {
   // (hs: above the layer's base, for the storms; hb: above this column's base.
   // Under the rain deck the layer reaches down to its scud; elsewhere the
   // ordinary cloud keeps to the base set for it.)
@@ -1793,6 +2237,12 @@ fn cloud_shape(pp: vec3f, h: f32, wx: Weather, detail: bool) -> f32 { return clo
 // pipeline, halving register footprint and boosting GPU occupancy.
 // ow: vec4f(cov, typ, top, cellv).
 fn cloud_shape_plain(pp: vec3f, h: f32, ow: vec4f, detail: bool, fine: f32) -> f32 {
+  if (G.nuke_n.x < 0.5) { return cloud_shape_plain0(pp, h, ow, detail, fine); }
+  let nk = nuke_cloud(pp);
+  if (nk.w <= 0.0) { return 0.0; }
+  return cloud_shape_plain0(nk.xyz, h + length(nk.xyz) - length(pp), ow, detail, fine) * nk.w;
+}
+fn cloud_shape_plain0(pp: vec3f, h: f32, ow: vec4f, detail: bool, fine: f32) -> f32 {
   let hb = h - G.cloud.y;
   if (hb <= 0.0 || ow.x <= 0.02) { return 0.0; }
   let hn = hb / max(G.cloud.z * ow.z, 1.0);
@@ -1879,6 +2329,12 @@ fn storm_tier() -> i32 {
 // for the decoupled storm pass (`clouds.wgsl` `fs_storm`): keeps register
 // footprint small so the GPU runs at high occupancy while rendering full storms.
 fn cloud_shape_storm_only(pp: vec3f, h: f32, ci: u32, cb: f32, detail: bool, fine: f32) -> f32 {
+  if (G.nuke_n.x < 0.5) { return cloud_shape_storm_only0(pp, h, ci, cb, detail, fine); }
+  let nk = nuke_cloud(pp);
+  if (nk.w <= 0.0) { return 0.0; }
+  return cloud_shape_storm_only0(nk.xyz, h + length(nk.xyz) - length(pp), ci, cb, detail, fine) * nk.w;
+}
+fn cloud_shape_storm_only0(pp: vec3f, h: f32, ci: u32, cb: f32, detail: bool, fine: f32) -> f32 {
   let hs = h - G.cloud.y;
   if (hs <= -SHELF_BELOW || h >= G.cloud.w) { return 0.0; }
   let sc = G.storm_cells[2u * ci];
