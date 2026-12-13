@@ -664,6 +664,12 @@ fn kt(x: f64) -> String {
     format!("{:.0} kt", x)
 }
 
+/// Signed, and never "-0" or "+0".
+fn signed(x: f64, unit: &str) -> String {
+    let r = x.round();
+    if r == 0.0 { format!("0 {unit}") } else { format!("{r:+.0} {unit}") }
+}
+
 fn grade_colour(g: Grade) -> egui::Color32 {
     match g {
         Grade::Within => crate::menu::OK,
@@ -826,9 +832,9 @@ pub fn panel(ui: &mut egui::Ui, d: &Debrief, plan: &ApproachPlan) -> Option<Act>
                 facts.push(t!("debrief.m_path", dots = format!("{:.1}", pd.abs()), side = if pd > 0.0 { tr("debrief.above") } else { tr("debrief.below") }));
             }
             if let Some(m) = p.floor_margin_ft {
-                facts.push(t!("debrief.m_floor", ft = format!("{:+.0} ft", m)));
+                facts.push(t!("debrief.m_floor", ft = signed(m, "ft")));
             }
-            facts.push(t!("debrief.m_speed", kt = format!("{:+.0} kt", p.speed_dev_kt)));
+            facts.push(t!("debrief.m_speed", kt = signed(p.speed_dev_kt, "kt")));
             label(ui, facts.join(" · "), menu::caption(), menu::DIM);
             for c in &p.crossings {
                 let rule = match (c.floor_ft, c.ceiling_ft) {
