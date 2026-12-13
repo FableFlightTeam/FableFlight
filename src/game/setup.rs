@@ -5,7 +5,7 @@ use crate::*;
 impl Game {
     pub(crate) fn new(window: Arc<Window>, args: &Args) -> anyhow::Result<Self> {
         let (prefs, fresh) = settings::Settings::load_new();
-        if fresh && !std::env::args().any(|a| a == "--headless" || a == "--shot" || a == "--record" || a == "--bench") {
+        if fresh && !std::env::args().any(|a| a == "--headless" || a == "--shot" || a == "--record" || a == "--bench" || a == "--approach-video") {
             prefs.save();
         }
         // Saved graphics settings; the command line overrides them for this run.

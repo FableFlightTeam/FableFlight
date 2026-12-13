@@ -232,6 +232,10 @@ pub struct Job {
     /// Seconds of the procedure flown before the video starts.
     #[serde(default)]
     pub start_secs: f64,
+    /// The video starts at the final approach fix (in place of `start_secs`):
+    /// the whole approach at a few seconds a frame is hours of rendering.
+    #[serde(default)]
+    pub from_faf: bool,
     /// Local hour; noon by default.
     #[serde(default)]
     pub hour: Option<f64>,
@@ -279,7 +283,9 @@ impl Job {
         if let Some(m) = self.minimums_ft {
             push("--minimums", fmt_num(m));
         }
-        if self.start_secs > 0.0 {
+        if self.from_faf {
+            push("--approach-skip", "final".into());
+        } else if self.start_secs > 0.0 {
             push("--approach-skip", fmt_num(self.start_secs));
         }
         if let Some(h) = self.hour {
@@ -524,14 +530,14 @@ pub fn title_alpha(t: f64) -> f32 {
 
 /// The pilot's look towards the runway on final: the runway's bearing off the
 /// nose (deg, right +) and its distance (NM) give the head's turn (rad), none
-/// beyond 8 NM, all of it (up to 25 deg either way) from 4 NM in.
+/// beyond 6 NM, all of it (up to 15 deg either way: a crab angle) from 2 NM in.
 pub fn runway_look(off_nose_deg: f64, dist_nm: f64) -> f64 {
-    let w = ((8.0 - dist_nm) / 4.0).clamp(0.0, 1.0);
+    let w = ((6.0 - dist_nm) / 4.0).clamp(0.0, 1.0);
     let off = (off_nose_deg + 180.0).rem_euclid(360.0) - 180.0;
     if off.abs() > 60.0 {
         return 0.0;
     }
-    (off.clamp(-25.0, 25.0) * w).to_radians()
+    (off.clamp(-15.0, 15.0) * w).to_radians()
 }
 
 /// The seat view's head a little down from straight ahead (rad, + down): the
@@ -629,22 +635,27 @@ pub struct Heard {
     /// When it was said (s of video) and for how long.
     pub t: f64,
     pub secs: f64,
-    /// Speech energy while it is said over the second before it.
-    pub ratio: f64,
+    /// The sound's energy while it is said over its usual energy with no
+    /// narration (the median of the half-seconds clear of every line): well
+    /// above 1 when the voice is in the mix. None with no such stretch to
+    /// compare with (narration from end to end).
+    pub ratio: Option<f64>,
     pub text: String,
 }
 
-/// Looks for each narration in the sound: the speech energy while it plays
-/// against the half second before it (or after it, when another was playing).
+/// Looks for each narration in the sound: the energy while it plays (its
+/// first three seconds) against the sound's usual energy where nothing is said.
 pub fn check_narration(x: &[f32], rate: u32, said: &[(f64, f64, String)]) -> Vec<Heard> {
+    let len = x.len() as f64 / rate.max(1) as f64;
+    let clear = |a: f64| said.iter().all(|(t, secs, _)| a + 0.5 <= t - 0.1 || a >= t + secs + 0.2);
+    let mut quiet: Vec<f64> = (0..).map(|k| k as f64 * 0.25).take_while(|a| a + 0.5 <= len).filter(|a| clear(*a)).map(|a| speech_energy(x, rate, a, a + 0.5)).collect();
+    quiet.sort_by(f64::total_cmp);
+    let base = quiet.get(quiet.len() / 2).copied();
     said.iter()
-        .enumerate()
-        .map(|(i, (t, secs, text))| {
+        .map(|(t, secs, text)| {
             let during = speech_energy(x, rate, t + 0.05, t + secs.min(3.0));
-            let prev_end = if i > 0 { said[i - 1].0 + said[i - 1].1 } else { f64::NEG_INFINITY };
-            let next = said.get(i + 1).map_or(f64::INFINITY, |n| n.0);
-            let quiet = if *t >= 0.6 && *t - 0.6 >= prev_end { speech_energy(x, rate, t - 0.6, t - 0.1) } else { speech_energy(x, rate, t + secs + 0.1, (t + secs + 0.6).min(next)) };
-            Heard { t: *t, secs: *secs, ratio: if quiet > 1e-9 { during / quiet } else if during > 1e-6 { 99.0 } else { 0.0 }, text: text.clone() }
+            let ratio = base.map(|q| if q > 1e-9 { (during / q).min(99.0) } else if during > 1e-6 { 99.0 } else { 0.0 });
+            Heard { t: *t, secs: *secs, ratio, text: text.clone() }
         })
         .collect()
 }
@@ -828,7 +839,9 @@ pub fn mux_args(m: &MuxIn, out: &Path) -> Vec<String> {
     if subs.is_some() {
         a.extend(["-c:s", "mov_text", "-metadata:s:s:0", "language=eng"].map(String::from));
     }
-    a.extend(["-movflags", "+faststart", "-shortest"].map(String::from));
+    // (no -shortest: the sound is exactly as long as the picture, and ffmpeg
+    // counts the subtitle track too, which ends with the last caption)
+    a.extend(["-movflags", "+faststart"].map(String::from));
     a.push(s(out));
     a
 }
@@ -896,6 +909,8 @@ pub struct Summary {
 /// One line of progress.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Progress {
+    /// "loading" (the flight starting), "scenery" (waiting for the first
+    /// frame's tiles), "render" (frames being kept)
     pub stage: String,
     pub frame: u64,
     /// Frames in all, when known (a `max_seconds` job).
@@ -1199,11 +1214,16 @@ impl crate::Game {
                 let thr = crate::geo::lla_to_pos(la.to_radians(), lo.to_radians(), crate::geo::pos_to_lla(self.plane.pos).2);
                 let rel = self.plane.rot.inverse() * (thr - self.plane.pos);
                 let off = rel.x.atan2(-rel.z).to_degrees();
-                want = runway_look(off, (thr - self.plane.pos).length() / 1852.0);
+                let nm = (thr - self.plane.pos).length() / 1852.0;
+                want = runway_look(off, nm);
+                if v.frame % 60 == 0 && dt > 0.0 {
+                    log::info!("video frame {}: runway {off:.1} deg off the nose, {nm:.2} NM, head {:.1} deg", v.frame, v.look.to_degrees());
+                }
             }
         }
         let v = self.video.as_mut().expect("video");
-        v.look += (want - v.look) * (1.0 - (-dt * 0.6).exp());
+        // (slowly: a head that chases every wobble of the nose looks like a camera operator's)
+        v.look += (want - v.look) * (1.0 - (-dt * 0.35).exp());
         v.shot = shot;
         let (sy, sp) = if sway { head_sway(t) } else { (0.0, 0.0) };
         let look = v.look;
@@ -1235,6 +1255,12 @@ impl crate::Game {
         let now = v.started.elapsed().as_secs_f64();
         match v.stage {
             Stage::Waiting => {
+                // (said while it loads too: a caller can cancel, and a run whose caller has gone stops)
+                if v.last_progress.elapsed().as_secs_f64() > 2.0 {
+                    v.last_progress = std::time::Instant::now();
+                    let stage = if ready { "scenery" } else { "loading" };
+                    say_progress(&Progress { stage: stage.into(), frames: v.opts.max_seconds.map(|s| (s * v.opts.fps as f64).round() as u64), ..Default::default() });
+                }
                 if failed_start && now > 3.0 {
                     v.error = Some(if self.status.is_empty() { "the approach could not be started".into() } else { self.status.clone() });
                     v.stage = Stage::Done;
@@ -1600,6 +1626,8 @@ pub struct Panel {
     /// an index of `SIZES`
     pub size: usize,
     pub fps: u32,
+    /// from the final approach fix, else the whole approach
+    pub from_faf: bool,
     pub view: View,
     pub overlays: Overlays,
     pub running: Option<Running>,
@@ -1608,7 +1636,7 @@ pub struct Panel {
 
 impl Default for Panel {
     fn default() -> Panel {
-        Panel { open: false, size: 1, fps: 30, view: View::Cockpit, overlays: Overlays::training(), running: None, last: None }
+        Panel { open: false, size: 1, fps: 30, from_faf: true, view: View::Cockpit, overlays: Overlays::training(), running: None, last: None }
     }
 }
 
@@ -1699,7 +1727,7 @@ impl crate::Game {
             _ => Ending::Land,
         };
         let weather = weather.map(|w| if w.eq_ignore_ascii_case("storms") { "storm".to_string() } else { w.to_ascii_lowercase() });
-        let job = Job { airport: setup.airport, approach: setup.approach, transition: setup.transition, aircraft, ending, minimums_ft: setup.minimums_ft, start_secs: 0.0, hour: setup.hour, weather, offline: self.src.fetch.offline, lang: Some(crate::i18n::lang().code().to_string()), video };
+        let job = Job { airport: setup.airport, approach: setup.approach, transition: setup.transition, aircraft, ending, minimums_ft: setup.minimums_ft, start_secs: 0.0, from_faf: p.from_faf, hour: setup.hour, weather, offline: self.src.fetch.offline, lang: Some(crate::i18n::lang().code().to_string()), video };
         Some((job, hand))
     }
 
@@ -1744,6 +1772,11 @@ impl crate::Game {
                     for r in RATES {
                         menu::seg(ui, &mut pnl.fps, r, &format!("{r}"));
                     }
+                });
+                menu::heading(ui, tr("video.start_from"));
+                menu::segments(ui, |ui| {
+                    menu::seg(ui, &mut pnl.from_faf, true, tr("video.from_faf"));
+                    menu::seg(ui, &mut pnl.from_faf, false, tr("video.from_start"));
                 });
                 menu::heading(ui, tr("video.view"));
                 menu::segments(ui, |ui| {
@@ -1839,7 +1872,7 @@ mod tests {
     fn job() -> Job {
         let mut v = Opts::new(PathBuf::from("/tmp/out dir/KSFO I28R.mp4"));
         v.max_seconds = Some(12.0);
-        Job { airport: "KSFO".into(), approach: "I28R".into(), transition: Some("ARCHI".into()), aircraft: "c172".into(), ending: Ending::Surprise(7), minimums_ft: Some(213.0), start_secs: 1150.0, hour: Some(9.5), weather: Some("Hazy".into()), offline: true, lang: Some("en".into()), video: v }
+        Job { airport: "KSFO".into(), approach: "I28R".into(), transition: Some("ARCHI".into()), aircraft: "c172".into(), ending: Ending::Surprise(7), minimums_ft: Some(213.0), start_secs: 1150.0, from_faf: false, hour: Some(9.5), weather: Some("Hazy".into()), offline: true, lang: Some("en".into()), video: v }
     }
 
     #[test]
@@ -1866,6 +1899,11 @@ mod tests {
         assert_eq!(back, j);
         let missed = Job { ending: Ending::Missed, ..j.clone() };
         assert!(missed.args().contains(&"--missed".to_string()));
+        // from the final approach fix: an infinite skip the trainer stops at the fix.
+        let faf = Job { from_faf: true, ..j.clone() };
+        let fa = faf.args();
+        assert!(fa.windows(2).any(|w| w[0] == "--approach-skip" && w[1] == "final") && !fa.iter().any(|x| x == "1150"));
+        assert!(crate::cli::parse_args_from(&fa).unwrap().fly_approach.unwrap().skip_secs.is_infinite());
         // a job from step 7's JSON with only what it must say.
         let min: Job = serde_json::from_str(r#"{"airport":"KSFO","approach":"I28R","aircraft":"747","ending":"land","out":"a.mp4","width":1280,"height":720,"fps":30,"view":"cuts"}"#).unwrap();
         assert_eq!((min.video.quality.as_str(), min.video.overlays, min.video.tile_timeout_s, min.video.view), ("ultra", Overlays::training(), TILE_TIMEOUT_S, View::Cuts));
@@ -1968,8 +2006,10 @@ mod tests {
         assert_eq!((m.len(), rate), (x.len(), RATE));
         assert!((m[1000] - x[1000][0]).abs() < 1e-3);
         let h = check_narration(&m, rate, &[(2.0, 1.5, "a".into()), (4.2, 0.5, "silence".into())]);
-        assert!(h[0].ratio > 3.0, "{h:?}");
-        assert!(h[1].ratio < 1.5, "{h:?}");
+        assert!(h[0].ratio.unwrap() > 3.0, "{h:?}");
+        assert!(h[1].ratio.unwrap() < 1.5, "{h:?}");
+        // narration from end to end: nothing to compare with.
+        assert_eq!(check_narration(&m, rate, &[(0.0, 5.0, "all".into())])[0].ratio, None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2020,9 +2060,9 @@ mod tests {
         assert_eq!(shot_at(View::Cuts, 92.0, &ch), View::Chase);
         assert_eq!((title_alpha(0.0), title_alpha(TITLE_S + 0.5), title_alpha(TITLE_S + 2.0)), (1.0, 0.5, 0.0));
         assert_eq!(runway_look(10.0, 12.0), 0.0);
-        assert!((runway_look(10.0, 3.0) - 10f64.to_radians()).abs() < 1e-12);
-        assert!((runway_look(-40.0, 2.0) + 25f64.to_radians()).abs() < 1e-12);
-        assert!((runway_look(350.0, 6.0) + 5f64.to_radians()).abs() < 1e-12);
+        assert!((runway_look(10.0, 2.0) - 10f64.to_radians()).abs() < 1e-12);
+        assert!((runway_look(-40.0, 1.0) + 15f64.to_radians()).abs() < 1e-12);
+        assert!((runway_look(350.0, 4.0) + 5f64.to_radians()).abs() < 1e-12);
         assert_eq!(runway_look(120.0, 2.0), 0.0);
         let (y, p) = head_sway(12.3);
         assert!(y.abs() < 0.013 && p.abs() < 0.007 && head_sway(12.3) == (y, p));
@@ -2045,6 +2085,8 @@ mod tests {
         let fi = m.iter().position(|x| x == "ffmetadata").unwrap();
         assert_eq!((m[fi - 1].as_str(), m[fi + 1].as_str(), m[fi + 2].as_str()), ("-f", "-i", "/t/m.txt"));
         assert_eq!(m.last().unwrap(), "/o/K S.mp4");
+        // the video not cut short where the captions end
+        assert!(!m.iter().any(|x| x == "-shortest"));
         // from images, with no sound: encoded here, chapters still.
         let m = mux_args(&MuxIn { video: Path::new("f%06d.jpg"), audio: None, subs: None, meta: Path::new("m.txt"), images: Some(24), enc: Encoder::X264, size: (1280, 720) }, Path::new("o.mp4"));
         assert!(has(&m, "-framerate", "24") && has(&m, "-map_chapters", "1") && has(&m, "-crf", "18") && !m.contains(&"aac".to_string()));
