@@ -53,6 +53,11 @@ const KT: f64 = 1852.0 / 3600.0;
 const G: f64 = 9.80665;
 /// The bank the guidance plans its turns and holds for: inside the 20° the autopilot banks to in GPS mode.
 const BANK_PLAN: f64 = 18.0;
+/// A missed approach ending on a heading or course flown until ATC vectors (VM, FM) is
+/// taken as flown once this long on it at the missed approach altitude (s), or
+/// [`MISSED_OPEN_MAX_S`] on it whatever the altitude: the trainer's, not a published figure.
+pub const MISSED_OPEN_S: f64 = 60.0;
+pub const MISSED_OPEN_MAX_S: f64 = 180.0;
 /// Without minimums from the pilot: this far above the threshold (ft). Not a published minimum.
 pub const TRAINER_DEFAULT_FT: f64 = 200.0;
 
@@ -409,6 +414,9 @@ pub enum Event {
     HoldEntered { fix: String, entry: Entry },
     /// A circuit of the hold flown, back at its fix.
     HoldCircuit { fix: String, n: u32 },
+    /// A missed approach with no hold flown to its end: its last leg done (a heading or
+    /// course to fly until vectored: [`MISSED_OPEN_S`] on it at the missed approach altitude).
+    MissedComplete,
     Flare { height_ft: f64 },
     /// From the game's runway threshold along its centreline, and off it (right +), metres.
     Touchdown { sink_fpm: f64, ias_kt: f64, from_threshold_m: f64, off_centreline_m: f64 },
@@ -743,6 +751,10 @@ pub struct Flyer {
     ga_alt: f64,
     missed_ft: f64,
     missed_reached: bool,
+    /// the missed approach (one with no hold) flown to its end
+    missed_done: bool,
+    /// when the active leg was taken up (s)
+    leg_since: f64,
     flare: bool,
     /// the centreline's offset, integrated (m s)
     land_i: f64,
@@ -845,6 +857,8 @@ impl Flyer {
             ga_alt: 0.0,
             missed_ft,
             missed_reached: false,
+            missed_done: false,
+            leg_since: 0.0,
             flare: false,
             land_i: 0.0,
             flare_power: (0.0, 0.0),
@@ -964,6 +978,14 @@ impl Flyer {
 
     pub fn phase(&self) -> Phase {
         self.phase
+    }
+
+    /// Whether the flight has come to its end: stopped on the runway, once round the
+    /// missed approach's hold, or (a missed approach with no hold) its last leg flown.
+    pub fn flown_to_end(&self) -> bool {
+        let ga = self.events.iter().position(|e| matches!(e.event, Event::GoAround { .. }));
+        let held = ga.is_some_and(|g| self.events[g..].iter().any(|e| matches!(e.event, Event::HoldCircuit { n, .. } if n >= 1)));
+        self.phase == Phase::Done || held || self.missed_done
     }
 
     /// Whether the minimums have been reached (they can no longer be changed).
@@ -1244,6 +1266,20 @@ impl Flyer {
         if matches!(self.phase, Phase::Missed) && matches!(self.tracks[self.leg].ends, Ends::Never) && matches!(self.tracks[self.leg].steer, Steer::Hold(_)) {
             self.phase = Phase::Holding;
         }
+        // the last leg a heading or course until vectored: once settled on it.
+        let open = self.leg + 1 >= self.tracks.len() && self.tracks[self.leg].ends == Ends::Never && !matches!(self.tracks[self.leg].steer, Steer::Hold(_));
+        let on = self.t - self.leg_since;
+        if open && (on >= MISSED_OPEN_S && self.missed_reached || on >= MISSED_OPEN_MAX_S) {
+            self.missed_end();
+        }
+    }
+
+    /// The last leg of a missed approach flown (after a go-around): the end of the procedure, once.
+    fn missed_end(&mut self) {
+        if !self.missed_done && matches!(self.phase, Phase::GoAround | Phase::Missed) && self.plan.legs[self.leg].segment == Segment::Missed {
+            self.missed_done = true;
+            self.log(Event::MissedComplete);
+        }
     }
 
     /// Why a go-around is flown, the surprise's "not in sight" in place of the minimums or the missed approach point.
@@ -1471,6 +1507,7 @@ impl Flyer {
 
     fn activate(&mut self, k: usize, s: &State, pos: DVec2) {
         self.leg = k;
+        self.leg_since = self.t;
         self.leg_origin = pos;
         self.commit = None;
         self.follow = None;
@@ -1610,6 +1647,7 @@ impl Flyer {
                 }
             }
             if k + 1 >= self.tracks.len() {
+                self.missed_end();
                 break;
             }
             // a fly-by fix is left before it is reached: the floor of the way to it holds until the turn is half done.
@@ -2266,7 +2304,7 @@ pub struct Session {
     /// The debrief, once the flight has ended; and whether it opens by itself then.
     pub debrief: Option<crate::approachdebrief::Debrief>,
     pub debrief_auto: bool,
-    /// The flight has ended (landed and stopped, the missed approach's hold flown round, or left): its debrief is final.
+    /// The flight has ended (landed and stopped, the missed approach flown to its end or round its hold, or left): its debrief is final.
     pub ended: bool,
     /// the pilot flying: when the flyer next follows (s of physics)
     follow_due: f64,
@@ -2629,7 +2667,7 @@ pub(crate) mod tests {
             }
             // landed and stopped, or round the missed approach's hold (twice, the autopilot; once, the student)
             let rounds = if fl.hand { 1 } else { 2 };
-            let finished = fl.phase == Phase::Done || fl.phase == Phase::Holding && fl.hold.as_ref().is_some_and(|h| h.circuits >= rounds);
+            let finished = fl.phase == Phase::Done || fl.phase == Phase::Holding && fl.hold.as_ref().is_some_and(|h| h.circuits >= rounds) || fl.missed_done;
             if finished && done_t.is_none() {
                 done_t = Some(fl.t);
             }

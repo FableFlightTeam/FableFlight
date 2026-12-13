@@ -1031,6 +1031,8 @@ pub enum Id {
     HoldEntered(usize),
     /// Once round the hold of this leg.
     HoldCircuit(usize),
+    /// A missed approach with no hold, flown to its end.
+    MissedComplete,
     Touchdown,
     Stopped,
     Handover,
@@ -1606,6 +1608,7 @@ impl Coach {
                         self.raise(Callout::new(Id::HoldCircuit(i), Msg::new("coach.hold_circuit").arg("fix", ident(fix)), Priority::Info, t, 30.0).why(Msg::new(why)));
                     }
                 }
+                Event::MissedComplete => self.raise(Callout::new(Id::MissedComplete, Msg::new("coach.missed_done"), Priority::Normal, t, 30.0).why(Msg::new("coach.missed_done_why"))),
                 Event::Flare { .. } => {}
                 Event::Touchdown { sink_fpm, from_threshold_m, off_centreline_m, .. } => {
                     self.chapter(t, "coach.ch_touchdown");

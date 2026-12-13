@@ -139,7 +139,8 @@ The bridge finds `fablegame` beside itself, or at `FABLEFLIGHT_GAME`.
 airport's code or name, and optionally the runway or approach: `"Monterey"`,
 `"KSFO 28R"`, `"San Francisco, runway 28R"`, `"KMRY RNAV 28L"`, `"ILS 28R at
 SFO"`, `"KSFO I28R"`), and optionally `aircraft`, `transition` (or `"none"`),
-`ending` (`land`, `missed`, `surprise`) and `surprise_seed`, `minimums_ft`,
+`ending` (`land`; `missed`: the published missed approach flown to its end,
+once round its hold where it has one; `surprise`) and `surprise_seed`, `minimums_ft`,
 `start` (`faf`, `start` or seconds), `hour`, `weather`, `size` (`720p`,
 `1080p`, `4k`, `WxH`), `fps`, `overlays` (`default`, `clean` or a list of
 `coach`, `gates`, `profile`, `plate`, `notice`), `view` (`cockpit`, `chase`,
