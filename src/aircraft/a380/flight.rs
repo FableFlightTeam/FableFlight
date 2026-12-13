@@ -2,8 +2,12 @@
 //! engines, aerodynamics, limits and handling, tuned against published
 //! performance. The tests `performance_is_an_a380`, `an_a380_stands_on_its_gear`,
 //! `an_a380_takes_off_and_climbs`, `an_a380_approaches_and_lands`,
+//! `an_a380_breaks_its_gear_landing_hard`,
 //! `an_a380_cannot_overstress_in_normal_law` and `an_a380_is_protected` in
-//! plane.rs and `handling_of_an_a380*` in plane/modes.rs check it (`cargo test a380`). Geometry (contacts, gear, eye, tail
+//! plane.rs and `handling_of_an_a380*` in plane/modes.rs check it (`cargo test a380`);
+//! `an_a380_lands_braking_from_touchdown` and
+//! `an_a380_stays_on_its_nose_wheel_until_rotated` hold the targets the two
+//! known problems below still miss (`cargo test a380 -- --ignored`). Geometry (contacts, gear, eye, tail
 //! break points) comes from `dims`, which lists the airframe's sources.
 //!
 //! Tags: [pub] published by Airbus or the authorities, [der] derived from a
@@ -215,6 +219,8 @@
 //! | Landing, + inboard reversers | same | shorter | 535 + 580 = 1,115 m |
 //! | The game's final | 448 t, CONF FULL, 3° hands off | above VLS (147 kt here) | 150 kt, alpha 5.3°, throttle 0.54 |
 //! | Handling (modes.rs) | M0.85 FL350; 150 kt CONF FULL | MIL-F-8785C Level 1, class III | short period and phugoid without overshoot (the law's), Dutch roll 2.9 / 3.7 s at ζ 0.43 / 0.41 |
+//! | Take-off roll, hands off (`an_a380_stays_on_its_nose_wheel_until_rotated`, NOT MET) | 350 / 448 / 575 t, CONF 1+F, 2, 3, TOGA, the trim `spawn_ground` sets | nose wheel loaded to VR + 15 kt; ~3°/s pulled at VR | nose wheel under 10% of its static load from 117 / 129 / 141 kt (1+F, VR 128 / 145 / 164), 110 / 119 / 128 kt (2, VR 123 / 139 / 158), 98 / 105 / 115 kt (3, VR 119 / 134 / 152); it rotates and lifts off by itself (CONF 3 at 575 t: off at 143 kt, before VR); pulled at VR, 8-10°/s |
+//! | Landing, full brakes from main-gear touch-down (`an_a380_lands_braking_from_touchdown`, NOT MET) | 394 / 448 t, CONF FULL, VLS to VLS + 8, touching down at 0.7-1.8 m/s, stick 0 to -0.2 | gear whole, the nose wheel well under its leg's 3.8 m/s | the nose wheel closes at about 1 m/s per degree of pitch at touch-down: 1.5-1.9 m/s from 1.5-2.4°, 3.0-3.7 from 3.0-3.4° (whole), 3.4-3.8 from 4.8° at 394 t (whole only up to stick -0.1), 3.9-5.5 from 4.2-5.7° at 448 t (nose gear torn off); brakes held until the nose wheel is down, 3.9 m/s from 5.7° at 448 t (still torn off) |
 //! | `--fly-check a380` | 448 t; CONF 1 take-off, rotating at 133 kt to 10° | (generic check) | off after 1,672 m at 168 kt, 76 m up 20 s later |
 //! | `--fly-check`, power off | 448 t, 1,500 m, slowing to the stall | (normal law: α-prot) | "stalls" at 168 KIAS, 11.2°: the law's α protection holding it, as the A350's (166 kt, 10.7°) |
 //! | `--fly-check`, TOGA held level | 448 t, 1,500 m | the high-speed protection | 353 KIAS at most (VMO 340 + 13), intact |
@@ -238,22 +244,77 @@
 //! - Fly-by-wire: the shared normal law (`LAW`), with the A350's α-prot,
 //!   α-max and high-speed protection margins, not A380 figures; no α-floor
 //!   and no autothrust. The strips model plain flaps: the Fowler flaps are
-//!   an effective 57 degrees on 30% of the chord, and the lift they add, and
-//!   the lift the spoilers dump, sit on the strips' quarter chords, far
-//!   forward on the deep inboard wing, where the real flaps' lift acts well
-//!   aft. So flaps pitch it nose up rather than down: on the take-off roll
-//!   at MTOW in CONF 2, trimmed as the checklist has it (`spawn_ground`),
-//!   the nose leg carries a sixth of its static load by 100 kt and none
-//!   from about 140 kt, and hands off it rotates by itself from about 145 kt
-//!   (VR 158).
-//! - Landing: it touches down on its body gear, which stands 3.4 m behind
-//!   the CG, and the nose comes down hard. At MLW (394 t) it lands whole
-//!   with the brakes on from the touch-down (nose wheel closing at about 3.3
-//!   m/s against the leg's 3.8); at its 448 t reference mass, with the brakes
-//!   on from the moment the mains touch, the nose leg breaks (closing at
-//!   some 6 m/s); with the brakes held off until the nose wheel is down (as
-//!   a pilot, or the autobrake's delay, would) it comes down at about 3.3 m/s
-//!   and holds. A forward push after touch-down makes it worse.
+//!   an effective 57 degrees on 30% of the chord. Two known problems
+//!   follow from the strips, and neither can be fixed with this aircraft's
+//!   data alone (each needs a change to the shared aero in aero.rs; the two
+//!   ignored tests named at the top hold the targets):
+//!   - It rotates itself on the take-off roll. The strips put a flap's lift
+//!     where a plain flap's acts (`aero::flap_cm`: 0.155 of the chord behind
+//!     the quarter chord for this 30% flap, half the chord at most for any),
+//!     which on the A380's deep inboard wing (16 m of chord where the
+//!     flaps start, the MAC 12.3 m) is 32% MAC, 0.6 m ahead of the CG, where
+//!     the A350, A320 and 747 rigs' flaps add theirs at 40-48% MAC, behind
+//!     theirs. With the downwash the flaps' lift sends to the tail, CONF 2
+//!     pitches it up by ΔCm +0.10 at a given angle of attack (the A350's
+//!     CONF 2 +0.02). Rolling at the angle the gear holds it at, trimmed as
+//!     `spawn_ground` trims every rigged aircraft (1 g clean at 1.25 times
+//!     `approach`'s 150 kt, at 448 t: the stabiliser 0.435 of its nose-up
+//!     travel), the strips' Cm is +0.23 out of ground effect and +0.26 in
+//!     it (+0.12 of it its static stability, trimmed for 8° and rolling at
+//!     0.3°, +0.10 the flaps), and the nose wheel goes light 25-40 kt before
+//!     VR (table). A Fowler flap's lift acts well aft, about the middle of
+//!     its extended chord (some 60% of the wing's chord) [est]: there the
+//!     same lift would act 1.8 m behind the CG and CONF 2's ΔCm would be
+//!     about +0.01, the A350's. (The A380 sets its take-off trim from the
+//!     CG by itself [Airbus Safety First, "Incorrect pitch trim setting at
+//!     take-off",
+//!     https://safetyfirst.airbus.com/app/themes/mh_newsdesk/documents/archives/incorrect-pitch-trim-setting-at-takeoff.pdf ];
+//!     the game has no such setting.) No flap chord or travel moves the
+//!     strips' flap lift far enough aft (a 10% flap would put it 0.8 m
+//!     further back for 1.7 times the travel),
+//!     and the CG (AC: 37.8-41% MAC at MRW), the downwash share and the
+//!     fuselage's moment would each have to leave what the references say
+//!     to hide it. Needed in aero.rs: a rig field for where a slotted or
+//!     Fowler flap's lift acts (as a fraction of the chord, past the
+//!     quarter-chord-to-mid-chord range `flap_cm` allows), or a
+//!     configuration-aware take-off trim in `spawn_ground` (in trim at about
+//!     V2 + 10 kt in the take-off flap setting, as an Airbus's CG-based
+//!     trim is). The strips' ground effect also raises the downwash at the
+//!     tail with the wing's lift (+0.03 in Cm here), where the ground
+//!     really reduces it. The A350 shows the same at a smaller scale: hands
+//!     off at MTOW, its nose wheel is light by VR and it rotates itself
+//!     some 10-20 kt past it.
+//!   - Landing, the nose gear breaks if the brakes go on as the mains
+//!     touch. It touches down on its body gear, 3.4 m behind the CG, and
+//!     the ground spoilers dump the lift: the strips take the lift a
+//!     spoiler spoils off at each strip's quarter chord (75% of it, at full
+//!     travel), which on this deep inboard wing is 3.3 m ahead of the CG
+//!     (ΔCm -0.16 in CONF FULL), so the dump pitches it nose down, and the
+//!     weight it puts on the body gear pitches it down again; the brakes,
+//!     at the CG's 5.6 m height, add to it. A real spoiler, hinged at the
+//!     rear spar, spoils mostly the lift behind it, well aft of the quarter
+//!     chord.
+//!     Measured (table): the nose wheel meets the runway at about 1 m/s
+//!     for each degree of pitch at touch-down, so a landing at the 448 t
+//!     reference mass flared to 4-6° breaks the nose leg (3.9-5.5 m/s
+//!     against its 3.8), with the brakes held until the nose wheel is down
+//!     too (3.9 m/s); at MLW from 4.8° it is whole with the stick let go
+//!     (3.4-3.7 m/s) and breaks with a push of -0.2. With the spoilers'
+//!     aerodynamic effect taken out (a trial, not kept) the 448 t landing
+//!     from 5.7° closes at 3.1 m/s instead of 5.1. The A350 does the same
+//!     at the same pitch (5.1 m/s from 5.6°, 4.3 from 5.0°); its own landing
+//!     test touches down at 3°. Needed in aero.rs: the spoiled lift taken
+//!     off behind the quarter chord (as a negative flap of the chord behind
+//!     the spoiler's hinge, `flap_cm`), which would move the A350's and the
+//!     A320's too; the flight control system's hand-over on the ground
+//!     (`fcs_hold`) also carries the flare's nose-down elevator onto the
+//!     runway (the law holds -0.12 with the stick 0.2 back, the elevator
+//!     then reads -0.3 with the stick at -0.1). The nose leg's 3.8 m/s
+//!     (`fold_vn`, the 747's; just over CS 25.723(b)'s 12 ft/s reserve
+//!     energy descent) is left alone: a derotation drives the nose wheel
+//!     with some 87 t of effective mass, nearly three times its 32 t share
+//!     in a level three-point landing, so a real leg takes less closing speed here,
+//!     not more.
 //! - The flap lever's CONF 1 is the slats (and droop noses) alone; CONF
 //!   1+F's automatic retraction at 212 kt is not modelled; the slats run
 //!   at the shared rate and add no drag of their own. VFE CONF 1 (263 kt)

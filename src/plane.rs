@@ -8257,4 +8257,185 @@ mod tests {
         assert!(air_b + roll_b > 950.0 && air_b + roll_b < 1_350.0, "{air_b} {roll_b}");
         assert!(air + roll < air_b + roll_b && roll < 0.97 * roll_b, "{roll} {roll_b}");
     }
+
+    /// An A380 landing in CONF FULL at `kg`: over the threshold at 50 ft at
+    /// VLS + `dv` kt, flared on the sink rate to touch down at about
+    /// `td_sink` m/s (the power off by 20 ft), then ground spoilers, full
+    /// manual braking from the moment the main gear touches (or from the nose
+    /// wheel's, `brake_at_nose`) and the stick at `push` (negative forward).
+    /// Returns the sink rate at touch-down (m/s), the pitch then (deg), how
+    /// fast the nose wheel closed with the runway as it met it (m/s), and the
+    /// notes (empty: whole).
+    fn a380_land(kg: f64, dv: f64, td_sink: f64, brake_at_nose: bool, push: f64) -> (f64, f64, f64, Vec<String>) {
+        let w = flat_world();
+        let s = A380;
+        let v0 = 1.23 * a380_vs(kg, 5) + dv / KT;
+        let wheels = -s.gear.iter().map(|l| l.at.y).fold(0.0f64, f64::min);
+        let mut p = Plane::spawn(s, 37.6, -122.37, 15.24 + wheels, 0.5, v0);
+        p.t = 2.0;
+        p.fuel = a380_fuel_for(kg);
+        p.configure(5, true, v0 * 3f64.to_radians().sin());
+        let dt = 1.0 / 120.0;
+        let (mut t, mut touched, mut nose_on) = (0.0f64, false, false);
+        let (mut sink, mut pitch_td, mut nose_vn) = (0.0, 0.0, 0.0);
+        while t < 40.0 {
+            let up = p.pos.normalize();
+            let (_, _, hh) = geo::pos_to_lla(p.pos);
+            let agl = hh - p.wheel_height();
+            let vs_now = p.vel.dot(up);
+            // (the existing landing test's flare for a firm touch-down; it lets go no lower than neutral for a softer one)
+            let lo = if td_sink <= 0.5 { -0.3 } else { 0.0 };
+            let pitch = if touched { push } else if agl < 12.0 { ((-(td_sink + agl * 0.25) - vs_now) * 0.3).clamp(lo, 0.6) } else { 0.0 };
+            let c = Controls { throttle: if agl < 6.0 || touched { -1.0 } else { 0.0 }, brake: touched && (!brake_at_nose || nose_on), pitch, ..Default::default() };
+            let at_nose = (p.vel + p.rot * p.omega.cross(s.gear[0].at)).dot(up);
+            let pitch_now = p.forward().dot(up).asin().to_degrees();
+            let done = p.step(dt, &c, &w).is_some();
+            if !touched && (p.on_ground || p.dmg.gear.iter().any(|g| !*g)) {
+                (touched, sink, pitch_td) = (true, -vs_now, pitch_now);
+            }
+            if !nose_on && (p.compress[0] > 0.0 || !p.dmg.gear[0]) {
+                (nose_on, nose_vn) = (true, -at_nose);
+            }
+            if done {
+                break;
+            }
+            t += dt;
+        }
+        println!("landing at {:.0} t, VLS{dv:+.0} kt: touch-down at {sink:.2} m/s, pitch {pitch_td:.1} deg; nose wheel closing {nose_vn:.2} m/s (brakes from the {}, stick {push:+.1}); notes {:?}",
+            kg / 1000.0, if brake_at_nose { "nose wheel" } else { "main gear" }, p.notes);
+        (sink, pitch_td, nose_vn, p.notes.clone())
+    }
+
+    /// A genuinely hard landing breaks an A380's gear: no flare, sinking
+    /// more than 5 m/s at the wheels (CS 25.473's design sink rate is 10 ft/s,
+    /// 3.05 m/s).
+    #[test]
+    fn an_a380_breaks_its_gear_landing_hard() {
+        let w = flat_world();
+        let s = A380;
+        for kg in [A380_MLW, s.mass] {
+            let wheels = -s.gear.iter().map(|l| l.at.y).fold(0.0f64, f64::min);
+            let v = 1.23 * a380_vs(kg, 5);
+            let mut p = Plane::spawn(s, 37.6, -122.37, 3.0 + wheels, 0.5, v);
+            p.t = 2.0;
+            p.fuel = a380_fuel_for(kg);
+            p.configure(5, true, 7.0);
+            let dt = 1.0 / 120.0;
+            let mut sink: f64 = 0.0;
+            for _ in 0..(10.0 / dt) as usize {
+                let vs = -p.vel.dot(p.pos.normalize());
+                if !p.on_ground && p.dmg.gear.iter().all(|g| *g) {
+                    sink = vs;
+                }
+                let c = Controls { throttle: -1.0, pitch: -0.05, ..Default::default() };
+                if p.step(dt, &c, &w).is_some() {
+                    break;
+                }
+            }
+            println!("dropped in at {:.0} t, {sink:.1} m/s: notes {:?}", kg / 1000.0, &p.notes[..p.notes.len().min(6)]);
+            assert!(sink > 5.0 && !p.notes.is_empty() && p.dmg.gear.iter().any(|g| !*g), "{sink} {:?}", p.notes);
+        }
+    }
+
+    /// TARGET, NOT MET (`a380::flight`, "Simulator limitations"): a normal
+    /// landing (touching down at up to some 2 m/s, on speed) at the maximum
+    /// landing weight and at the 448 t reference mass keeps its gear, with
+    /// full braking from main-gear touch-down, with the stick let go and with
+    /// a modest push, the nose wheel meeting the runway well under its leg's
+    /// limit (`Leg::fold_vn`, 3.8 m/s), over a spread of speeds and sink
+    /// rates. The strips put the lift the ground spoilers dump at the deep
+    /// inboard wing's quarter chords, 3.3 m ahead of the CG, so the nose
+    /// slams down: about 1 m/s of closing speed for each degree of pitch at
+    /// touch-down. Fixing it needs a change to the shared aero (aero.rs).
+    #[test]
+    #[ignore = "needs a shared aero.rs change: spoilers' lost lift at the quarter chord (see a380::flight)"]
+    fn an_a380_lands_braking_from_touchdown() {
+        let (mut bad, mut worst) = (Vec::new(), 0.0f64);
+        for kg in [A380_MLW, 448_000.0] {
+            for dv in [0.0, 3.0, 5.0, 8.0] {
+                for td in [0.5, 1.0, 1.5] {
+                    for push in [0.0, -0.1, -0.2] {
+                        let (sink, pitch, nose, notes) = a380_land(kg, dv, td, false, push);
+                        if sink > 2.2 {
+                            continue;
+                        }
+                        worst = worst.max(nose);
+                        if !notes.is_empty() || nose > 3.0 {
+                            bad.push(format!("{:.0} t VLS{dv:+.0} sink {sink:.2} pitch {pitch:.1} push {push}: nose {nose:.2} m/s {notes:?}", kg / 1000.0));
+                        }
+                    }
+                }
+            }
+        }
+        println!("worst nose wheel closing speed {worst:.2} m/s");
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    /// TARGET, NOT MET (`a380::flight`, "Simulator limitations"): rolling
+    /// for take-off hands off at full thrust, trimmed as the game sets it
+    /// (`spawn_ground`), light to MTOW, in CONF 1+F, 2 and 3, the nose wheel
+    /// stays loaded to VR + 15 kt; pulled at VR it rotates at about 3°/s.
+    /// The strips put the Fowler flaps' lift at a plain flap's centre on the
+    /// deep inboard wing (32% MAC, against 40-48% on the A350, A320 and 747
+    /// rigs), so the flaps pitch it nose up. Fixing it needs a change to the
+    /// shared aero (aero.rs) or to the take-off trim `spawn_ground` sets.
+    #[test]
+    #[ignore = "needs a shared aero.rs change: the flaps' lift centre (see a380::flight)"]
+    fn an_a380_stays_on_its_nose_wheel_until_rotated() {
+        let w = flat_world();
+        let s = A380;
+        let mut bad = Vec::new();
+        for kg in [350_000.0, s.mass, A380_MTOW] {
+            for notch in [2u8, 3, 4] {
+                let vr = 1.10 * a380_vs(kg, notch) * KT;
+                for pull in [false, true] {
+                    let mut p = Plane::spawn_ground(s, 37.6, -122.37, 0.0, 0.5, 0.0);
+                    p.hold = false;
+                    p.t = 2.0;
+                    p.fuel = a380_fuel_for(kg);
+                    p.flap_set = notch;
+                    p.flaps = s.flap_frac(notch);
+                    p.slats = 1.0;
+                    let dt = 1.0 / 120.0;
+                    let (mut t, mut light, mut rate, mut rotated, mut off): (f64, Option<f64>, f64, Option<f64>, Option<f64>) = (0.0, None, 0.0, None, None);
+                    let nose0 = crate::gear::static_loads(s, kg)[0];
+                    while t < 120.0 && off.is_none() {
+                        let ias = p.ias() * KT;
+                        let stick = if pull && ias > vr { 0.6 } else { 0.0 };
+                        assert!(p.step(dt, &Controls { throttle: 1.0, pitch: stick, ..Default::default() }, &w).is_none(), "{:?}", p.notes);
+                        let nose = crate::gear::strut(&s.gear[0], nose0, p.compress[0], 0.0);
+                        if !pull && light.is_none() && t > 5.0 && nose < 0.1 * nose0 {
+                            light = Some(ias);
+                        }
+                        if pull && ias > vr {
+                            rotated.get_or_insert(t);
+                            if t < rotated.unwrap() + 3.0 {
+                                rate = rate.max(p.omega.x.to_degrees());
+                            }
+                        }
+                        if !p.on_ground && t > 5.0 {
+                            off = Some(ias);
+                        }
+                        if !pull && ias > vr + 20.0 {
+                            break;
+                        }
+                        t += dt;
+                    }
+                    let name = crate::aircraft::a380::deck::conf_name(notch);
+                    if pull {
+                        println!("{:.0} t CONF {name}: pulled at VR {vr:.0}: {rate:.1} deg/s, off at {off:?} KIAS", kg / 1000.0);
+                        if !(rate > 2.0 && rate < 4.5) || off.is_none_or(|o| o > vr + 20.0) {
+                            bad.push(format!("{:.0} t CONF {name}: rotation {rate:.1} deg/s, off at {off:?} (VR {vr:.0})", kg / 1000.0));
+                        }
+                    } else {
+                        println!("{:.0} t CONF {name}, hands off: nose wheel under 10% of its static load from {light:?} KIAS, off at {off:?} (VR {vr:.0})", kg / 1000.0);
+                        if light.is_some_and(|l| l < vr + 15.0) {
+                            bad.push(format!("{:.0} t CONF {name}: nose light at {light:?} KIAS, VR {vr:.0}", kg / 1000.0));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
 }
