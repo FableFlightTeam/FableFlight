@@ -1160,8 +1160,21 @@ impl Flyer {
             }
         }
 
+        // On the game's ILS the glide slope takes it down, not the plate's coded path: past the
+        // final approach fix the intercept altitude is kept while the slope is still above (its
+        // needle up) and until APR has it, for a mile at most. (The game's beam is straight, its
+        // angle taken from the localizer's vertical: some 40 ft over the coded path at a 5 nm
+        // fix, down that path its needle would only centre a couple of miles out.)
+        let gs_wait = self.apr_armed && self.phase == Phase::Final
+            && faf.is_some_and(|f| self.along_nm < self.plan.legs[f].along_end_nm + 1.0)
+            && match ap.lat {
+                Lat::Nav => ap.nav_cap && nav.and_then(|n| n.reading.gs).is_some_and(|g| g >= 0.05),
+                Lat::Apr => !ap.gs_cap,
+                _ => false,
+            };
+
         // ---- vertical, speed and configuration
-        self.vertical(p, ap, &s, pos, alt_ft, ground);
+        self.vertical(p, ap, &s, pos, alt_ft, ground, gs_wait);
         let (want_flaps, want_gear) = self.speed_and_config(p, ap, &s, alt_ft, dt);
         (self.want_flaps, self.want_gear) = (want_flaps, want_gear);
         self.configure(p, &s, want_flaps, want_gear);
@@ -1763,7 +1776,8 @@ impl Flyer {
         (self.leg..=end.max(self.leg)).find_map(|j| self.plan.legs.get(j).and_then(|l| l.alt.map(|a| (j, a.rule))))
     }
 
-    fn vertical(&mut self, p: &Plane, ap: &mut Autopilot, s: &State, pos: DVec2, alt_ft: f64, ground: f64) {
+    /// `gs_wait`: on the game's ILS past the final approach fix, the glide slope not yet captured, waited for level.
+    fn vertical(&mut self, p: &Plane, ap: &mut Autopilot, s: &State, pos: DVec2, alt_ft: f64, ground: f64, gs_wait: bool) {
         let gs = s.gs.max(20.0);
         let nominal = gs * 3f64.to_radians().tan();
         let max_down = self.schedule.max_descent_fpm / 196.85;
@@ -1816,6 +1830,12 @@ impl Flyer {
             // down the plate's vertical path, never below the step-downs or the minimums, never climbing to it.
             let path = g.alt_at(self.along_nm);
             self.path_ft = Some(path);
+            if gs_wait {
+                // level at the intercept altitude (the final approach fix's) for the slope to come down.
+                let hold = faf.and_then(|f| self.plan.legs[f].alt).map_or(alt_ft, |a| a.rule.target()).max(target);
+                self.set_alt(ap, s, hold * FT, nominal);
+                return;
+            }
             let floor = target.max(floor_min.unwrap_or(f64::MIN));
             let vs = (-gs * g.angle_deg.to_radians().tan() + 0.15 * (path - alt_ft) * FT).clamp(-max_down * 1.3, 0.0);
             if !self.path_on && (alt_ft - path).abs() < 60.0 {
@@ -2688,6 +2708,21 @@ pub(crate) mod tests {
         assert!(worst < tol_ft, "{}: {worst:.0} ft off the glidepath", r.name);
     }
 
+    /// On the game's ILS: the glide slope captured at the final approach fix, near its altitude, as
+    /// on a real ILS, and not the coded path flown down in its place with the needle up.
+    fn check_glideslope_capture(r: &Run) {
+        let plan = &r.fl.plan;
+        assert!(r.fl.uses_ils(), "{}: the game's ILS not flown", r.name);
+        let faf = plan.final_app.faf.unwrap();
+        let faf_ft = plan.legs[faf].alt.unwrap().rule.target();
+        let Some(cap) = ev(r, |e| *e == Event::GlideslopeCaptured) else { panic!("{}: the glide slope never captured", r.name) };
+        let s = r.samples.iter().find(|s| s.t >= cap.t).unwrap();
+        let past = s.along - plan.legs[faf].along_end_nm;
+        println!("{}: glide slope captured {past:.2} nm past the final approach fix at {:.0} ft (its altitude {faf_ft:.0})", r.name, s.alt_ft);
+        assert!(past < 0.5 && s.alt_ft > faf_ft - 100.0, "{}: the glide slope captured {past:.2} nm past the final approach fix, at {:.0} ft", r.name, s.alt_ft);
+        assert!(ev(r, |e| *e == Event::GlidepathIntercepted).is_none(), "{}: down the coded path, not the glide slope", r.name);
+    }
+
     fn check_landing(r: &Run) {
         let Some(Logged { event: Event::Touchdown { sink_fpm, ias_kt, from_threshold_m, off_centreline_m }, .. }) = ev(r, |e| matches!(e, Event::Touchdown { .. })) else { panic!("{}: no touchdown", r.name) };
         let Some(Logged { event: Event::Stopped { from_threshold_m: stop }, .. }) = ev(r, |e| matches!(e, Event::Stopped { .. })) else { panic!("{}: never stopped", r.name) };
@@ -2801,6 +2836,7 @@ pub(crate) mod tests {
         let r = fly(Case { apt: "KSFO", app: "I28R", trans: Some("ARCHI"), key: "c172", ending: Ending::Land, minimums: None, wind: None }, 3600.0);
         show(&r);
         check_approach(&r, 0.15, 0.6);
+        check_glideslope_capture(&r);
         check_glidepath(&r, 120.0);
         check_landing(&r);
     }
@@ -2810,6 +2846,7 @@ pub(crate) mod tests {
         let r = fly(Case { apt: "KSFO", app: "I28R", trans: Some("ARCHI"), key: "b747", ending: Ending::Land, minimums: None, wind: Some((250.0, 12.0)) }, 3600.0);
         show(&r);
         check_approach(&r, 0.15, 0.8);
+        check_glideslope_capture(&r);
         check_glidepath(&r, 120.0);
         check_landing(&r);
     }
@@ -2820,6 +2857,7 @@ pub(crate) mod tests {
         let r = fly(Case { apt: "KSFO", app: "I28R", trans: Some("ARCHI"), key: "fa18", ending: Ending::Missed, minimums: Some(213.0), wind: None }, 3600.0);
         show(&r);
         check_approach(&r, 0.15, 0.8);
+        check_glideslope_capture(&r);
         check_missed(&r, GoAroundAt::Minimums);
     }
 

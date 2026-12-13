@@ -1529,6 +1529,10 @@ impl Coach {
                     if matches!(g.kind, PathKind::Advisory | PathKind::Derived) {
                         c = c.why(Msg::new("coach.np_no_lower"));
                     }
+                    // (an ILS's path without its glide slope: the game has none here, or it never centred)
+                    if key == "coach.path_ils" && !self.hand_flown {
+                        c = c.why(Msg::new("coach.path_ils_vs"));
+                    }
                     self.raise(c);
                 }
                 Event::Flaps { .. } | Event::Gear { .. } | Event::Speedbrake { .. } if self.hand_flown => {}
@@ -2452,6 +2456,18 @@ mod tests {
         }
     }
 
+    /// What the coach says of the vertical guidance on the final: the glide slope captured only
+    /// where the autopilot captured it, and no glide slope at all on an approach without one.
+    fn guidance(c: &Coached) -> Vec<&'static str> {
+        let keys: Vec<&'static str> = c.coach.log().iter().filter(|s| s.callout.id == Id::Guidance).map(|s| s.callout.msg.key).collect();
+        let captured = c.fl.events().iter().any(|e| e.event == Event::GlideslopeCaptured);
+        assert_eq!(keys.contains(&"coach.gs_captured"), captured, "{}: {keys:?}", c.name);
+        if c.fl.plan.vertical != VerticalGuidance::Glideslope {
+            assert!(keys.iter().all(|k| !matches!(*k, "coach.apr_armed" | "coach.loc_captured" | "coach.gs_captured" | "coach.path_ils")), "{}: {keys:?}", c.name);
+        }
+        keys
+    }
+
     fn check_landing(c: &Coached) {
         let order = [pos(c, |i| *i == Id::Gate(1000)), pos(c, |i| *i == Id::Gate(500)), pos(c, |i| *i == Id::HundredAbove), pos(c, |i| *i == Id::Minimums), pos(c, |i| *i == Id::Landing), pos(c, |i| *i == Id::Touchdown), pos(c, |i| *i == Id::Stopped)];
         println!("{}: gates, 100 above, minimums, landing, touchdown, stopped at {order:?}", c.name);
@@ -2491,6 +2507,9 @@ mod tests {
         let c = coached(Case { apt: "KSFO", app: "I28R", trans: Some("ARCHI"), key: "c172", ending: Ending::Land, minimums: None, wind: None }, 3600.0);
         check_coach(&c);
         check_landing(&c);
+        // the game's ILS: the glide slope captured at the final approach fix, said once it is.
+        let keys = guidance(&c);
+        assert!(keys.last() == Some(&"coach.gs_captured") && !keys.contains(&"coach.path_ils"), "{}: {keys:?}", c.name);
         // the trainer's default minimums, said to be so where they are used.
         let m = c.coach.log().iter().find(|s| s.callout.id == Id::Minimums).unwrap();
         assert!(m.callout.why.iter().any(|w| w.key == "coach.default_note"), "{}", m.text);
@@ -2504,6 +2523,7 @@ mod tests {
         let c = coached(Case { apt: "KMRY", app: "R28LY", trans: Some("SNS"), key: "c172", ending: Ending::Missed, minimums: None, wind: None }, 4000.0);
         check_coach(&c);
         check_missed(&c);
+        guidance(&c);
     }
 
     #[test]
@@ -2511,6 +2531,7 @@ mod tests {
         let c = coached(Case { apt: "KCCR", app: "S19R", trans: Some("COLLI"), key: "c172", ending: Ending::Missed, minimums: None, wind: None }, 4000.0);
         check_coach(&c);
         check_missed(&c);
+        guidance(&c);
         // an MDA: levelled at, with the missed approach point to go around at.
         let m = c.coach.log().iter().find(|s| s.callout.id == Id::Minimums).unwrap();
         assert_eq!(m.callout.msg.key, "coach.at_mda");
@@ -2524,6 +2545,18 @@ mod tests {
         let c = coached(Case { apt: "EBBR", app: "G25L", trans: None, key: "c172", ending: Ending::Missed, minimums: None, wind: None }, 3000.0);
         check_coach(&c);
         check_missed(&c);
+    }
+
+    /// An ILS the game has no glide slope for: its path flown in vertical speed, and said so.
+    #[test]
+    fn coaches_ksns_ils_31_without_a_glide_slope() {
+        let c = coached(Case { apt: "KSNS", app: "I31", trans: Some("SNS2"), key: "bonanza", ending: Ending::Land, minimums: None, wind: Some((270.0, 10.0)) }, 4000.0);
+        check_coach(&c);
+        check_landing(&c);
+        assert!(!c.fl.uses_ils());
+        assert_eq!(guidance(&c), ["coach.path_ils"], "{}", c.name);
+        let path = c.coach.log().iter().find(|s| s.callout.msg.key == "coach.path_ils").unwrap();
+        assert!(path.callout.why.iter().any(|w| w.key == "coach.path_ils_vs"), "{}", path.text);
     }
 
     #[test]
