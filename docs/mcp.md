@@ -176,8 +176,10 @@ approach unless a runway is named; on that runway the best guided approach
 (glide slope, then LPV, then baro-VNAV, then none); its first transition; the
 Cessna 172RG; from the final approach fix (the whole approach is hours of
 rendering); landing; noon, clear; 1920x1080 at 30 frames a second; the coach's
-captions, the fix gates and the profile strip; the pilot's view; the best
-graphics.  The file goes to the Videos folder under `Fable Flight`, named
+captions, the fix gates and the profile strip; the pilot's view, held still
+(`--video-head-motion` adds a little natural head movement); the best
+graphics, each frame waiting at most 30 s for the scenery
+(`--video-tile-timeout SECS`, 0 to 600).  The file goes to the Videos folder under `Fable Flight`, named
 `AIRPORT-APPROACH-DATE.mp4`; a name in use gets ` (2)`, ` (3)` ..., and a run
 takes its name as it starts, so two runs never share one.
 
