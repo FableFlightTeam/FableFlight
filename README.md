@@ -31,6 +31,7 @@ https://github.com/user-attachments/assets/4f8833da-13c0-4d20-a50b-c0acf2d88df1
 * **More aircraft.** Download extra planes from FGAddon in the hangar.
 * **Multiplayer.** On by default, with relays you can host yourself.
 * **AI copilot.** Connect an AI assistant through the optional `fableflight-mcp` bridge.
+* **Approach trainer.** Watch a published instrument approach flown and explained from the plate, fly it yourself with a coach and a debrief, and save it as a training video, even headless from a city's name ([below](#approach-training-videos)).
 * **Runs anywhere.** Presets down to Very Low, with FSR upscaling for laptops.
 
 ## Download
@@ -106,6 +107,17 @@ Every binding can be changed in **Settings > Controls**. Gamepads are supported.
 
 </details>
 
+<details>
+<summary><b>Approach trainer</b></summary>
+<br>
+
+| Action | Key |
+| :-- | :-- |
+| Fix gates and profile strip on or off | `F9` |
+| The approach plate | `,` |
+
+</details>
+
 ## Building
 
 Requires **Rust 1.85** or newer.
@@ -136,6 +148,10 @@ cargo run --release
 | `--graphics very-low` | Lowest graphics preset |
 | `--offline` | Fly with cached data only |
 | `--mute` | Start with sound off |
+| `--fly-approach KSFO,I28R[,ARCHI]` | Approach trainer: watch that approach flown (`--hand` to fly it, `--missed` or `--surprise SEED` for the missed approach, `--minimums FT` from the plate, `--approach-skip SECS\|final`) |
+| `--pick-approach "Monterey"` | Approach trainer's start screen on the approach found from those words |
+| `--approach-video OUT.mp4` | With `--fly-approach` or `--pick-approach`: save that flight as a video (`--video-size`, `--video-fps`, `--video-overlays`, `--video-view`, `--video-max-seconds`, `--ffmpeg`) |
+| `--make-approach-video "KSFO 28R"` | A training video with no window, from a city, airport or runway ([below](#approach-training-videos)) |
 | `FABLE_GOOGLE_KEY` | Enable Google 3D Tiles |
 | `FABLE_GPU_TIMES=1` | Log GPU time per render stage |
 
@@ -154,6 +170,28 @@ Run `fablegame --help` for everything else.
 | Windows | `%APPDATA%\fablegame\` | `%LOCALAPPDATA%\fablegame\` |
 
 </details>
+
+## Approach training videos
+
+One command makes a training video of a published instrument approach, flown from the pilot's seat with the coach's captions and narration, from as little as a city's name. No window opens.
+
+```sh
+fablegame --make-approach-video "Monterey"
+fablegame --make-approach-video "KSFO 28R" --missed --minimums 213
+fablegame --make-approach-video "San Francisco, runway 28R" --aircraft bonanza --video-size 720p
+fablegame --make-approach-video "KMRY RNAV 28L" --dry-run
+```
+
+It finds the airport, the runway (or the one with the best guided approach), its best guided approach and first transition, and flies it in the Cessna 172RG from the final approach fix, at noon in clear weather, at 1080p and 30 frames a second. The video goes to your Videos folder under `Fable Flight`, named from the airport, the approach and the date, and never over an existing file. Every default has an option (`--help`); `--dry-run` says what would be made without making it. When the words fit several airports or runways it makes nothing and prints the choices, each with the exact words that pick it.
+
+With an AI assistant connected through `fableflight-mcp`, ask *"make an approach training video for Monterey"*; the bridge has `resolve_approach`, `make_approach_video`, `video_status` and `video_cancel` for this, and the game need not be running. See [docs/mcp.md](docs/mcp.md#approach-training-videos) for the tools, the JSON answers and the exit codes.
+
+You need **ffmpeg** on the PATH (without it the frames, sound and subtitles are kept with the command that joins them). A GPU is strongly recommended: every frame is drawn at full quality and waits for the scenery, and with software rendering that is about 2.2 to 3.5 seconds a frame, so hours for a whole approach. The coach's narration needs the voice pack (`fablegame --atc-install`, or Settings > Sound); without it the video has captions and subtitles but no voice.
+
+Minimums are not in the FAA data: give the DA or MDA from the current plate with `--minimums`. Without it the trainer uses its own default, 200 ft above the threshold, and the video and the answer say it is not a published minimum.
+
+> [!WARNING]
+> For familiarisation only. Not for navigation, and no substitute for current charts or instruction. The procedures come from the FAA's CIFP, which the FAA marks not for navigation, and change every 28 days.
 
 ## Multiplayer
 

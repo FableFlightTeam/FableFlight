@@ -2178,7 +2178,8 @@ pub struct Setup {
     pub ending: Ending,
     /// The pilot's DA or MDA from the plate, feet MSL; never guessed.
     pub minimums_ft: Option<f64>,
-    /// Seconds of the procedure flown before the picture starts (stopping short of the landing).
+    /// Seconds of the procedure flown before the picture starts (stopping short of the landing);
+    /// infinite: up to the final approach fix (`--approach-skip final`, a video's start).
     pub skip_secs: f64,
     /// The local hour (--time), else noon.
     pub hour: Option<f64>,
@@ -2352,7 +2353,10 @@ impl crate::Game {
         let mut flat = crate::world::World::new(crate::sources::Loader::new(self.src.clone(), 0), 14);
         flat.flat = Some(elev);
         let t0 = ses.flyer.time();
-        while ses.flyer.time() - t0 < secs && !matches!(ses.flyer.phase(), Phase::Landing | Phase::Rollout | Phase::Done) {
+        // (to the final approach fix: an infinite skip, kept to four hours of flight)
+        let to_faf = secs.is_infinite();
+        let secs = secs.min(4.0 * 3600.0);
+        while ses.flyer.time() - t0 < secs && !matches!(ses.flyer.phase(), Phase::Landing | Phase::Rollout | Phase::Done) && !(to_faf && ses.flyer.phase() != Phase::Inbound) {
             let mut c = Controls::default();
             let nav = self.radios.nav.as_ref().map(|st| autopilot::Nav { st, reading: crate::nav::nav_reading(st, self.radios.obs, self.plane.pos), obs: self.radios.obs });
             if let Some(st) = ses.student.as_mut().filter(|_| ses.flyer.is_hand()) {

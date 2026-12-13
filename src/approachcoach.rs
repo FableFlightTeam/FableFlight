@@ -1293,6 +1293,12 @@ const QUEUE_MAX: usize = 4;
 /// How long a fix is called before it is reached, seconds at the ground speed.
 const AHEAD_SECS: f64 = 45.0;
 
+/// How long a card stays up with nothing after it (s): long enough to read.
+pub fn linger(c: &Callout) -> f64 {
+    let words = c.text().split_whitespace().count() + c.why_text().iter().map(|w| w.split_whitespace().count()).sum::<usize>();
+    (4.0 + 0.35 * words as f64).clamp(6.0, 16.0).max(c.min_show)
+}
+
 /// The coach: what to say, when, and what was said.
 pub struct Coach {
     plan: ApproachPlan,
@@ -1387,12 +1393,10 @@ impl Coach {
     }
 
     /// Everything shown, in order.
-    #[allow(dead_code)]
     pub fn log(&self) -> &[Shown] {
         &self.log
     }
 
-    #[allow(dead_code)]
     pub fn chapters(&self) -> &[Chapter] {
         &self.chapters
     }
@@ -1467,9 +1471,7 @@ impl Coach {
         }
         // a card stays up long enough to read, then goes.
         if let Some((c, at)) = &self.shown {
-            let words = c.text().split_whitespace().count() + c.why_text().iter().map(|w| w.split_whitespace().count()).sum::<usize>();
-            let linger = (4.0 + 0.35 * words as f64).clamp(6.0, 16.0).max(c.min_show);
-            if self.t - at > linger && self.queue.is_empty() {
+            if self.t - at > linger(c) && self.queue.is_empty() {
                 self.shown = None;
             }
         }
@@ -1972,6 +1974,13 @@ impl crate::Game {
         let ac = aircraft_of(&self.plane);
         let progress = ses.flyer.progress();
         ses.coach.step(&Tick { t, progress: &progress, events: ses.flyer.events(), ac });
+        // (a video being made: the voice waited for, to land on its frame: approachvideo.rs)
+        if self.video.is_some() {
+            if let Some(c) = ses.coach.take_fresh() {
+                self.video_speak(&c);
+            }
+            return;
+        }
         if let Some(c) = ses.coach.take_fresh() {
             // (said in English only: the voices are English ones)
             ses.speech = speak.then(|| Speaking { rx: Tts::get().say(&c.spoken(), COACH_VOICE, 1.0), since: std::time::Instant::now(), id: c.id, t: c.t });

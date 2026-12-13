@@ -62,6 +62,8 @@ mod approachpick;
 mod approachview;
 mod approachhand;
 mod approachdebrief;
+mod approachvideo;
+mod approachmake;
 mod plates;
 mod plateview;
 mod fluid;
@@ -819,6 +821,8 @@ struct Game {
     pending_trainer: Option<approachfly::Setup>,
     /// the trainer's start screen, remembered choices, plate panel and profile strip (approachpick.rs)
     trainer_ui: approachpick::TrainerUi,
+    /// the video being made of a trainer flight, in the run that makes it (--approach-video, approachvideo.rs)
+    video: Option<approachvideo::Recorder>,
     pause_at: Option<(menu::Page, Option<settings_ui::Section>, f64)>,
     /// when to open the flight menu, for scripted screenshots.
     radial_at: Option<f64>,
@@ -1303,7 +1307,19 @@ fn main() -> anyhow::Result<()> {
     // Downloaded JSBSim aircraft join the list before `--aircraft` is read.
     hangar::load_installed();
     custom::load_all();
-    let args = parse_args();
+    // A training video from a city's name, with no window (approachmake.rs), and out.
+    if argv.iter().any(|a| a == "--make-approach-video") {
+        std::process::exit(approachmake::main(&argv[1..]));
+    }
+    let mut args = parse_args();
+    // A video from words (--approach-video with --pick-approach): the approach found first.
+    if args.video_pick {
+        if let Err(e) = approachvideo::resolve_pick(&mut args) {
+            println!("{}", serde_json::to_string(&approachvideo::Summary { error: Some(e.clone()), ..Default::default() }).unwrap_or_default());
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }
+    }
     if args.find_storms {
         let cache = dirs::cache_dir().unwrap_or_else(|| PathBuf::from(".")).join("fablegame");
         match livewx::find_storms(&fetch::Fetcher::new(cache, false)) {

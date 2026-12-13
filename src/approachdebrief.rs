@@ -765,6 +765,8 @@ pub fn overall_text(d: &Debrief) -> String {
 pub enum Act {
     FlyAgain,
     Back,
+    /// "Save as video" (approachvideo.rs)
+    Video,
 }
 
 /// The debrief, drawn: the result, the profile, segment by segment, the tolerances.
@@ -941,6 +943,9 @@ pub fn panel(ui: &mut egui::Ui, d: &Debrief, plan: &ApproachPlan) -> Option<Act>
         if menu::button(ui, tr("debrief.back")).clicked() {
             act = Some(Act::Back);
         }
+        if menu::button(ui, tr("video.save")).clicked() {
+            act = Some(Act::Video);
+        }
     });
     act
 }
@@ -1003,6 +1008,7 @@ impl crate::Game {
         let Some(d) = ses.debrief.as_ref() else { return };
         match panel(ui, d, &ses.flyer.plan) {
             Some(Act::FlyAgain) => self.trainer_fly_again(),
+            Some(Act::Video) => self.trainer_ui.video.open = true,
             Some(Act::Back) => {
                 self.to_globe();
                 self.menu.screen = crate::menu::Screen::Activities;
@@ -1011,6 +1017,7 @@ impl crate::Game {
             }
             None => {}
         }
+        self.video_window(ui.ctx(), crate::approachvideo::From::Flight);
     }
 
     /// The same flight again, from the start (a "maybe" decided afresh).

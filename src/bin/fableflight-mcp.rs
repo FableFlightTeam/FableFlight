@@ -1,8 +1,9 @@
 //! `fableflight-mcp`: the MCP server an AI client launches to copilot a
 //! running FableFlight.  It speaks MCP over stdin/stdout and forwards tool
-//! calls to the game's loopback control service.
+//! calls to the game's loopback control service; the approach training video
+//! tools (mcp/video.rs) it answers itself, by running the game's one-shot command.
 
-use fablegame::mcp::{rpc, tools};
+use fablegame::mcp::{rpc, tools, video};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -18,6 +19,7 @@ fn main() {
     let stdout = std::io::stdout();
     let mut output = stdout.lock();
     let mut line = String::new();
+    let mut jobs = video::Jobs::default();
     loop {
         line.clear();
         match input.read_line(&mut line) {
@@ -32,7 +34,7 @@ fn main() {
         if line.is_empty() {
             continue;
         }
-        if let Some(response) = handle(line, port) {
+        if let Some(response) = handle(line, port, &mut jobs) {
             match serde_json::to_string(&response) {
                 Ok(text) => {
                     if output.write_all(text.as_bytes()).is_err() || output.write_all(b"\n").is_err() || output.flush().is_err() {
@@ -72,7 +74,7 @@ fn port() -> u16 {
     std::env::var("FABLEFLIGHT_MCP_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(rpc::DEFAULT_PORT)
 }
 
-fn handle(line: &str, port: u16) -> Option<Value> {
+fn handle(line: &str, port: u16, jobs: &mut video::Jobs) -> Option<Value> {
     let request: Value = match serde_json::from_str(line) {
         Ok(v) => v,
         Err(e) => return Some(error(Value::Null, -32700, format!("parse error: {e}"))),
@@ -86,7 +88,13 @@ fn handle(line: &str, port: u16) -> Option<Value> {
     match method {
         "initialize" => Some(ok(id, initialize(&params))),
         "ping" => Some(ok(id, json!({}))),
-        "tools/list" => Some(ok(id, tools::catalog_json())),
+        "tools/list" => {
+            let mut list = tools::catalog_json();
+            if let Some(t) = list["tools"].as_array_mut() {
+                t.extend(video::catalog());
+            }
+            Some(ok(id, list))
+        }
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             if name.is_empty() {
@@ -95,6 +103,12 @@ fn handle(line: &str, port: u16) -> Option<Value> {
             let mut args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
             if args.is_null() {
                 args = json!({});
+            }
+            if let Some(tool) = video::VideoTool::from_name(name) {
+                let (value, failed) = jobs.call(tool, &args);
+                let mut result = tools::json_result(value);
+                result["isError"] = Value::Bool(failed);
+                return Some(ok(id, result));
             }
             let result = match call_game(port, name, &args) {
                 Ok(result) => result,
@@ -124,7 +138,11 @@ fn initialize(params: &Value) -> Value {
             You may engage and set the autopilot (set_autopilot) when the pilot asks; any firm input of theirs disconnects it. \
             Do not change weather, time or position unless the pilot asks. \
             Use get_navigation and get_airport_info for approach and radio work. \
-            take_screenshot returns an image when seeing the panel or the view helps."
+            take_screenshot returns an image when seeing the panel or the view helps. \
+            For an approach training video, the game need not be running: resolve_approach finds the approach from a city, airport or runway; \
+            make_approach_video starts the video and returns a job_id to poll with video_status. \
+            If the answer's status is ambiguous, ask the user which choice and call again with that choice's query. \
+            Pass minimums_ft only when the user read it off the current plate; otherwise say the trainer's default is not a published minimum."
     })
 }
 
