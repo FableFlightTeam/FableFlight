@@ -858,6 +858,26 @@ fn knob(m: &mut Mesh, f: &Face, u: f32, v: f32, r: f32, seed: f32) {
     let rot = f.rot() * Quat::from_rotation_z(a);
     m.rbox_lod(&mt(mat::PLASTIC, 0.05, 0.05, 0.055), c + n * (r * 1.48) + rot * Vec3::new(0.0, r * 0.45, 0.0), Vec3::new(r * 0.09, r * 0.38, 0.0003), 0.0001, rot);
 }
+/// The overhead's INT LT panel (`overhead`): the OVHD INTEG LT knob, which
+/// stands for the panels' integral lighting (turned clockwise from OFF), and
+/// the DOME switch, forward for on (the real one has BRT, DIM and OFF).
+const INT_LT_U0: f32 = 0.330;
+const INT_LT_DU: f32 = 0.045;
+fn int_lt(b: &mut Builder, g: &Face) {
+    let mut km = Mesh::default();
+    knob(&mut km, g, INT_LT_U0, 0.002, 0.0070, 133.0);
+    let k = b.add("integral light knob", G_ENGINE, km, Anim::hinge(Drive::new(Input::PanelLights, -2.0)), g.at(INT_LT_U0, 0.002), g.n(), None);
+    b.pieces[k].hotspot = Some(Hotspot::click(g.n() * 0.009, 0.010, "panel_lights"));
+    let c = g.at(INT_LT_U0 + 2.0 * INT_LT_DU, 0.004);
+    let mut lm = Mesh::default();
+    lm.lathe(&CHROME, c, g.n(), &[[0.0048, 0.0], [0.0048, 0.0016], [0.0036, 0.0020], [0.0036, 0.0040], [0.0, 0.0042]], 8, false);
+    let tip = c + g.n() * 0.0150;
+    lm.tube(&CHROME, &[c + g.n() * 0.004, tip], &|t| 0.0016 + 0.0006 * t, 8, true);
+    lm.dome(&CHROME, tip, g.n(), 0.0023, 0.0018, 8, 0.0);
+    let k = b.add("dome light switch", G_ENGINE, lm, Anim::hinge(Drive::new(Input::DomeLight, 0.90).offset(-0.45)), c, g.ax, None);
+    b.pieces[k].hotspot = Some(Hotspot::click(g.n() * 0.012, 0.011, "dome_light"));
+}
+
 /// A metal toggle switch, its lever up (+v) or down.
 fn toggle(m: &mut Mesh, f: &Face, u: f32, v: f32, up: bool) {
     hp::toggle(m, f, u, v, up);
@@ -1760,9 +1780,10 @@ fn overhead(m: &mut Mesh) {
     plate(m, &f, 0.304, v0, 0.445, v1, 132.0);
     title(m, &g, 0.375, v1 - 0.008, 0.10, "INT LT");
     for (k, s) in ["OVHD INTEG LT", "ANN LT", "DOME"].iter().enumerate() {
-        let u = 0.330 + k as f32 * 0.045;
+        let u = INT_LT_U0 + k as f32 * INT_LT_DU;
         label(m, &g, u, 0.030, 0.044, s);
-        if k == 0 { knob(m, &g, u, 0.002, 0.0070, 133.0) } else { toggle(m, &g, u, 0.004, true) }
+        // (the OVHD INTEG LT knob and the DOME switch are pieces: `int_lt`)
+        if k == 1 { toggle(m, &g, u, 0.004, true) }
     }
 
     // The systems: three columns (seen from the seats u is to the right, v aft).
@@ -2081,6 +2102,7 @@ fn controls(b: &mut Builder) {
     lm.dome(&CHROME, tip, g0.n(), 0.0023, 0.0018, 8, 0.0);
     let k = b.add("landing light switch", G_ENGINE, lm, Anim::hinge(Drive::new(Input::LandingLights, 0.90).offset(-0.45)), c, g0.ax, None);
     b.pieces[k].hotspot = Some(Hotspot::click(g0.n() * 0.012, 0.011, "landing_lights"));
+    int_lt(b, &g0);
 
     // The side-sticks (`handles::sidestick`: the gimbal, the grip, its
     // take-over pushbutton), the tillers aft and outboard of them, the rudder

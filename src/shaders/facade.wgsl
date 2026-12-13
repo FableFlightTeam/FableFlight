@@ -506,7 +506,7 @@ fn facade_shade(P: vec3f, V: vec3f, N: vec3f, Tw: vec3f, uv: vec2f, fw: vec2f, b
   // (main.rs `CITY_STOPS`): the moonlit walls and the haze drop away, the
   // lit rooms and floodlights keep most of their brightness. (Not the street
   // light washing the lowest floors: it must match the street it lights.)
-  let lg = exp2(G.misc.y * CITY_LIGHTS_BACK);
+  let lg = exp2(G.misc.y * CITY_LIGHTS_BACK) * select(1.0, nuke_lights(P), G.nuke_n.x > 0.5);
   f.on *= lg;
   f.lit *= lg;
   var albedo = f.albedo;

@@ -32,6 +32,14 @@ impl Game {
                 _ => {}
             }
         }
+        // the approach trainer flies the autopilot itself (approachfly.rs), in the physics steps (ap_drive).
+        if self.trainer_flying() {
+            if self.crashed && self.mode == Mode::Fly {
+                self.approach_handover();
+                self.ap_disconnect(None);
+            }
+            return;
+        }
         if self.mode == Mode::Fly && dt > 0.0 {
             self.follow_plan();
         }
@@ -56,6 +64,10 @@ impl Game {
 
     /// one step of the autopilot's flying: its controls over the pilot's.
     pub(crate) fn ap_drive(&mut self, dt: f64, c: &mut Controls) {
+        if self.trainer_flying() {
+            self.approach_drive(dt, c);
+            return;
+        }
         if !self.ap.on {
             return;
         }
@@ -140,6 +152,8 @@ impl Game {
 
     pub(crate) fn ap_disconnect(&mut self, why: Option<autopilot::Off>) {
         use autopilot::Off;
+        // (the approach trainer stops flying too: the pilot has the aircraft)
+        self.approach_handover();
         self.ap.disengage();
         // time comes back to real time with the pilot's hands.
         self.warp = 1;
@@ -212,6 +226,8 @@ impl Game {
 
     /// A lateral mode button: picks it (and engages the autopilot), or, pressed again, back to HDG.
     pub(crate) fn ap_lat(&mut self, m: autopilot::Lat) {
+        // (a mode picked by the pilot: the approach trainer hands over)
+        self.approach_handover();
         let s = autopilot::State::of(&self.plane);
         let m = if self.ap.on && self.ap.lat == m && m != autopilot::Lat::Hdg { autopilot::Lat::Hdg } else { m };
         // (Off, nothing set yet: the heading and altitude of the moment.)
@@ -239,6 +255,7 @@ impl Game {
     }
 
     pub(crate) fn ap_vert(&mut self, m: autopilot::Vert) {
+        self.approach_handover();
         let s = autopilot::State::of(&self.plane);
         if !self.ap.on && self.ap.alt == 0.0 {
             self.ap.sync(&s);
@@ -260,6 +277,7 @@ impl Game {
 
     /// The autothrottle on or off (holding the airspeed of the moment if none is set).
     pub(crate) fn ap_at_toggle(&mut self) {
+        self.approach_handover();
         self.ap.at = !self.ap.at;
         if self.ap.at && self.ap.spd <= 0.0 {
             self.ap.spd = autopilot::State::of(&self.plane).ias;

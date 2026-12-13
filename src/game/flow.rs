@@ -13,7 +13,9 @@ impl Game {
     }
 
     pub(crate) fn missiles_refusal(&self) -> &'static str {
-        if self.weapons.has_weapons() {
+        if self.weapons.has_bombs() {
+            t!("game.bombs_are_for_arcade_mode")
+        } else if self.weapons.has_weapons() {
             t!("game.missiles_are_for_arcade_mode")
         } else {
             t!("game.no_missiles_on_this_aircraft")
@@ -33,6 +35,8 @@ impl Game {
         self.ground = Default::default();
         self.cancel_cockpit_input();
         self.ap.disengage();
+        // (a trainer flight, if one was flying, is over; one starting sets itself up after)
+        self.trainer = None;
         self.hold_spot = None;
         self.plane.parking_brake = false;
         self.mcp_throttle = None;
@@ -63,6 +67,10 @@ impl Game {
         self.gauges = gauges::Gauges::new(&self.plane, self.frame ^ 0x9e37);
         self.weapons.reset(self.spec, &self.model.pieces);
         self.weapon_flash = None;
+        self.nukes.clear();
+        if let Some(bc) = self.bomb_cam.take() {
+            (self.cam_mode, self.head.rear) = bc.back;
+        }
         self.kills.clear();
         self.contrails.clear();
     }
@@ -126,6 +134,8 @@ impl Game {
     }
 
     pub(crate) fn start_airport(&mut self, idx: u32, runway: Option<String>, approach: bool, keep_local: bool) {
+        // (any other flight ends a trainer session, flying or not)
+        self.trainer = None;
         let a = &airports::Db::get().apts[idx as usize];
         self.status = t!("game.preparing", a.code(), a.name);
         self.status_until = self.real + 60.0;
@@ -297,6 +307,7 @@ impl Game {
     /// Back to the globe, looking at where we were.
     pub(crate) fn to_globe(&mut self) {
         self.end_flight(false);
+        self.trainer = None;
         self.end_mission();
         self.career_flight = None;
         self.set_pause_menu(false);
@@ -416,6 +427,7 @@ impl Game {
         if self.menu.starting {
             return;
         }
+        self.trainer = None;
         self.set_aircraft(aircraft::nth(self.menu.aircraft));
         // remember the start for next time.
         let db = airports::Db::get();

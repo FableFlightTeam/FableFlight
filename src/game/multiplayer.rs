@@ -60,7 +60,7 @@ impl Game {
         }
         // (The G650's, the C-130's and the Airbuses' landing lights follow their switches
         // alone, as their own exteriors show them.)
-        if pw && (if matches!(p.spec.id, 9 | 11 | 12 | 13 | 14) { p.landing_lights } else { p.gear_down }) {
+        if pw && (if matches!(p.spec.id, 9 | 11 | 12 | 13 | 15) { p.landing_lights } else { p.gear_down }) {
             flags |= mp_proto::F_LANDING;
         }
         if p.on_ground {
@@ -193,7 +193,7 @@ impl Game {
                 if hide {
                     continue;
                 }
-                objs.push(DrawObj { mesh: mesh[i], model: base * pose[i], tint: [blur, 0.0, 0.0, 0.0], glow: [0.0, spec.id as f32, 0.0, 0.0], params, cast: 0b11, glass: p.glass, cut: cut[i], ..DrawObj::DEFAULT });
+                objs.push(DrawObj { mesh: mesh[i], model: base * pose[i], tint: [blur, 0.0, 0.0, 0.0], glow: [0.0, spec.id as f32, 0.0, 0.0], params, cast: 0b11, glass: p.glass, cut: cut[i], cabin: [1.0, 0.0, 0.0, 0.0], ..DrawObj::DEFAULT });
             }
             full[k] = true;
         }

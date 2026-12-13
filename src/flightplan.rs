@@ -283,13 +283,30 @@ pub fn resolve(token: &str, near: Option<(f64, f64)>, n: usize) -> Result<Waypoi
     Err(t.to_string())
 }
 
+/// a coded leg's altitude constraint as the plan keeps it: at, at or above, at or below or
+/// between. arinc 424 section 5.29 (the faa cifp is 424-18): c is at or above altitude 2. the
+/// precision approach and step-down codes put the constraint in altitude 1 and in altitude 2
+/// the glide slope (g, h on the faf), glide slope intercept (i, j on the facf) or vertical
+/// angle (v, x, y on step-down fixes) height there: h, j and v are at or above, g, i and x at,
+/// y at or below. the plan has no glide path, so that second height is left out.
+fn alt_of(l: &navdata::RawLeg) -> Option<Alt> {
+    let (desc, a1, a2) = match l.alt_desc {
+        'C' => ('+', l.alt2?, None),
+        'H' | 'J' | 'V' => ('+', l.alt1?, None),
+        'G' | 'I' | 'X' => (' ', l.alt1?, None),
+        'Y' => ('-', l.alt1?, None),
+        d => (d, l.alt1?, l.alt2),
+    };
+    Some(Alt { desc, a1, a2 })
+}
+
 /// turns coded legs into waypoints. heading legs get a drawn spot a little way out.
 pub fn from_legs(legs: &[navdata::RawLeg], phase: Phase, name: &str, start: Option<(f64, f64)>) -> Vec<Waypoint> {
     let mut out: Vec<Waypoint> = Vec::new();
     let mut prev = start;
     let tag = Some((phase, name.to_string()));
     for l in legs {
-        let alt = l.alt1.map(|a1| Alt { desc: l.alt_desc, a1, a2: l.alt2 });
+        let alt = alt_of(l);
         let has_fix = !l.fix.is_empty();
         let fix_new = has_fix && out.last().is_none_or(|w| w.ident != l.fix);
         match l.pt.as_str() {
@@ -302,7 +319,7 @@ pub fn from_legs(legs: &[navdata::RawLeg], phase: Phase, name: &str, start: Opti
                 let Some(crs) = l.course else { continue };
                 let Some(p) = prev else { continue };
                 let (leg, ident, d) = match l.pt.as_str() {
-                    "VA" | "CA" | "FA" => match l.alt1 {
+                    "VA" | "CA" | "FA" => match alt.map(|a| a.a1) {
                         Some(a) => (Leg::Climb { course: crs, until: a }, format!("({a:.0})"), 3700.0),
                         None => (Leg::Intercept { course: crs }, "(INTC)".into(), 7400.0),
                     },
@@ -748,6 +765,30 @@ mod tests {
         // vectors never end by themselves.
         assert_eq!(p.steer((0.0, 0.3)).unwrap().track, 10.0);
         assert_eq!(p.sequence((0.5, 0.3), 60.0, 3000.0), None);
+    }
+
+    #[test]
+    fn glide_slope_and_vertical_angle_altitudes() {
+        // arinc 424 5.29: these codes put the constraint in altitude 1, with altitude 2
+        // the glide slope (intercept) or vertical path height there. the first six are
+        // real faa cifp legs: J at YIGBO (F45 ILS 09R) is 2000 or above, intercept at 1600.
+        let leg = |fix: &str, desc: char, a1: Option<f64>, a2: Option<f64>| navdata::RawLeg { fix: fix.into(), lat: 0.0, lon: 0.1, pt: "TF".into(), course: None, alt_desc: desc, alt1: a1, alt2: a2, speed: None };
+        let legs = vec![
+            leg("YIGBO", 'J', Some(2000.0), Some(1600.0)),
+            leg("AZCID", 'H', Some(1600.0), Some(1600.0)),
+            leg("WIMEN", 'V', Some(4020.0), Some(4020.0)),
+            leg("FIRPI", 'I', Some(9000.0), Some(8000.0)),
+            leg("PLAZA", 'G', Some(1800.0), Some(1800.0)),
+            leg("SWLTR", 'X', Some(1020.0), Some(1020.0)),
+            leg("YYYYY", 'Y', Some(3000.0), Some(2800.0)),
+            leg("CCCCC", 'C', None, Some(4000.0)),
+            leg("BBBBB", 'B', Some(5000.0), Some(3000.0)),
+        ];
+        let wps = from_legs(&legs, Phase::App, "I09R", Some((0.0, 0.0)));
+        let got: Vec<(&str, String)> = wps.iter().map(|w| (w.ident.as_str(), w.alt.map(|a| a.text()).unwrap_or_default())).collect();
+        let want = [("YIGBO", "2000A"), ("AZCID", "1600A"), ("WIMEN", "4020A"), ("FIRPI", "9000"), ("PLAZA", "1800"), ("SWLTR", "1020"), ("YYYYY", "3000B"), ("CCCCC", "4000A"), ("BBBBB", "5000B 3000A")];
+        assert_eq!(got, want.iter().map(|(i, t)| (*i, t.to_string())).collect::<Vec<_>>());
+        assert_eq!(wps[0].alt, Some(Alt { desc: '+', a1: 2000.0, a2: None }));
     }
 
     #[test]

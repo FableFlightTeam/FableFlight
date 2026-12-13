@@ -456,6 +456,14 @@ impl Game {
                     egui::Grid::new("weapons").num_columns(2).spacing([14.0, 3.0]).show(ui, |ui| {
                         let arm_col = if !armed { DIM } else if power { menu::OK } else { amber };
                         row(ui, t!("flight.master_arm"), if armed { "ON".into() } else { "OFF".into() }, arm_col);
+                        if let (true, Some(bay)) = (self.weapons.has_bombs(), self.weapons.bay) {
+                            // A bomber: what is left on each launcher, and whether the bays are open.
+                            let n = self.weapons.bombs_left();
+                            row(ui, t!("flight.bombs"), format!("{}  ·  L {}  ·  R {}", bay.name, n.first().unwrap_or(&0), n.get(1).unwrap_or(&0)), TEXT);
+                            let (line, col) = if p.canopy >= 0.98 { ("OPEN", if armed { menu::OK } else { TEXT }) } else if p.canopy > 0.0 { ("MOVING", amber) } else { ("SHUT", DIM) };
+                            row(ui, t!("flight.bay_doors"), line.into(), col);
+                            return;
+                        }
                         let (mut left, mut right) = (0u8, 0u8);
                         for (i, st) in self.weapons.stations.iter().enumerate() {
                             if self.weapons.loaded(i) {

@@ -42,10 +42,10 @@ impl Game {
             "speedbrake" if self.spec.chute.is_some() => t!("game.drag_chute"),
             "ignition" if self.spec.id == 11 => t!("game.condition_levers"),
             "canopy" if self.spec.id == 11 => t!("game.cargo_ramp_door"),
-            "ignition" if self.spec.id == 14 => t!("game.engine_masters"),
-            "starter" if self.spec.id == 14 => t!("game.eng_start_selector"),
-            "battery_l" if self.spec.id == 14 => t!("game.a380_bat1"),
-            "battery_r" if self.spec.id == 14 => t!("game.a380_bat2"),
+            "ignition" if self.spec.id == 15 => t!("game.engine_masters"),
+            "starter" if self.spec.id == 15 => t!("game.eng_start_selector"),
+            "battery_l" if self.spec.id == 15 => t!("game.a380_bat1"),
+            "battery_r" if self.spec.id == 15 => t!("game.a380_bat2"),
             _ => bind::ACTIONS
                 .iter()
                 .find(|a| a.id == id)

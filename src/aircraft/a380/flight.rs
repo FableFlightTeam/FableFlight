@@ -488,7 +488,7 @@ pub static RIG: crate::aero::Rig = crate::aero::Rig {
 };
 
 pub static SPEC: Spec = Spec {
-    id: 14,
+    id: 15,
     rig: Some(&RIG),
     name: "Airbus A380-800",
     keys: &["a380", "a380-800", "a388", "superjumbo"],

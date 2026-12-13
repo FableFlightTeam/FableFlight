@@ -862,6 +862,8 @@ pub enum Page {
     Ground,
     /// the pilot's logbook (flightlog.rs)
     Logbook,
+    /// the approach trainer's briefing (approachcoach.rs), while there is a trainer flight
+    Briefing,
 }
 
 impl Page {
@@ -884,12 +886,16 @@ impl Page {
             Page::Flights => "Flights",
             Page::Ground => "Ground",
             Page::Logbook => "Logbook",
+            Page::Briefing => "Briefing",
         }
     }
 
     /// The name shown on its tab, in the interface language (`name` stays
     /// English: the command line's `--pause-menu` goes by it).
     pub fn label(self) -> &'static str {
+        if self == Page::Briefing {
+            return crate::i18n::tr("coach.ui_briefing");
+        }
         crate::i18n::tr_en(self.name())
     }
 
@@ -909,6 +915,7 @@ impl Page {
         match s.as_str() {
             "pause" | "menu" => return Some(Page::Game),
             "airports" | "places" => return Some(Page::Places),
+            "briefing" => return Some(Page::Briefing),
             _ => {}
         }
         Page::INFO.into_iter().chain(Page::PAUSE).find(|p| p.name().to_lowercase().starts_with(&s))
@@ -940,6 +947,8 @@ pub const CONTROLS: &[(&str, &[(&str, &str)])] = &[
         ("[ / ]", "OBS course left / right"),
         ("X", "altimeter to the QNH"),
         (".", "parking brake"),
+        ("F10", "panel and instrument lights"),
+        ("End", "cockpit dome light"),
         ("Caps Lock", "push to talk to atc (hold)"),
     ]),
     ("VIEW", &[
@@ -947,6 +956,7 @@ pub const CONTROLS: &[(&str, &[(&str, &str)])] = &[
         ("F6 / ISO key", "toggle fixed rear view"),
         ("Mouse drag", "look around"),
         ("Click / wheel", "cockpit: work a switch, turn a knob (Cessna)"),
+        ("Del", "cockpit: show every control you can click"),
         ("Mouse wheel", "camera distance / cockpit zoom"),
         ("H", "hide / show the HUD"),
         ("`", "hide / show the minimap"),

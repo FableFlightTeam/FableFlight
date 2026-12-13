@@ -15,7 +15,7 @@ impl Game {
         // (The navigation lights, beacon and strobes run off the bus.)
         let (lit, pw) = if p.sys.powered() { (1000.0, 1.0) } else { (0.0, 0.0) };
         g[0][1] += self.radios.alt_error_ft(self.wx.qnh) as f32;
-        if matches!(p.spec.id, 9 | 12 | 13 | 14) && p.sys.powered() {
+        if matches!(p.spec.id, 9 | 12 | 13 | 15) && p.sys.powered() {
             // The G650's (and the A350's, the A320's and the A380's) attitude and heading come from its inertial reference
             // units, not the vacuum gyro and DG the gauges model: the aircraft's
             // own, as soon as the bus is powered (the IRS alignment is not simulated).
@@ -38,6 +38,7 @@ impl Game {
             // The Raptor's F119s are taken to run like the Hornet's.
             // Concorde's Olympus 593 turbojets: about 350 C idling, 750 C flat out.
             // The Blackbird's J58s: about 400 C idling, 795 C at military power and in afterburner.
+            // The B-2's F118s are taken to run like the G650's BR725s (an estimate).
             // The G650's BR725s show ITT: taken as about 440 C idling and 870 C at take-off
             // power, an estimate (no published figures found).
             // The A350's Trent XWB-84s: taken as about 420 C idling and 850 C
@@ -46,7 +47,7 @@ impl Game {
             // The A380's Trent 970s show trimmed TGT, red line 900 C (take-off, 5 min; 850 C
             // maximum continuous: EASA TCDS E.012): taken as about 480 C idling and 820 C at
             // TOGA at sea level, ISA [est: no published running figures found].)
-            let (idle_t, rise) = match self.spec.id { 2 | 4 => (400.0, 380.0), 3 => (250.0, 330.0), 6 => (350.0, 400.0), 7 => (80.0, 740.0), 9 => (440.0, 430.0), 12 => (420.0, 430.0), 13 => (450.0, 420.0), 14 => (480.0, 350.0), _ => (440.0, 200.0) };
+            let (idle_t, rise) = match self.spec.id { 2 | 4 => (400.0, 380.0), 3 => (250.0, 330.0), 6 => (350.0, 400.0), 7 => (80.0, 740.0), 9 | 14 => (440.0, 430.0), 12 => (420.0, 430.0), 13 => (450.0, 420.0), 15 => (480.0, 350.0), _ => (440.0, 200.0) };
             let egt = oat + (idle_t - oat + rise * x.powf(1.4)) * running;
             // (The C-130's T56s show turbine inlet temperature: taken as about 560 C at
             // low-speed ground idle rising to about 1,010 C at take-off power, the
@@ -74,7 +75,7 @@ impl Game {
                 // (The C-130 has no Machmeter: its elevator trim tab indicator reads the pitch trim from that slot.)
                 [if self.spec.id == 11 { p.trim as f32 } else { mach as f32 }, gs as f32, (agl * 3.28084) as f32, tat as f32],
                 [p.throttle as f32, local as f32, p.gear as f32, p.flap_deg() as f32],
-                [lit + card.rem_euclid(360.0), strobe * pw, beacon as f32 * pw, if (if matches!(self.spec.id, 0 | 9 | 10 | 14) { p.landing_lights } else { p.gear_down }) && p.sys.powered() { 1.0 } else { 0.0 }],
+                [lit + card.rem_euclid(360.0), strobe * pw, beacon as f32 * pw, if (if matches!(self.spec.id, 0 | 9 | 10 | 15) { p.landing_lights } else { p.gear_down }) && p.sys.powered() { 1.0 } else { 0.0 }],
             ];
         }
         // Row 5's first slot carries the nav lights (on above 1000) and the compass card.
@@ -86,6 +87,31 @@ impl Game {
             [g[4][0], local as f32, p.gear as f32, p.flap_deg() as f32],
             [lit + card.rem_euclid(360.0), strobe * pw, beacon as f32 * pw, if (if matches!(self.spec.id, 0 | 10) { p.landing_lights } else { p.gear_down }) && p.sys.powered() { 1.0 } else { 0.0 }],
         ]
+    }
+
+    /// The cockpit's lights for plane.wgsl (`DrawObj::cabin` and `dome`): the
+    /// panel and instrument lighting and the dome light, each 0..1 as switched
+    /// and powered by the bus, and whether the sunlight bounces round the
+    /// cockpit (with the ambient occlusion setting); the dome light's place in
+    /// the body frame, under its lens where the cockpit has one, else a little
+    /// under the roof on the centreline, behind the pilots' heads, with its reach;
+    /// and where the panel ahead glows from.
+    pub(crate) fn cabin_lights(&self) -> ([f32; 4], [f32; 4], [f32; 4]) {
+        let p = &self.plane;
+        let pw = if p.sys.powered() { 1.0 } else { 0.0 };
+        let eye = self.spec.eye;
+        let big = self.spec.span > 30.0;
+        let back = if big { 0.55 } else { 0.22 };
+        let (top, _, _) = (self.spec.fuse)(eye.z + back);
+        let y = (top - if big { 0.12 } else { 0.07 }).clamp(eye.y + 0.12, eye.y + 0.9);
+        // (from its lens, where the cockpit has one: a little under it)
+        let at = self.lamps.iter().find(|l| l.id == airframe::lamp::DOME as u32).map_or(glam::Vec3::new(0.0, y, eye.z + back), |l| l.at - glam::Vec3::Y * 0.03);
+        let reach = if big { 5.0 } else { 2.6 };
+        // The panel in front of the pilot, whose displays light them: more of
+        // it screens in the jets' glass cockpits than in the dials of the light aircraft.
+        let (ahead, below) = if big { (0.85, 0.32) } else { (0.66, 0.24) };
+        let screens = if self.spec.is_jet() { 1.0 } else { 0.45 };
+        ([p.panel_lights as u8 as f32 * pw, p.dome_light as u8 as f32 * pw, 1.0, self.gfx_eff.ao as u8 as f32], [at.x, at.y, at.z, reach], [eye.x, eye.y - below, eye.z - ahead, screens * pw])
     }
 
     /// The flown aircraft's outside lights: a glow sprite on each lens
@@ -106,6 +132,10 @@ impl Game {
             xs.iter().sum::<f32>() / xs.len().max(1) as f32
         };
         for l in &self.lamps {
+            // (the dome light shines inside: cabin_lights)
+            if l.id == lamp::DOME as u32 {
+                continue;
+            }
             let p = &self.model.pieces[l.piece];
             if dm.hidden(p) || !dm.tears_for(p).iter().all(|t| t.keeps(l.at)) {
                 continue;
@@ -286,7 +316,7 @@ impl Game {
         if matches!(p.spec.id, 12 | 13) {
             self.a350_globals(&mut data, agl);
         }
-        if p.spec.id == 14 {
+        if p.spec.id == 15 {
             // (The A380's VLS and flap lever / slats, in slots only the piston gauges read.)
             aircraft::a380::deck::globals(p, &mut data);
         }

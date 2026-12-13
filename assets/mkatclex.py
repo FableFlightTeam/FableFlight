@@ -4,8 +4,9 @@
 Kokoro (src/atc/tts.rs) reads phonemes, not text. The usual way to get them
 is espeak-ng at run time, a GPL C library that is awkward to build on every
 platform. But ATC speech is a closed vocabulary: the phraseology, numbers,
-the phonetic alphabet, and the names of the places controllers call
-themselves after. So this script asks espeak-ng once, here, for every word
+the phonetic alphabet, the names of the places controllers call
+themselves after, and the approach coach's callouts (the coach.* lines of
+assets/locales/eng.lng, src/approachcoach.rs). So this script asks espeak-ng once, here, for every word
 the game can say, and the game looks them up. Anything else is spelled out.
 
 The file is gzipped text:
@@ -55,6 +56,13 @@ took use vacate vfr am over your time zulu degrees by ready niner
 norcal socal potomac chicago new york boston jacksonville
 """
 
+# The coach says numbers in words, units in full and runways by their side.
+COACH_NUMBERS = """
+zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen
+sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety
+hundred thousand minus point feet knots miles metres degrees per minute minutes runway left right center
+"""
+
 LETTER_NAMES = {
     "a": "ay", "b": "bee", "c": "see", "d": "dee", "e": "ee", "f": "eff", "g": "gee",
     "h": "aitch", "i": "eye", "j": "jay", "k": "kay", "l": "el", "m": "em", "n": "en",
@@ -77,14 +85,32 @@ def station_words():
     return {w for w in words if len(w) > 1}
 
 
+def coach_words():
+    """The words of the approach coach's english lines. An all-capitals word
+    (MDA, VREF, ATC) is spelled out, as it is said, and a placeholder is not
+    a word."""
+    words = set(re.findall(r"[a-z]+", COACH_NUMBERS))
+    with open("assets/locales/eng.lng", encoding="utf-8") as f:
+        for line in f:
+            m = re.match(r'\s*coach\.\w+\s*=\s*"(.*)"\s*$', line)
+            if not m:
+                continue
+            text = re.sub(r"\{[^}]*\}", " ", m.group(1))
+            for w in re.findall(r"[A-Za-z][A-Za-z']*", text):
+                w = w.strip("'")
+                if len(w) > 1 and not w.isupper():
+                    words.add(w.lower())
+    return words
+
+
 def main():
     Tokenizer()  # points phonemizer at kokoro-onnx's espeak-ng
-    base = set(re.findall(r"[a-z]+", PHRASEOLOGY))
+    base = set(re.findall(r"[a-z]+", PHRASEOLOGY)) | coach_words()
     words = sorted(base | station_words())
     keys = words + [f"letter:{c}" for c in LETTER_NAMES]
     texts = words + list(LETTER_NAMES.values())
     ph = phonemizer.phonemize(texts, "en-us", preserve_punctuation=False, with_stress=True, njobs=4)
-    with gzip.open("assets/atc_lexicon.tsv.gz", "wt", encoding="utf-8", compresslevel=9) as out:
+    with gzip.open("assets/atc_lexicon.tsv.gz", "wt", encoding="utf-8", newline="\n", compresslevel=9) as out:
         out.write("#vocab\n")
         for sym, i in sorted(DEFAULT_VOCAB.items(), key=lambda kv: kv[1]):
             out.write(f"{sym}\t{i}\n")
