@@ -1,0 +1,1430 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<digital_tpp cycle="2612" from_edate="0901Z  11/26/26" to_edate="0901Z  12/24/26">
+  <state_code ID="CA" state_fullname="CALIFORNIA">
+    <city_name ID="CONCORD" volume="SW-2">
+      <airport_name ID="BUCHANAN FLD" military="N" apt_ident="CCR" icao_ident="KCCR" alnum="5320">
+        <record>
+          <chartseq>10100</chartseq>
+          <chart_code>MIN</chart_code>
+          <chart_name>TAKEOFF MINIMUMS</chart_name>
+          <useraction />
+          <pdf_name>SW2TO.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection>L</bvsection>
+          <bvpage />
+          <procuid />
+          <two_colored>N</two_colored>
+          <civil />
+          <faanfd18 />
+          <copter />
+          <amdtnum />
+          <amdtdate />
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS) RWY 19R</chart_name>
+          <useraction />
+          <pdf_name>05320R19R.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>48</bvpage>
+          <procuid>31431</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>1A</amdtnum>
+          <amdtdate>07/14/2022</amdtdate>
+        </record>
+        <record>
+          <chartseq>54500</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>LDA RWY 19R</chart_name>
+          <useraction />
+          <pdf_name>05320LDA19R.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>49</bvpage>
+          <procuid>5530</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>9B</amdtnum>
+          <amdtdate>07/14/2022</amdtdate>
+        </record>
+        <record>
+          <chartseq>55800</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>VOR RWY 19R</chart_name>
+          <useraction />
+          <pdf_name>05320V19R.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>50</bvpage>
+          <procuid>5524</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>14B</amdtnum>
+          <amdtdate>07/14/2022</amdtdate>
+        </record>
+      </airport_name>
+    </city_name>
+    <city_name ID="MONTEREY" volume="SW-2">
+      <airport_name ID="MONTEREY RGNL" military="N" apt_ident="MRY" icao_ident="KMRY" alnum="271">
+        <record>
+          <chartseq>10100</chartseq>
+          <chart_code>MIN</chart_code>
+          <chart_name>TAKEOFF MINIMUMS</chart_name>
+          <useraction />
+          <pdf_name>SW2TO.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection>L</bvsection>
+          <bvpage />
+          <procuid />
+          <two_colored>N</two_colored>
+          <civil />
+          <faanfd18 />
+          <copter />
+          <amdtnum />
+          <amdtdate />
+        </record>
+        <record>
+          <chartseq>50750</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>ILS OR LOC RWY 10R</chart_name>
+          <useraction />
+          <pdf_name>00271IL10R.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>151</bvpage>
+          <procuid>1356</procuid>
+          <two_colored>Y</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>29A</amdtnum>
+          <amdtdate>09/10/2020</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS) RWY 10R</chart_name>
+          <useraction />
+          <pdf_name>00271R10R.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>152</bvpage>
+          <procuid>21620</procuid>
+          <two_colored>Y</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>2</amdtnum>
+          <amdtdate>04/17/2025</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS) Y RWY 28L</chart_name>
+          <useraction />
+          <pdf_name>00271RY28L.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>153</bvpage>
+          <procuid>24437</procuid>
+          <two_colored>Y</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>1A</amdtnum>
+          <amdtdate>09/03/2026</amdtdate>
+        </record>
+        <record>
+          <chartseq>54000</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>LOC RWY 28L</chart_name>
+          <useraction />
+          <pdf_name>00271L28L.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>154</bvpage>
+          <procuid>1351</procuid>
+          <two_colored>Y</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>5</amdtnum>
+          <amdtdate>01/30/2020</amdtdate>
+        </record>
+        <record>
+          <chartseq>59500</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RACEWAY VISUAL RWY 28L</chart_name>
+          <useraction />
+          <pdf_name>00271RACEWAY_VIS28L.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>155</bvpage>
+          <procuid>39845</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum />
+          <amdtdate />
+        </record>
+      </airport_name>
+    </city_name>
+    <city_name ID="NAPA" volume="SW-2">
+      <airport_name ID="NAPA COUNTY" military="N" apt_ident="APC" icao_ident="KAPC" alnum="281">
+        <record>
+          <chartseq>10100</chartseq>
+          <chart_code>MIN</chart_code>
+          <chart_name>TAKEOFF MINIMUMS</chart_name>
+          <useraction />
+          <pdf_name>SW2TO.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection>L</bvsection>
+          <bvpage />
+          <procuid />
+          <two_colored>N</two_colored>
+          <civil />
+          <faanfd18 />
+          <copter />
+          <amdtnum />
+          <amdtdate />
+        </record>
+        <record>
+          <chartseq>50750</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>ILS Z OR LOC Z RWY 01L</chart_name>
+          <useraction />
+          <pdf_name>00281IZLZ1L.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>171</bvpage>
+          <procuid>31153</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>2</amdtnum>
+          <amdtdate>05/14/2026</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS) RWY 06</chart_name>
+          <useraction />
+          <pdf_name>00281R6.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>172</bvpage>
+          <procuid>19215</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>3</amdtnum>
+          <amdtdate>03/24/2022</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS) RWY 19R</chart_name>
+          <useraction />
+          <pdf_name>00281R19R.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>173</bvpage>
+          <procuid>41705</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>0</amdtnum>
+          <amdtdate>09/05/2024</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS) Y RWY 01L</chart_name>
+          <useraction />
+          <pdf_name>00281RY1L.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>174</bvpage>
+          <procuid>21780</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>4</amdtnum>
+          <amdtdate>05/14/2026</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS) Z RWY 01L</chart_name>
+          <useraction />
+          <pdf_name>00281RZ1L.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>175</bvpage>
+          <procuid>25571</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>3</amdtnum>
+          <amdtdate>05/14/2026</amdtdate>
+        </record>
+        <record>
+          <chartseq>55800</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>VOR RWY 06</chart_name>
+          <useraction />
+          <pdf_name>00281V6.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>176</bvpage>
+          <procuid>1381</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>15</amdtnum>
+          <amdtdate>03/24/2022</amdtdate>
+        </record>
+      </airport_name>
+    </city_name>
+    <city_name ID="OAKLAND" volume="SW-2">
+      <airport_name ID="OAKLAND SAN FRANCISCO BAY" military="N" apt_ident="OAK" icao_ident="KOAK" alnum="294">
+        <record>
+          <chartseq>10100</chartseq>
+          <chart_code>MIN</chart_code>
+          <chart_name>TAKEOFF MINIMUMS</chart_name>
+          <useraction />
+          <pdf_name>SW2TO.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection>L</bvsection>
+          <bvpage />
+          <procuid />
+          <two_colored>N</two_colored>
+          <civil />
+          <faanfd18 />
+          <copter />
+          <amdtnum />
+          <amdtdate />
+        </record>
+        <record>
+          <chartseq>50750</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>ILS OR LOC RWY 12</chart_name>
+          <useraction />
+          <pdf_name>00294IL12.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>188</bvpage>
+          <procuid>1486</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>8B</amdtnum>
+          <amdtdate>03/26/2020</amdtdate>
+        </record>
+        <record>
+          <chartseq>50750</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>ILS OR LOC RWY 28R</chart_name>
+          <useraction />
+          <pdf_name>00294IL28R.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>189</bvpage>
+          <procuid>1491</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>38</amdtnum>
+          <amdtdate>06/12/2025</amdtdate>
+        </record>
+        <record>
+          <chartseq>50750</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>ILS OR LOC RWY 30</chart_name>
+          <useraction />
+          <pdf_name>00294IL30.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>190</bvpage>
+          <procuid>1492</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>32</amdtnum>
+          <amdtdate>06/12/2025</amdtdate>
+        </record>
+        <record>
+          <chartseq>51125</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>ILS RWY 12 (SA CAT I)</chart_name>
+          <useraction />
+          <pdf_name>00294I12SAC1.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>191</bvpage>
+          <procuid>35278</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>8B</amdtnum>
+          <amdtdate>03/26/2020</amdtdate>
+        </record>
+        <record>
+          <chartseq>51125</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>ILS RWY 30 (SA CAT I)</chart_name>
+          <useraction />
+          <pdf_name>00294I30SAC1.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>192</bvpage>
+          <procuid>35005</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>32</amdtnum>
+          <amdtdate>06/12/2025</amdtdate>
+        </record>
+        <record>
+          <chartseq>51600</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>ILS RWY 30 (CAT II - III)</chart_name>
+          <useraction />
+          <pdf_name>00294I30C2_3.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>193</bvpage>
+          <procuid>35004</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>32</amdtnum>
+          <amdtdate>06/12/2025</amdtdate>
+        </record>
+        <record>
+          <chartseq>53500</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (RNP) Z RWY 12</chart_name>
+          <useraction />
+          <pdf_name>00294RRZ12.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>194</bvpage>
+          <procuid>26709</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>2</amdtnum>
+          <amdtdate>09/13/2018</amdtdate>
+        </record>
+        <record>
+          <chartseq>53500</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (RNP) Z RWY 28L</chart_name>
+          <useraction />
+          <pdf_name>00294RRZ28L.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>195</bvpage>
+          <procuid>26710</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>3</amdtnum>
+          <amdtdate>06/12/2025</amdtdate>
+        </record>
+        <record>
+          <chartseq>53500</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (RNP) Z RWY 28R</chart_name>
+          <useraction />
+          <pdf_name>00294RRZ28R.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>196</bvpage>
+          <procuid>26738</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>3</amdtnum>
+          <amdtdate>06/12/2025</amdtdate>
+        </record>
+        <record>
+          <chartseq>53500</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (RNP) Z RWY 30</chart_name>
+          <useraction />
+          <pdf_name>00294RRZ30.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>197</bvpage>
+          <procuid>26739</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>4</amdtnum>
+          <amdtdate>06/12/2025</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS) RWY 10L</chart_name>
+          <useraction />
+          <pdf_name>00294R10L.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>198</bvpage>
+          <procuid>17040</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>2</amdtnum>
+          <amdtdate>09/18/2014</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS) RWY 10R</chart_name>
+          <useraction />
+          <pdf_name>00294R10R.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>199</bvpage>
+          <procuid>17038</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>2</amdtnum>
+          <amdtdate>09/18/2014</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS) Y RWY 12</chart_name>
+          <useraction />
+          <pdf_name>00294RY12.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>200</bvpage>
+          <procuid>17037</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>3A</amdtnum>
+          <amdtdate>08/17/2017</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS) Y RWY 28L</chart_name>
+          <useraction />
+          <pdf_name>00294RY28L.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>201</bvpage>
+          <procuid>17039</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>5</amdtnum>
+          <amdtdate>06/12/2025</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS) Y RWY 28R</chart_name>
+          <useraction />
+          <pdf_name>00294RY28R.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>202</bvpage>
+          <procuid>17043</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>4</amdtnum>
+          <amdtdate>06/12/2025</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS) Y RWY 30</chart_name>
+          <useraction />
+          <pdf_name>00294RY30.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>203</bvpage>
+          <procuid>17041</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>6</amdtnum>
+          <amdtdate>06/12/2025</amdtdate>
+        </record>
+        <record>
+          <chartseq>55800</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>VOR RWY 10R</chart_name>
+          <useraction />
+          <pdf_name>00294V10R.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>204</bvpage>
+          <procuid>1495</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>10A</amdtnum>
+          <amdtdate>09/15/2016</amdtdate>
+        </record>
+      </airport_name>
+    </city_name>
+    <city_name ID="SAN FRANCISCO" volume="SW-2">
+      <airport_name ID="SAN FRANCISCO INTL" military="N" apt_ident="SFO" icao_ident="KSFO" alnum="375">
+        <record>
+          <chartseq>10100</chartseq>
+          <chart_code>MIN</chart_code>
+          <chart_name>TAKEOFF MINIMUMS</chart_name>
+          <useraction />
+          <pdf_name>SW2TO.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection>L</bvsection>
+          <bvpage />
+          <procuid />
+          <two_colored>N</two_colored>
+          <civil />
+          <faanfd18 />
+          <copter />
+          <amdtnum />
+          <amdtdate />
+        </record>
+        <record>
+          <chartseq>50750</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>ILS OR LOC RWY 19L</chart_name>
+          <useraction />
+          <pdf_name>00375IL19L.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>301</bvpage>
+          <procuid>1923</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>23A</amdtnum>
+          <amdtdate>05/14/2026</amdtdate>
+        </record>
+        <record>
+          <chartseq>50750</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>ILS OR LOC RWY 28L</chart_name>
+          <useraction />
+          <pdf_name>00375IL28L.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>302</bvpage>
+          <procuid>1922</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>27C</amdtnum>
+          <amdtdate>08/11/2022</amdtdate>
+        </record>
+        <record>
+          <chartseq>50750</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>ILS OR LOC RWY 28R</chart_name>
+          <useraction />
+          <pdf_name>00375IL28R.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>303</bvpage>
+          <procuid>1930</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>15B</amdtnum>
+          <amdtdate>05/19/2022</amdtdate>
+        </record>
+        <record>
+          <chartseq>51125</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>ILS RWY 28R (SA CAT I)</chart_name>
+          <useraction />
+          <pdf_name>00375I28RSAC1.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>304</bvpage>
+          <procuid>34118</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>15B</amdtnum>
+          <amdtdate>05/19/2022</amdtdate>
+        </record>
+        <record>
+          <chartseq>51600</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>ILS RWY 28R (CAT II - III)</chart_name>
+          <useraction />
+          <pdf_name>00375I28RC2_3.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>305</bvpage>
+          <procuid>1917</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>15B</amdtnum>
+          <amdtdate>05/19/2022</amdtdate>
+        </record>
+        <record>
+          <chartseq>51750</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>ILS RWY 28L (SA CAT II)</chart_name>
+          <useraction />
+          <pdf_name>00375I28LSAC2.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>306</bvpage>
+          <procuid>33920</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>27C</amdtnum>
+          <amdtdate>08/11/2022</amdtdate>
+        </record>
+        <record>
+          <chartseq>53300</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>GLS RWY 19L</chart_name>
+          <useraction />
+          <pdf_name>00375GLS19L.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>307</bvpage>
+          <procuid>40619</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>1</amdtnum>
+          <amdtdate>11/30/2023</amdtdate>
+        </record>
+        <record>
+          <chartseq>53300</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>GLS RWY 19R</chart_name>
+          <useraction />
+          <pdf_name>00375GLS19R.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>308</bvpage>
+          <procuid>40620</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>1</amdtnum>
+          <amdtdate>11/30/2023</amdtdate>
+        </record>
+        <record>
+          <chartseq>53300</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>GLS RWY 28L</chart_name>
+          <useraction />
+          <pdf_name>00375GLS28L.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>309</bvpage>
+          <procuid>40621</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>0</amdtnum>
+          <amdtdate>12/02/2021</amdtdate>
+        </record>
+        <record>
+          <chartseq>53300</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>GLS RWY 28R</chart_name>
+          <useraction />
+          <pdf_name>00375GLS28R.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>310</bvpage>
+          <procuid>40622</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>0</amdtnum>
+          <amdtdate>12/02/2021</amdtdate>
+        </record>
+        <record>
+          <chartseq>53500</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (RNP) Y RWY 28R</chart_name>
+          <useraction />
+          <pdf_name>00375RRY28R.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>311</bvpage>
+          <procuid>20924</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>5</amdtnum>
+          <amdtdate>09/13/2018</amdtdate>
+        </record>
+        <record>
+          <chartseq>53500</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (RNP) Z RWY 10R</chart_name>
+          <useraction />
+          <pdf_name>00375RRZ10R.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>312</bvpage>
+          <procuid>23195</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>2A</amdtnum>
+          <amdtdate>06/26/2014</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS) RWY 10L</chart_name>
+          <useraction />
+          <pdf_name>00375R10L.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>313</bvpage>
+          <procuid>16074</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>3</amdtnum>
+          <amdtdate>07/11/2024</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS) RWY 19L</chart_name>
+          <useraction />
+          <pdf_name>00375R19L.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>314</bvpage>
+          <procuid>17024</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>4</amdtnum>
+          <amdtdate>11/30/2023</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS) RWY 28L</chart_name>
+          <useraction />
+          <pdf_name>00375R28L.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>315</bvpage>
+          <procuid>17018</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>7</amdtnum>
+          <amdtdate>09/13/2018</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS) U RWY 28R</chart_name>
+          <useraction />
+          <pdf_name>00375RU28R.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>316</bvpage>
+          <procuid>42423</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>0</amdtnum>
+          <amdtdate>07/09/2026</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS) Y RWY 10R</chart_name>
+          <useraction />
+          <pdf_name>00375RY10R.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>317</bvpage>
+          <procuid>17020</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>2A</amdtnum>
+          <amdtdate>06/26/2014</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS) Y RWY 19R</chart_name>
+          <useraction />
+          <pdf_name>00375RY19R.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>318</bvpage>
+          <procuid>17022</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>4</amdtnum>
+          <amdtdate>11/30/2023</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS) Z RWY 19R</chart_name>
+          <useraction />
+          <pdf_name>00375RZ19R.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>319</bvpage>
+          <procuid>41216</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>0A</amdtnum>
+          <amdtdate>04/17/2025</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS) Z RWY 28R</chart_name>
+          <useraction />
+          <pdf_name>00375RZ28R.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>320</bvpage>
+          <procuid>16075</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>8</amdtnum>
+          <amdtdate>10/31/2024</amdtdate>
+        </record>
+        <record>
+          <chartseq>59500</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>QUIET BRIDGE VISUAL RWY 28R</chart_name>
+          <useraction />
+          <pdf_name>00375QUIETBRIDGE_VIS28R.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>321</bvpage>
+          <procuid>42562</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum />
+          <amdtdate />
+        </record>
+        <record>
+          <chartseq>59500</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>TIPP TOE VISUAL RWY 28L/R</chart_name>
+          <useraction />
+          <pdf_name>00375TIPPTOE_VIS28LR.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>322</bvpage>
+          <procuid>1925</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum />
+          <amdtdate />
+        </record>
+      </airport_name>
+    </city_name>
+  </state_code>
+  <state_code ID="CO" state_fullname="COLORADO">
+    <city_name ID="GUNNISON" volume="SW-1">
+      <airport_name ID="GUNNISON-CRESTED BUTTE RGNL" military="N" apt_ident="GUC" icao_ident="KGUC" alnum="517">
+        <record>
+          <chartseq>10100</chartseq>
+          <chart_code>MIN</chart_code>
+          <chart_name>TAKEOFF MINIMUMS</chart_name>
+          <useraction />
+          <pdf_name>SW1TO.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection>L</bvsection>
+          <bvpage />
+          <procuid />
+          <two_colored>N</two_colored>
+          <civil />
+          <faanfd18 />
+          <copter />
+          <amdtnum />
+          <amdtdate />
+        </record>
+        <record>
+          <chartseq>50750</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>ILS OR LOC RWY 07</chart_name>
+          <useraction />
+          <pdf_name>00517IL7.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>396</bvpage>
+          <procuid>2523</procuid>
+          <two_colored>Y</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>6</amdtnum>
+          <amdtdate>10/29/2026</amdtdate>
+        </record>
+        <record>
+          <chartseq>53500</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (RNP) RWY 07</chart_name>
+          <useraction />
+          <pdf_name>00517RR7.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>397</bvpage>
+          <procuid>25509</procuid>
+          <two_colored>Y</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>1</amdtnum>
+          <amdtdate>10/29/2026</amdtdate>
+        </record>
+        <record>
+          <chartseq>53500</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (RNP) RWY 25</chart_name>
+          <useraction />
+          <pdf_name>00517RR25.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>398</bvpage>
+          <procuid>25510</procuid>
+          <two_colored>Y</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>1</amdtnum>
+          <amdtdate>10/29/2026</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS)-B</chart_name>
+          <useraction />
+          <pdf_name>00517RB.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>399</bvpage>
+          <procuid>42435</procuid>
+          <two_colored>Y</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>0</amdtnum>
+          <amdtdate>10/29/2026</amdtdate>
+        </record>
+        <record>
+          <chartseq>55800</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>VOR-A</chart_name>
+          <useraction />
+          <pdf_name>00517VA.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>400</bvpage>
+          <procuid>42421</procuid>
+          <two_colored>Y</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>0</amdtnum>
+          <amdtdate>10/29/2026</amdtdate>
+        </record>
+      </airport_name>
+    </city_name>
+  </state_code>
+  <state_code ID="KS" state_fullname="KANSAS">
+    <city_name ID="WAKEENEY" volume="NC-2">
+      <airport_name ID="TREGO WAKEENEY" military="N" apt_ident="0H1" icao_ident="" alnum="10685">
+        <record>
+          <chartseq>10100</chartseq>
+          <chart_code>MIN</chart_code>
+          <chart_name>TAKEOFF MINIMUMS</chart_name>
+          <useraction />
+          <pdf_name>NC2TO.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection>L</bvsection>
+          <bvpage />
+          <procuid />
+          <two_colored>N</two_colored>
+          <civil />
+          <faanfd18 />
+          <copter />
+          <amdtnum />
+          <amdtdate />
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS)-A</chart_name>
+          <useraction />
+          <pdf_name>10685RA.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>506</bvpage>
+          <procuid>35642</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>0</amdtnum>
+          <amdtdate>12/10/2015</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS)-B</chart_name>
+          <useraction />
+          <pdf_name>10685RB.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>507</bvpage>
+          <procuid>35646</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>0</amdtnum>
+          <amdtdate>12/10/2015</amdtdate>
+        </record>
+      </airport_name>
+    </city_name>
+  </state_code>
+  <state_code ID="NM" state_fullname="NEW MEXICO">
+    <city_name ID="CARLSBAD" volume="SW-1">
+      <airport_name ID="CAVERN CITY AIR TRML" military="N" apt_ident="CNM" icao_ident="KCNM" alnum="71">
+        <record>
+          <chartseq>10100</chartseq>
+          <chart_code>MIN</chart_code>
+          <chart_name>TAKEOFF MINIMUMS</chart_name>
+          <useraction />
+          <pdf_name>SW1TO.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection>L</bvsection>
+          <bvpage />
+          <procuid />
+          <two_colored>N</two_colored>
+          <civil />
+          <faanfd18 />
+          <copter />
+          <amdtnum />
+          <amdtdate />
+        </record>
+        <record>
+          <chartseq>51000</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>ILS RWY 03</chart_name>
+          <useraction />
+          <pdf_name>00071I3.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>89</bvpage>
+          <procuid>321</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>4E</amdtnum>
+          <amdtdate>09/03/2026</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS) RWY 03</chart_name>
+          <useraction />
+          <pdf_name>00071R3.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>90</bvpage>
+          <procuid>33956</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>0A</amdtnum>
+          <amdtdate>03/05/2015</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS) RWY 14R</chart_name>
+          <useraction />
+          <pdf_name>00071R14R.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>91</bvpage>
+          <procuid>19898</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>1A</amdtnum>
+          <amdtdate>03/05/2015</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS) RWY 21</chart_name>
+          <useraction />
+          <pdf_name>00071R21.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>92</bvpage>
+          <procuid>19899</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>1B</amdtnum>
+          <amdtdate>01/27/2022</amdtdate>
+        </record>
+        <record>
+          <chartseq>53525</chartseq>
+          <chart_code>IAP</chart_code>
+          <chart_name>RNAV (GPS) RWY 32L</chart_name>
+          <useraction />
+          <pdf_name>00071R32L.PDF</pdf_name>
+          <cn_flg>N</cn_flg>
+          <cnsection />
+          <cnpage />
+          <bvsection />
+          <bvpage>93</bvpage>
+          <procuid>19900</procuid>
+          <two_colored>N</two_colored>
+          <civil>C</civil>
+          <faanfd18 />
+          <copter />
+          <amdtnum>1D</amdtnum>
+          <amdtdate>09/10/2020</amdtdate>
+        </record>
+      </airport_name>
+    </city_name>
+  </state_code>
+</digital_tpp>

@@ -38,12 +38,13 @@ impl Game {
             // The Raptor's F119s are taken to run like the Hornet's.
             // Concorde's Olympus 593 turbojets: about 350 C idling, 750 C flat out.
             // The Blackbird's J58s: about 400 C idling, 795 C at military power and in afterburner.
+            // The B-2's F118s are taken to run like the G650's BR725s (an estimate).
             // The G650's BR725s show ITT: taken as about 440 C idling and 870 C at take-off
             // power, an estimate (no published figures found).
             // The A350's Trent XWB-84s: taken as about 420 C idling and 850 C
             // at take-off power, an estimate (the EWD shows EGT without a scale);
             // the A320neo's LEAP-1A26s as about 450 C and 870 C, likewise.)
-            let (idle_t, rise) = match self.spec.id { 2 | 4 => (400.0, 380.0), 3 => (250.0, 330.0), 6 => (350.0, 400.0), 7 => (80.0, 740.0), 9 => (440.0, 430.0), 12 => (420.0, 430.0), 13 => (450.0, 420.0), _ => (440.0, 200.0) };
+            let (idle_t, rise) = match self.spec.id { 2 | 4 => (400.0, 380.0), 3 => (250.0, 330.0), 6 => (350.0, 400.0), 7 => (80.0, 740.0), 9 | 14 => (440.0, 430.0), 12 => (420.0, 430.0), 13 => (450.0, 420.0), _ => (440.0, 200.0) };
             let egt = oat + (idle_t - oat + rise * x.powf(1.4)) * running;
             // (The C-130's T56s show turbine inlet temperature: taken as about 560 C at
             // low-speed ground idle rising to about 1,010 C at take-off power, the

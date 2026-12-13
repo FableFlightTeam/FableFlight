@@ -186,6 +186,12 @@ pub(crate) struct Args {
     pub(crate) ap_script: Vec<(f64, String)>,
     /// a rocket drops its booster after this many seconds, likewise
     pub(crate) stage_at: Option<f64>,
+    /// at this second, open the bays, arm, and drop one bomb (for scripted shots)
+    pub(crate) drop_at: Option<f64>,
+    /// at this second, switch to the bomb camera (as C does while a bomb falls)
+    pub(crate) bomb_cam_at: Option<f64>,
+    /// forced nuclear detonations: (at_s, km, bearing_deg) for scripted shots
+    pub(crate) nuke_at: Vec<(f64, f64, f64)>,
     /// a rocket burns this engine group (0 all) once it is let go, or starts as the ship alone coming back
     pub(crate) engines: Option<usize>,
     pub(crate) ship: bool,
@@ -376,6 +382,9 @@ pub(crate) fn parse_args_from(v: &[String]) -> Result<Args, String> {
         boost_at: None,
         ap_script: Vec::new(),
         stage_at: None,
+        drop_at: None,
+        bomb_cam_at: None,
+        nuke_at: Vec::new(),
         engines: None,
         ship: false,
         hold: 0.0,
@@ -741,6 +750,20 @@ pub(crate) fn parse_args_from(v: &[String]) -> Result<Args, String> {
                 a.ap_script.push((t, m.to_ascii_lowercase()));
             }
             "--stage-at" => a.stage_at = Some(req_num(flag, i)?),
+            "--drop-at" => a.drop_at = Some(req_num(flag, i)?),
+            "--bomb-cam-at" => a.bomb_cam_at = Some(req_num(flag, i)?),
+            "--nuke-at" => {
+                let s = req(flag, i)?;
+                let (where_s, at_s) = s.split_once('@').ok_or_else(|| format!("{flag}: expected km,bearing@seconds, got '{s}'"))?;
+                let at: f64 = at_s.parse().map_err(|_| format!("{flag}: invalid time '{at_s}' in '{s}'"))?;
+                let p: Vec<&str> = where_s.split(',').collect();
+                let km: f64 = p.first().ok_or_else(|| format!("{flag}: missing distance in '{s}'"))?.parse().map_err(|_| format!("{flag}: invalid distance in '{s}'"))?;
+                let bearing: f64 = match p.get(1) {
+                    Some(b) => b.parse().map_err(|_| format!("{flag}: invalid bearing '{b}' in '{s}'"))?,
+                    None => 0.0,
+                };
+                a.nuke_at.push((at, km, bearing));
+            }
             "--engines" => {
                 let k = req_num(flag, i)?;
                 if k < 0.0 {

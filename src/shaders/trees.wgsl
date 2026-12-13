@@ -159,22 +159,45 @@ fn tree_world_shadow(pos: vec3f, leaf: f32, ia: vec4f, ib: vec4f, far: f32, coar
   return base + e * lp.x + upn * lp.y + n * lp.z;
 }
 
+fn nk_char_tint(rgb: vec3f, char_k: f32) -> vec3f {
+  if (char_k <= 0.001) { return rgb; }
+  let scorched = vec3f(0.20, 0.13, 0.075);
+  let charred = vec3f(0.028, 0.024, 0.022);
+  let mid = mix(rgb, scorched, smoothstep(0.0, 0.52, char_k));
+  return mix(mid, charred, smoothstep(0.45, 0.95, char_k));
+}
+
 fn solid_vertex(pos: vec3f, nrm: vec3f, col: vec4f, ia: vec4f, ib: vec4f, tint: vec4f, uv: vec4f, aux: vec4f) -> VOut {
   var o: VOut;
   o.clip = vec4f(2.0, 2.0, 0.0, 1.0);
   let far = tint.a * 255.0;
   if (other_lod(uv.x, ia, far)) { return o; }
   let leaf = step(0.5, col.a);
+  var ia_e = ia;
+  var ib_e = ib;
+  var trgb = tint.rgb;
+  var nchar = 0.0;
+  if (G.nuke_n.x > 0.5) {
+    let base = ia.xyz + T.offset.xyz;
+    let upn = normalize(base - G.planet.xyz);
+    let e = normalize(cross(vec3f(0.0, 0.0, 1.0), upn));
+    let nt = nuke_tree(base, e, cross(upn, e), false);
+    if (nt.keep < 0.5 || (leaf > 0.5 && nt.strip > 0.5) || (far < 250.0 && nt.char_k > 0.65)) { return o; }
+    ia_e = vec4f(ia.xyz, ia.w * nt.scale_h);
+    ib_e = vec4f(ib.xy + nt.tilt, ib.z, ib.w * nt.scale_w);
+    nchar = nt.char_k;
+    trgb = nk_char_tint(trgb, nchar);
+  }
   // Close up the foliage masses draw in to become the shaded inside of the
   // crown, and the leaf cards carry the outside.
   // Right next to the camera they draw in further still, out of its way.
   let d = length(ia.xyz + T.offset.xyz);
   let k = near_k(d) * (1.0 + 1.0 * (1.0 - smoothstep(12.0, 45.0, d))) * leaf;
-  let w = tree_world(pos + aux.xyz * k, nrm, leaf, ia, ib, far, vec2f(0.0));
+  let w = tree_world(pos + aux.xyz * k, nrm, leaf, ia_e, ib_e, far, vec2f(0.0));
   // The tint is the canopy colour seen from above: bark only takes its brightness.
-  let tn = mix(vec3f(dot(tint.rgb, vec3f(1.0 / 3.0))), tint.rgb, leaf);
+  let tn = mix(vec3f(dot(trgb, vec3f(1.0 / 3.0))), trgb, leaf);
   let l = light_at(w.P);
-  let sn = select(0.0, snow_at(w.P, l.upn, l.upn, 0.0), snow_on());
+  let sn = select(0.0, snow_at(w.P, l.upn, l.upn, 0.0), snow_on()) * (1.0 - nchar);
   return VOut(G.view_proj * vec4f(w.P, 1.0), w.P, w.N, vec4f(col.rgb * tn * 2.0, leaf), w.L + ia.xyz * 0.37, vec3f(uv.w, aux.w, w.L.y), vec4f(l.sun, sn), l.amb, uv.y);
 }
 @vertex fn vs(@location(0) pos: vec3f, @location(1) nrm: vec3f, @location(2) col: vec4f, @location(3) ia: vec4f, @location(4) ib: vec4f, @location(5) tint: vec4f, @location(6) uv: vec4f, @location(7) aux: vec4f) -> VOut {
@@ -191,13 +214,37 @@ fn solid_vertex(pos: vec3f, nrm: vec3f, col: vec4f, ia: vec4f, ib: vec4f, tint: 
 }
 @vertex fn vs_shadow(@location(0) pos: vec3f, @location(1) nrm: vec3f, @location(2) col: vec4f, @location(3) ia: vec4f, @location(4) ib: vec4f, @location(5) tint: vec4f, @location(6) uv: vec4f) -> @builtin(position) vec4f {
   if (other_lod(uv.x, ia, tint.a * 255.0) || photo_shadow_gone(ia.xyz + T.offset.xyz)) { return vec4f(2.0, 2.0, 0.0, 1.0); }
-  return CS.vp * vec4f(tree_world_shadow(pos, step(0.5, col.a), ia, ib, tint.a * 255.0, false), 1.0);
+  let leaf = step(0.5, col.a);
+  var ia_e = ia;
+  var ib_e = ib;
+  if (G.nuke_n.x > 0.5) {
+    let base = ia.xyz + T.offset.xyz;
+    let upn = normalize(base - G.planet.xyz);
+    let e = normalize(cross(vec3f(0.0, 0.0, 1.0), upn));
+    let nt = nuke_tree(base, e, cross(upn, e), false);
+    if (nt.keep < 0.5 || (leaf > 0.5 && nt.strip > 0.5)) { return vec4f(2.0, 2.0, 0.0, 1.0); }
+    ia_e = vec4f(ia.xyz, ia.w * nt.scale_h);
+    ib_e = vec4f(ib.xy + nt.tilt, ib.z, ib.w * nt.scale_w);
+  }
+  return CS.vp * vec4f(tree_world_shadow(pos, leaf, ia_e, ib_e, tint.a * 255.0, false), 1.0);
 }
 // Whole batches drawn with the one model they are given (the second cascade).
 @vertex fn vs_shadow_fixed(@location(0) pos: vec3f, @location(1) nrm: vec3f, @location(2) col: vec4f, @location(3) ia: vec4f, @location(4) ib: vec4f, @location(5) tint: vec4f) -> @builtin(position) vec4f {
   // (a tree under the 3D tiles' mesh casts nothing: the mesh's own tree does)
   if (photo_shadow_gone(ia.xyz + T.offset.xyz)) { return vec4f(2.0, 2.0, 0.0, 1.0); }
-  return CS.vp * vec4f(tree_world_shadow(pos, step(0.5, col.a), ia, ib, tint.a * 255.0, true), 1.0);
+  let leaf = step(0.5, col.a);
+  var ia_e = ia;
+  var ib_e = ib;
+  if (G.nuke_n.x > 0.5) {
+    let base = ia.xyz + T.offset.xyz;
+    let upn = normalize(base - G.planet.xyz);
+    let e = normalize(cross(vec3f(0.0, 0.0, 1.0), upn));
+    let nt = nuke_tree(base, e, cross(upn, e), false);
+    if (nt.keep < 0.5 || (leaf > 0.5 && nt.strip > 0.5)) { return vec4f(2.0, 2.0, 0.0, 1.0); }
+    ia_e = vec4f(ia.xyz, ia.w * nt.scale_h);
+    ib_e = vec4f(ib.xy + nt.tilt, ib.z, ib.w * nt.scale_w);
+  }
+  return CS.vp * vec4f(tree_world_shadow(pos, leaf, ia_e, ib_e, tint.a * 255.0, true), 1.0);
 }
 
 // The solid crown stands in for a cloud of leaves. Toward its outline it thins
@@ -230,12 +277,27 @@ fn crown_cover(cl: f32, fw: f32, facing: f32, amount: f32) -> f32 {
   var grow = clamp((near_k(d) * mix(1.25, SPRAY_FAR, smoothstep(35.0, 100.0, d)) - uv.z) * 4.0, 0.0, 1.0);
   if (far < 250.0) { grow = 1.0; }
   if (grow <= 0.0) { return o; }
-  let w = tree_world(pos, nrm, 1.0, ia, ib, far, vec2f(0.05 * uv.x, uv.z));
+  var ia_e = ia;
+  var ib_e = ib;
+  var trgb = tint.rgb;
+  var nchar = 0.0;
+  if (G.nuke_n.x > 0.5) {
+    let base = ia.xyz + T.offset.xyz;
+    let upn = normalize(base - G.planet.xyz);
+    let e = normalize(cross(vec3f(0.0, 0.0, 1.0), upn));
+    let nt = nuke_tree(base, e, cross(upn, e), false);
+    if (nt.keep < 0.5 || nt.strip > 0.5 || nt.char_k > 0.55) { return o; }
+    ia_e = vec4f(ia.xyz, ia.w * nt.scale_h);
+    ib_e = vec4f(ib.xy + nt.tilt, ib.z, ib.w * nt.scale_w);
+    nchar = nt.char_k;
+    trgb = nk_char_tint(trgb, nchar);
+  }
+  let w = tree_world(pos, nrm, 1.0, ia_e, ib_e, far, vec2f(0.05 * uv.x, uv.z));
   let clip = G.view_proj * vec4f(w.P, 1.0);
   // Light and snow line vary slowly across a spray, so work them out here rather than per pixel.
   let l = light_at(w.P);
-  let sn = select(0.0, snow_at(w.P, l.upn, l.upn, 0.0), snow_on());
-  return CVOut(clip, w.P, w.N, vec4f(col.rgb * tint.rgb * 2.0, col.a), uv, aux, grow, vec4f(l.sun, sn), l.amb, ever);
+  let sn = select(0.0, snow_at(w.P, l.upn, l.upn, 0.0), snow_on()) * (1.0 - nchar);
+  return CVOut(clip, w.P, w.N, vec4f(col.rgb * trgb * 2.0, col.a), uv, aux, grow, vec4f(l.sun, sn), l.amb, ever);
 }
 
 // ------------------------------------------------------------ foliage light
@@ -813,15 +875,27 @@ fn imp_vert(ia: vec4f, ib: vec4f, tint: vec4f, vi: u32, need_k: bool) -> IOut {
   let upn = normalize(base - G.planet.xyz);
   let e = normalize(cross(vec3f(0.0, 0.0, 1.0), upn));
   let nn = cross(upn, e);
+  var n_sh = 1.0;
+  var n_sw = 1.0;
+  var trgb = tint.rgb;
+  var nchar = 0.0;
+  if (G.nuke_n.x > 0.5) {
+    let nt = nuke_tree(base, e, nn, true);
+    if (nt.keep < 0.5) { return o; }
+    n_sh = nt.scale_h;
+    n_sw = nt.scale_w;
+    nchar = nt.char_k;
+    trgb = nk_char_tint(trgb, nchar);
+  }
   let cy = cos(ib.z);
   let sy = sin(ib.z);
   let ex = e * cy + nn * sy;
   let ez = nn * cy - e * sy;
   let ey = upn;
-  let s = ia.w * (1.0 - smoothstep(2700.0, 3200.0, d));
-  let sc = vec3f(ib.w, 1.0, ib.w) * s;
+  let s = ia.w * n_sh * (1.0 - smoothstep(2700.0, 3200.0, d));
+  let sc = vec3f(ib.w * n_sw, 1.0, ib.w * n_sw) * s;
   let C = base + ex * (b.x * sc.x) + ey * (b.y * sc.y) + ez * (b.z * sc.z);
-  let R = b.w * s * max(ib.w, 1.0);
+  let R = b.w * s * max(ib.w * n_sw, 1.0);
   // Conservative clip-space frustum reject before lighting and view projections.
   let cclip = G.view_proj * vec4f(C, 1.0);
   let r0 = length(vec3f(G.view_proj[0][0], G.view_proj[1][0], G.view_proj[2][0])) + 1.0;
@@ -907,7 +981,7 @@ fn imp_vert(ia: vec4f, ib: vec4f, tint: vec4f, vi: u32, need_k: bool) -> IOut {
   let lod = clamp(log2(du_px * 0.5 * cell_px) - 0.5, 0.0, max_lod);
   let half = 0.5 * exp2(ceil(lod)) / cell_px;
   let l = light_at(C);
-  let sn = select(0.0, snow_at(C, ey, ey, 0.0), snow_on());
+  let sn = select(0.0, snow_at(C, ey, ey, 0.0), snow_on()) * (1.0 - nchar);
   let fade = 1.0 - smoothstep(tf * 0.8, tf, dc);
   let ball = smoothstep(200.0, 700.0, dc);
   o.clip = G.view_proj * vec4f(Q * push, 1.0);
@@ -918,7 +992,7 @@ fn imp_vert(ia: vec4f, ib: vec4f, tint: vec4f, vi: u32, need_k: bool) -> IOut {
   o.cells = vec4u(cs[0].y * IMP_N + cs[0].x, cs[1].y * IMP_N + cs[1].x, cs[2].y * IMP_N + cs[2].x, layer);
   o.ex = vec4f(ex, b.w * s);
   o.ey = vec4f(ey, sn);
-  o.tint = vec4f(tint.rgb, ball);
+  o.tint = vec4f(trgb, ball);
   o.C = C;
   o.ka = vec4f(k[0], k[1]);
   o.kb = vec4f(k[2], lod, half);
@@ -1092,15 +1166,27 @@ struct IOutFar {
   let upn = normalize(base - G.planet.xyz);
   let e = normalize(cross(vec3f(0.0, 0.0, 1.0), upn));
   let nn = cross(upn, e);
+  var n_sh = 1.0;
+  var n_sw = 1.0;
+  var trgb = tint.rgb;
+  var nchar = 0.0;
+  if (G.nuke_n.x > 0.5) {
+    let nt = nuke_tree(base, e, nn, true);
+    if (nt.keep < 0.5) { return o; }
+    n_sh = nt.scale_h;
+    n_sw = nt.scale_w;
+    nchar = nt.char_k;
+    trgb = nk_char_tint(trgb, nchar);
+  }
   let cy = cos(ib.z);
   let sy = sin(ib.z);
   let ex = e * cy + nn * sy;
   let ez = nn * cy - e * sy;
   let ey = upn;
-  let s = ia.w * (1.0 - smoothstep(2700.0, 3200.0, d));
-  let sc = vec3f(ib.w, 1.0, ib.w) * s;
+  let s = ia.w * n_sh * (1.0 - smoothstep(2700.0, 3200.0, d));
+  let sc = vec3f(ib.w * n_sw, 1.0, ib.w * n_sw) * s;
   let C = base + ex * (b.x * sc.x) + ey * (b.y * sc.y) + ez * (b.z * sc.z);
-  let R = b.w * s * max(ib.w, 1.0);
+  let R = b.w * s * max(ib.w * n_sw, 1.0);
   let cclip = G.view_proj * vec4f(C, 1.0);
   let r0 = length(vec3f(G.view_proj[0][0], G.view_proj[1][0], G.view_proj[2][0])) + 1.0;
   let r1 = length(vec3f(G.view_proj[0][1], G.view_proj[1][1], G.view_proj[2][1])) + 1.0;
@@ -1163,7 +1249,7 @@ struct IOutFar {
   let half = 0.5 * exp2(ceil(lod)) / cell_px;
   let push = (dc - 0.5 * R) / dc;
   let l = light_at(C);
-  let sn = select(0.0, snow_at(C, ey, ey, 0.0), snow_on());
+  let sn = select(0.0, snow_at(C, ey, ey, 0.0), snow_on()) * (1.0 - nchar);
   let fade = 1.0 - smoothstep(tf * 0.8, tf, dc);
   let ball = smoothstep(200.0, 700.0, dc);
   // Pre-test cascade 1 bounds once per vertex so distant trees (> 1500 m) skip
@@ -1181,7 +1267,7 @@ struct IOutFar {
   o.wr = vec4f(wr, b.w * s);
   o.wu = vec4f(wu, sn);
   o.wf = vec4f(wf, ball);
-  o.tint = vec4f(tint.rgb, fade);
+  o.tint = vec4f(trgb, fade);
   o.C = vec4f(C, lod);
   o.sun = vec4f(l.sun, half);
   o.amb = l.amb;

@@ -106,9 +106,10 @@ impl AiTraffic {
             let (_, _, kt, cruise_ft) = TYPES[ty];
             // in the climb near its start, the descent near its end, else level.
             let along = total * k;
-            let alt_ft = (a.elev as f64 + along * 320.0).min(cruise_ft).min(b.elev as f64 + (total - along) * 330.0).max(3000.0);
+            // (airports.rs keeps elevations in metres)
+            let alt_ft = (a.elev as f64 / 0.3048 + along * 320.0).min(cruise_ft).min(b.elev as f64 / 0.3048 + (total - along) * 330.0).max(3000.0);
             let call = if ty == 0 { format!("N{}{}", 100 + (self.f() * 899.0) as u32, ['A', 'B', 'C', 'D', 'F', 'K', 'S'][(self.f() * 7.0) as usize % 7]) } else { format!("{}{}", AIRLINES[(self.f() * AIRLINES.len() as f64) as usize % AIRLINES.len()], 10 + (self.f() * 980.0) as u32) };
-            self.flights.push(Flight { id: self.next, call, ty, dest: (b.lat, b.lon, b.elev as f64 * 0.3048), lat, lon, alt: alt_ft * 0.3048, trk: crs, gs: kt * 0.514_44, vs: 0.0 });
+            self.flights.push(Flight { id: self.next, call, ty, dest: (b.lat, b.lon, b.elev as f64), lat, lon, alt: alt_ft * 0.3048, trk: crs, gs: kt * 0.514_44, vs: 0.0 });
             self.next += 1;
             return;
         }
@@ -177,5 +178,29 @@ mod tests {
         }
         assert!(ai.count() >= 4, "{}", ai.count());
         assert!(live.planes.iter().any(|p| p.hex.starts_with("~ai")));
+    }
+
+    #[test]
+    fn traffic_round_a_high_airport_flies_above_it() {
+        // airports.rs keeps elevations in metres: the flights round Denver (1655 m).
+        let db = Db::get();
+        let mut ai = AiTraffic::default();
+        let at = (39.86, -104.67);
+        for _ in 0..200 {
+            ai.spawn(at);
+        }
+        assert!(ai.flights.len() >= 50, "{}", ai.flights.len());
+        for f in &ai.flights {
+            let b = db.apts.iter().find(|a| (a.lat, a.lon) == (f.dest.0, f.dest.1)).expect("destination");
+            assert!((f.dest.2 - b.elev as f64).abs() < 0.5, "{} to {}: field at {:.0} m, not {:.0} m", f.call, b.ident, b.elev, f.dest.2);
+            // it is on the great circle from a field near Denver: never below both fields
+            // and its cruise.
+            let pos = (f.lat, f.lon);
+            let off = |a: &crate::airports::Apt| nm((a.lat, a.lon), pos) + nm(pos, (b.lat, b.lon)) - nm((a.lat, a.lon), (b.lat, b.lon));
+            let a = db.near(at.0, at.1, 160.0 * 1852.0).into_iter().map(|x| &db.apts[x.0 as usize]).filter(|a| !std::ptr::eq(*a, b)).min_by(|x, y| off(x).total_cmp(&off(y))).unwrap();
+            assert!(off(a) < 0.05, "{}: no origin", f.call);
+            let floor = (a.elev as f64).min(b.elev as f64).min(TYPES[f.ty].3 * 0.3048);
+            assert!(f.alt >= floor - 1.0, "{} {} to {} at {:.0} m, fields {:.0} and {:.0} m", f.call, a.ident, b.ident, f.alt, a.elev, b.elev);
+        }
     }
 }

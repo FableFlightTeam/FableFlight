@@ -2657,6 +2657,9 @@ fn surface(in: VOut) -> Shaded {
         if (kind() == 6u || kind() == 12u || kind() == 13u) { rough = 0.16 + 0.08 * ns.g; }
         // (The G650's: a business jet's deep gloss, polished.)
         if (kind() == 9u) { rough = 0.12 + 0.06 * ns.g; }
+        // (The B-2's satin coating, its sheen differing panel to panel: the
+        // lighter sealant tape and sanded patches flatter, fresh coating glossier; b2_paint.py.)
+        if (kind() == 14u) { rough = 0.42 + 0.10 * ns.g + clamp((luma(paint.rgb) - 0.074) * 9.0, -0.14, 0.22); }
       }
       // Each skin panel's paint aged a little differently.
       albedo *= 0.985 + 0.03 * fine.a * select(0.4, 1.0, id == 1u);
@@ -3036,7 +3039,27 @@ fn surface(in: VOut) -> Shaded {
       if (INSTR == 0u) { break; }
       albedo = vec3f(0.01);
       rough = 0.05;
-      let did = u32(in.mat.w + 0.5);
+      var did = u32(in.mat.w + 0.5);
+      var duv_uv = in.uv;
+      // The B-2's screens (aircraft/b2/pit.rs `screens`) show pages the shader
+      // already has: its colour displays (48-55) the 747's primary flight
+      // display, map and engine pages, its standby (58) the 747's primary
+      // flight display squeezed to 4 : 3, its keypads' scratchpads (56, 57) the
+      // Raptor's. Sent through those aircraft's calls below, not called again:
+      // a second copy of the pages grew this generic shader past what the
+      // Windows CI's WARP survives (device lost; see relief320 for the A320's).
+      var dark = 1.0;
+      if (KIND == 99u && kind() == 14u && did >= 48u && did < 60u) {
+        dark = step(0.5, G.cockpit[2].z);
+        if (did <= 55u) {
+          did = 20u + (did - 48u) % 4u;
+        } else if (did == 58u) {
+          did = 20u;
+          duv_uv = in.uv * vec2f(1.0, 0.78);
+        } else {
+          did = 47u;
+        }
+      }
       // (a shader specialised to one kind keeps only its own cockpit's screens: the
       // range is picked per pixel, so without the kind test every deck stays reachable.)
       if (did >= 100u && (KIND == 99u || KIND == 12u || KIND == 13u)) {
@@ -3051,8 +3074,8 @@ fn surface(in: VOut) -> Shaded {
         albedo = vec3f(0.010, 0.011, 0.013);
         rough = 0.1;
         ssr = 0.3;
-      } else if (did >= 40u && did < 48u && kind() == 4u && (KIND == 99u || KIND == 4u)) {
-        // The Raptor's colour LCDs and ICP windows (pit18.wgsl `display22`).
+      } else if (did >= 40u && did < 48u && (kind() == 4u || kind() == 14u) && (KIND == 99u || KIND == 4u)) {
+        // The Raptor's colour LCDs and ICP windows (pit18.wgsl `display22`), and the B-2's scratchpads.
         emit = display22(did, in.uv, duv) * G.sun_dir.w * mix(0.06, 0.009, night);
         albedo = vec3f(0.010, 0.011, 0.012);
         rough = 0.1;
@@ -3065,7 +3088,7 @@ fn surface(in: VOut) -> Shaded {
         ssr = 0.3;
       } else if (did >= 20u && (KIND == 99u || KIND == 1u)) {
         // The 747's CRTs: bright enough by day, turned down at night.
-        emit = display747(did, in.uv, duv) * G.sun_dir.w * mix(0.07, 0.01, night);
+        emit = display747(did, duv_uv, duv) * G.sun_dir.w * mix(0.07, 0.01, night) * dark;
         albedo = vec3f(0.012, 0.014, 0.016);
         rough = 0.12;
         ssr = 0.3;

@@ -601,7 +601,8 @@ impl Atc {
                 self.say(c.now, Who::Pilot, &st, format!("{st}, {you}, request clearance to {to}, with information {info}."));
                 self.squawk = squawk(f.apt.wrapping_mul(2654435761).wrapping_add(c.now as u32));
                 let climb = if c.jet { 5000.0 } else { 3000.0 };
-                self.alt_ft = Some(climb + (a.elev as f64 / 1000.0).ceil() * 1000.0);
+                // (airports.rs keeps elevations in metres)
+                self.alt_ft = Some(climb + (a.elev as f64 / airports::FT as f64 / 1000.0).ceil() * 1000.0);
                 self.ifr = c.dest.is_some();
                 self.from = Some(f.apt);
                 self.rwy = Some(rwy.clone());
@@ -659,7 +660,8 @@ impl Atc {
                 let ta = &db.apts[to as usize];
                 let r2 = runway_for(ta, c.wind_from, c.wind_kt).unwrap_or_else(|| "?".into());
                 self.say(c.now, Who::Pilot, &st, format!("{st}, {you}, {:.0} feet, inbound {}, request approach.", (c.alt_ft / 100.0).round() * 100.0, place_name(ta)));
-                let down = ((ta.elev as f64 + 2500.0) / 500.0).round() * 500.0;
+                // (airports.rs keeps elevations in metres)
+                let down = ((ta.elev as f64 / airports::FT as f64 + 2500.0) / 500.0).round() * 500.0;
                 self.alt_ft = Some(down.max(c.alt_ft.min(down)));
                 let twr = freq_of(to, &[Kind::Twr, Kind::Ctaf, Kind::Unic]).map(|t| format!(" Contact {} {} at ten miles.", t.name(), mhz(t.mhz))).unwrap_or_default();
                 let text = if self.ifr {
@@ -1314,6 +1316,24 @@ mod tests {
         assert_eq!(atc.violations, 0, "the takeoff was cleared");
     }
 
+    /// airports.rs keeps elevations in metres: Denver is 5431 ft (1655 m) up.
+    fn denver(on_ground: bool, alt_ft: f64) -> (u32, Ctx) {
+        let db = Db::get();
+        let den = db.find("KDEN").expect("denver");
+        let a = &db.apts[den as usize];
+        (den, Ctx { now: 100.0, lat: a.lat, lon: a.lon, alt_ft, agl_ft: alt_ft - 5431.0, on_ground, kt: if on_ground { 0.0 } else { 160.0 }, wind_from: 170.0, wind_kt: 8.0, qnh: 1013.0, utc: 12.0, dest: Some(den), cruise_ft: None, runway_busy: false, jet: false, life: None })
+    }
+
+    #[test]
+    fn the_clearance_climbs_above_a_high_field() {
+        let (den, c) = denver(true, 5431.0);
+        let del = stations(den).into_iter().find(|f| matches!(f.kind, Kind::Del | Kind::Gnd)).expect("delivery");
+        let mut atc = Atc { com: del.mhz, ..Default::default() };
+        atc.call(Req::Clearance, "N172SP", &c);
+        // 3000 ft over the field rounded up to the thousand: 9000, not 5000 (below the runway).
+        assert_eq!(atc.alt_ft, Some(9000.0));
+    }
+
     #[test]
     fn heathrow_has_a_tower_and_callsigns_read_out() {
         let db = Db::get();
@@ -1324,5 +1344,15 @@ mod tests {
         assert_eq!(say("FABLE 21"), "Fable Two One");
         let rwy = runway_for(&db.apts[egll as usize], 270.0, 15.0).expect("runway");
         assert!(rwy.starts_with("27"), "{rwy}");
+    }
+
+    #[test]
+    fn the_descent_for_a_high_field_stays_above_it() {
+        let (den, c) = denver(false, 12_000.0);
+        let app = stations(den).into_iter().find(|f| matches!(f.kind, Kind::App | Kind::Dep)).expect("approach");
+        let mut atc = Atc { com: app.mhz, ..Default::default() };
+        atc.call(Req::Inbound, "N172SP", &c);
+        // about 2500 ft over the field, to the 500: 8000, not 4000 (below the runway).
+        assert_eq!(atc.alt_ft, Some(8000.0));
     }
 }

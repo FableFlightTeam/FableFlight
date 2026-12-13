@@ -114,6 +114,18 @@ impl Game {
                 self.smoke_draw.groups = [0; 3];
             }
         }
+        if !self.nukes.is_empty() {
+            let world = &self.world;
+            let wx = &self.wx;
+            self.nukes.smoke_plumes(
+                cam,
+                self.time,
+                |p, agl| wx.steady(p, agl),
+                |la, lo| world.ground(la, lo).map(|g| (g.h, g.water)),
+                |rel, r| world.in_view(rel, r),
+                &mut self.smoke_draw,
+            );
+        }
         crate::gputime::cpu("smoke.draw");
     }
 

@@ -1371,6 +1371,7 @@ fn fs_inner(in: VOut, check_photo: bool) -> GOut {
         ks *= 1.0 - 0.15 * cw.y;
         // Bare rock in the photo is mostly steep or windswept: it keeps some showing.
         ks *= 1.0 - 0.2 * cw.z;
+        if (G.nuke_n.x > 0.5) { ks *= nuke_snow_melt(in.P); }
         var sc = SNOW_ALBEDO * (0.93 + 0.14 * s3);
         sc = mix(sc, mix(img, sc, 0.45), cw.x);
         // Dynamic tracks and crash trails carved into the snow (snowtrack.rs):
@@ -1426,6 +1427,7 @@ fn fs_inner(in: VOut, check_photo: bool) -> GOut {
       }
     }
   }
+  if (G.nuke_n.x > 0.5) { albedo = nuke_terrain_albedo(in.P, albedo); }
   // Wet sand along the waterline: darker, and faintly glossy.
   if (wet_tile && dist < 3000.0) {
     let wet = smoothstep(0.15, 0.45, textureSampleLevel(t_mask, s_clamp, in.uv, 1.0).r) * (1.0 - smoothstep(800.0, 3000.0, dist));
@@ -1455,9 +1457,10 @@ fn fs_inner(in: VOut, check_photo: bool) -> GOut {
       let gq = T.info.yz + in.uv * gq_scale;
       let dcx = duvx * (gq_scale * GLOW_CELLS);
       let dcy = duvy * (gq_scale * GLOW_CELLS);
-      c += city_glow(gq, lights, dcx, dcy, upn);
+      c += city_glow(gq, lights, dcx, dcy, upn) * select(1.0, nuke_lights(in.P), G.nuke_n.x > 0.5);
     }
   }
+  if (G.nuke_n.x > 0.5) { c += nuke_ground(in.P); }
   return GOut(vec4f(c, 1.0), vec4f(N, 0.0), amb_share(c));
 }
 
@@ -1504,6 +1507,7 @@ fn fs_inner(in: VOut, check_photo: bool) -> GOut {
         ks = clamp(ks + (s3 - 0.5) * 2.0 * min(ks, 1.0 - ks), 0.0, 1.0);
         let cw = class_mix(in.uv);
         ks *= (1.0 - 0.15 * cw.y) * (1.0 - 0.2 * cw.z);
+        if (G.nuke_n.x > 0.5) { ks *= nuke_snow_melt(in.P); }
         var sc = SNOW_ALBEDO * (0.93 + 0.14 * s3);
         sc = mix(sc, mix(img, sc, 0.45), cw.x);
         var tr_ao = 1.0;
@@ -1544,6 +1548,7 @@ fn fs_inner(in: VOut, check_photo: bool) -> GOut {
       }
     }
   }
+  if (G.nuke_n.x > 0.5) { albedo = nuke_terrain_albedo(in.P, albedo); }
   if (wet_tile) {
     let dist = length(in.P);
     if (dist < 3000.0) {
@@ -1582,9 +1587,10 @@ fn fs_inner(in: VOut, check_photo: bool) -> GOut {
       let gq = T.info.yz + in.uv * gq_scale;
       let dcx = duvx * (gq_scale * GLOW_CELLS);
       let dcy = duvy * (gq_scale * GLOW_CELLS);
-      c += city_glow(gq, lights, dcx, dcy, upn);
+      c += city_glow(gq, lights, dcx, dcy, upn) * select(1.0, nuke_lights(in.P), G.nuke_n.x > 0.5);
     }
   }
+  if (G.nuke_n.x > 0.5) { c += nuke_ground(in.P); }
   return GOut(vec4f(c, 1.0), vec4f(N, 0.0), amb_share(c));
 }
 

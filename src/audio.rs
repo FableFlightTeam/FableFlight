@@ -152,6 +152,8 @@ pub enum Event {
     Thunder { delay: f32, near: f32, far: f32, power: f32, pan: f32 },
     /// a missile leaving its rail (strength ~0.2 .. 2)
     Missile(f32),
+    /// a nuclear shockwave reaching the listener (`dist` m, `yield_kt`, stereo `pan`)
+    Nuke { dist: f32, yield_kt: f32, pan: f32 },
 }
 
 #[derive(Default)]
@@ -1301,10 +1303,88 @@ struct World {
     booms: Vec<(f32, f32)>,
     crackle: f32,
     thunder: Vec<Thunder>,
+    nukes: Vec<NukeBlast>,
     /// the land and the cloud base throwing the thunder back: a long, dark echo
     echo: Vec<f32>,
     echo_pos: usize,
     echo_lp: f32,
+}
+
+struct NukeBlast {
+    t: f32,
+    dur: f32,
+    gain: f32,
+    near: f32,
+    pan: f32,
+    /// second reflected Mach-stem slam time (s)
+    refl_t: f32,
+    ph_sub: f32,
+    lp: [f32; 4],
+    tear: Bq,
+}
+
+impl NukeBlast {
+    fn new(dist: f32, yield_kt: f32, pan: f32) -> Self {
+        let s = (yield_kt / 500.0).clamp(0.1, 10.0).powf(0.33);
+        // Audible across tens of kilometres; closer = sharper N-wave crack + louder shock.
+        let near = (1.0 / (1.0 + (dist / (3_500.0 * s)).powi(2))).clamp(0.08, 1.0);
+        let gain = (2.6 * s.powf(0.35) / (1.0 + dist / (14_000.0 * s))).clamp(0.25, 2.8);
+        let mut tear = Bq::default();
+        tear.bp(420.0 + 900.0 * near, 0.75);
+        Self {
+            t: 0.0,
+            dur: (22.0 + 8.0 * s).min(32.0),
+            gain,
+            near,
+            pan: pan.clamp(-1.0, 1.0),
+            refl_t: 0.35 + (dist / 8_000.0).clamp(0.0, 0.85),
+            ph_sub: 0.0,
+            lp: [0.0; 4],
+            tear,
+        }
+    }
+
+    fn done(&self) -> bool {
+        self.t >= self.dur
+    }
+
+    fn sample(&mut self, rng: &mut Rng) -> f32 {
+        let t = self.t;
+        self.t += DT;
+        let nz = rng.f();
+        // 1. Supersonic N-wave shock crack at t = 0 (high-energy snap, softer with distance).
+        let crack_tau = 0.04 + 0.14 * (1.0 - self.near);
+        let crack = self.tear.run(nz) * (-t / crack_tau).exp() * (0.45 + 1.45 * self.near);
+        // 2. Secondary Mach-stem / ground reflection double-boom!
+        let dt2 = (t - self.refl_t).max(0.0);
+        let refl = if t >= self.refl_t {
+            nz * (-dt2 / 0.18).exp() * 0.55 * (0.35 + 0.65 * self.near)
+        } else {
+            0.0
+        };
+        // 3. Tectonic sweeping infrasonic/sub-bass pressure wave (48 Hz -> 16 Hz).
+        let f_sub = 16.0 + 32.0 * (-t * 1.4).exp();
+        self.ph_sub = (self.ph_sub + f_sub * DT) % 1.0;
+        let sub_env = (1.0 - (-t * 40.0).exp()) * (-t / 2.8).exp();
+        let sub2 = if t >= self.refl_t {
+            (TAU * (24.0 * dt2)).sin() * (-dt2 / 1.4).exp() * 0.45
+        } else {
+            0.0
+        };
+        let sub = (TAU * self.ph_sub).sin() * sub_env * 1.65 + sub2;
+        // 4. Colossal 24-second rolling, tearing atmospheric rumble with slow billowing surges.
+        let cutoff = kf(42.0 + 380.0 * self.near * (-t * 0.38).exp() + 65.0 * (-t * 0.11).exp());
+        self.lp[0] += (nz - self.lp[0]) * cutoff;
+        self.lp[1] += (self.lp[0] - self.lp[1]) * cutoff;
+        self.lp[2] += (self.lp[1] - self.lp[2]) * kf(180.0);
+        self.lp[3] += (self.lp[2] - self.lp[3]) * kf(95.0);
+        let surge = 0.72 + 0.28 * (t * 1.7).sin() * (t * 0.63 + 1.1).cos();
+        let roar_env = (1.0 - (-t * 12.0).exp()) * (-t / (6.5 + 3.0 * (1.0 - self.near))).exp();
+        let deep_env = (1.0 - (-t * 5.0).exp()) * (-t / 11.5).exp();
+        let roar = (self.lp[1] * 3.8 * roar_env + self.lp[3] * 6.5 * deep_env) * surge;
+
+        (crack + refl + sub + roar) * self.gain * 0.55
+    }
 }
 
 /// One thunderclap rolling in. Every bit of the channel sends out its own
@@ -1469,7 +1549,7 @@ impl Rain {
 impl World {
     /// The thunder (left, right: panned, through its echo), and the rest.
     fn thunder(&mut self, rng: &mut Rng) -> (f32, f32) {
-        if self.thunder.is_empty() && self.echo_lp.abs() < 1e-5 {
+        if self.thunder.is_empty() && self.nukes.is_empty() && self.echo_lp.abs() < 1e-5 {
             return (0.0, 0.0);
         }
         let (mut l, mut r) = (0.0, 0.0);
@@ -1484,6 +1564,19 @@ impl World {
                 self.thunder.swap_remove(i);
             } else {
                 i += 1;
+            }
+        }
+        let mut j = 0;
+        while j < self.nukes.len() {
+            let nk = &mut self.nukes[j];
+            let y = nk.sample(rng);
+            let (a, b) = pan(y, nk.pan);
+            l += a;
+            r += b;
+            if nk.done() {
+                self.nukes.swap_remove(j);
+            } else {
+                j += 1;
             }
         }
         // Echoes off the ground and the cloud base, 0.4..1.7 s later, darker.
@@ -1611,7 +1704,7 @@ impl Synth {
             body: Body::new(),
             voices: Vec::with_capacity(MAX_VOICES),
             alarms: Alarms::new(),
-            world: World { lp_boom: 0.0, lp_boom2: 0.0, lp_wind: 0.0, booms: Vec::new(), crackle: 0.0, thunder: Vec::new(), echo: vec![0.0; RATE as usize * 2], echo_pos: 0, echo_lp: 0.0 },
+            world: World { lp_boom: 0.0, lp_boom2: 0.0, lp_wind: 0.0, booms: Vec::new(), crackle: 0.0, thunder: Vec::new(), nukes: Vec::new(), echo: vec![0.0; RATE as usize * 2], echo_pos: 0, echo_lp: 0.0 },
             rain: Rain::new(),
             thunder_lp: [0.0; 2],
             cab: Cabin::new(),
@@ -1694,6 +1787,12 @@ impl Synth {
                 }
                 let th = Thunder::new(delay, near, far, power, pan, &mut self.rng);
                 self.world.thunder.push(th);
+            }
+            Event::Nuke { dist, yield_kt, pan } => {
+                if self.world.nukes.len() >= 4 {
+                    self.world.nukes.remove(0);
+                }
+                self.world.nukes.push(NukeBlast::new(dist, yield_kt, pan));
             }
         }
     }
