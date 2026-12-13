@@ -1906,6 +1906,7 @@ impl crate::Game {
         use crate::menu;
         use egui::{Color32, RichText};
         let mut fly = false;
+        let mut plate = false;
         let mut set: Option<Option<f64>> = None;
         let Some(ses) = self.trainer.as_mut() else { return false };
         let pages = ses.coach.briefing();
@@ -1960,7 +1961,14 @@ impl crate::Game {
             if menu::button(ui, crate::i18n::tr("coach.ui_fly")).clicked() {
                 fly = true;
             }
+            // the plate itself, where there is one.
+            if !ses.flyer.plan.generated && menu::button(ui, crate::i18n::tr("trainer.plate")).clicked() {
+                plate = true;
+            }
         });
+        if plate {
+            self.plate_open_chosen();
+        }
         if let Some(m) = set {
             self.trainer_set_minimums(m);
         }

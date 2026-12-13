@@ -550,7 +550,17 @@ impl Game {
         });
 
         // The key list or the failures, beside the buttons.
-        if self.pause_page == Page::Briefing && self.trainer.is_some() {
+        // --trainer-overlays plate opens it here too.
+        if self.pause_page == Page::Briefing && self.trainer.is_some() && std::mem::take(&mut self.trainer_ui.open_plate) {
+            self.plate_open_chosen();
+        }
+        if self.pause_page == Page::Briefing && self.trainer.is_some() && self.trainer_ui.plate.open {
+            // the plate, in the briefing's place, until it is closed.
+            let x = margin + col_w + 48.0;
+            let w = (screen.width() - x - margin).clamp(300.0, 820.0);
+            let top = margin.max(64.0);
+            self.plate_panel(ctx, egui::Rect::from_min_size(egui::pos2(x, top), egui::vec2(w, screen.height() - 2.0 * top)));
+        } else if self.pause_page == Page::Briefing && self.trainer.is_some() {
             let x = margin + col_w + 48.0;
             let w = (screen.width() - x - margin).clamp(300.0, 820.0);
             let h = screen.height() - 2.0 * margin.max(64.0);
