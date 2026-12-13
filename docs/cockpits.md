@@ -46,6 +46,7 @@ Every aircraft has two cockpit light switches: the panel lights (`panel_lights`,
 | Beechcraft A36 Bonanza | PANEL and DOME rheostats on the right subpanel | FLOOD and LIGHTS stay decorative. The overhead console's dome lens glows. |
 | Boeing 747-400 | Each pilot's PANEL light knob, outboard under the clock | FLOOD and DSPL stay decorative. No dome light control is modelled: use `End`. |
 | Airbus A350-941 | OVHD INTEG LT knob and the DOME switch on the overhead's INT LT panel | The real DOME switch has BRT, DIM and OFF; here it is on or off. |
+| Airbus A380-841 | OVHD INTEG LT knob on the overhead's INT LT panel and the DOME switch on its forward right panel | The real DOME switch has BRT, DIM and OFF; here it is on or off. The lateral consoles' FLOOD LT, CONSOLE and TABLE knobs stay decorative. |
 | Gulfstream G650 | MASTER CONTROL (panel lights) and OVHD FLOOD (dome light) on the overhead's COCKPIT LIGHTS panel | The other knobs stay decorative. |
 | DR400, C-130, Concorde, A320, F/A-18, F-4, F-22, SR-71 | None yet | Keys only: `F10` and `End`. |
 

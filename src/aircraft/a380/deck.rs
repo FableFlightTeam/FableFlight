@@ -126,6 +126,10 @@
 //!   handle": click. "pitch trim switch": wheel = pitch trim.
 //! - "rudder pedal" (captain's two): hold = left / right toe brake.
 //! - "landing light switch" x2 (overhead EXT LT, LAND L and R): click.
+//! - "integral light knob" (overhead INT LT, OVHD INTEG LT): click =
+//!   `panel_lights`; "dome light switch" (the DOME toggle on the overhead's
+//!   forward right panel): click = `dome_light` (the real one has BRT, DIM
+//!   and OFF; the simulator's is on or off).
 //! - AFS CP: "AP1 button", "AP2 button" (click = `ap`), "A/THR button"
 //!   (`ap_at`), "LOC button" (`ap_nav`), "APPR button" (`ap_apr`), "ALT
 //!   button" (`ap_alt`, level off); "SPD knob" (wheel = speed target), "HDG
@@ -142,7 +146,7 @@
 //! One engine state drives all four Trents: the four masters move together,
 //! the selector's hold is the one starter, the E/WD's four engines read
 //! alike. Decorative: everything on the overhead but BAT 1 / 2, the ENG
-//! START selector and LAND L / R; the APU (not simulated), fire handles,
+//! START selector, LAND L / R, OVHD INTEG LT and DOME; the APU (not simulated), fire handles,
 //! fuel pumps and valves, hydraulics, bleeds, packs and pressurisation,
 //! anti-ice, the other lights and signs; the FD, SPD MACH, HDG-V/S TRK-FPA
 //! and METER buttons, the EFIS filters and ND mode and range knobs (the ND
@@ -1759,12 +1763,12 @@ fn overhead(m: &mut Mesh, b: &mut Builder) {
     // Forward row: wipers, exterior lights, interior lights.
     oh_panel(m, OH_L[0], OH_L[1], 0.010, 0.130, 200.0, "WIPER", &[("", &["*WIPER", "*RAIN RPLNT", "^EMER EXIT LT"])]);
     work.extend(oh_panel(m, OH_C[0], OH_C[1], 0.010, 0.130, 201.0, "EXT LT", &[("", &["^STROBE", "^BEACON", "^WING", "^NAV LOGO", "^RWY TURN OFF", "#LAND L", "#LAND R", "^NOSE"])]));
-    oh_panel(m, OH_R[0], OH_R[1], 0.010, 0.130, 202.0, "WIPER", &[("", &["*WIPER", "*RAIN RPLNT", "^DOME"])]);
+    work.extend(oh_panel(m, OH_R[0], OH_R[1], 0.010, 0.130, 202.0, "WIPER", &[("", &["*WIPER", "*RAIN RPLNT", "#DOME"])]));
     // APU and signs; calls; interior lights.
     oh_panel(m, OH_L[0], OH_L[1], 0.140, 0.260, 203.0, "CALLS", &[("", &["MECH", "FWD", "MID", "EXIT", "AFT", "ALL"])]);
     oh_panel(m, OH_C[0], -0.005, 0.140, 0.260, 204.0, "APU", &[("", &["MASTER SW|ON", "START|ON"])]);
     oh_panel(m, 0.005, OH_C[1], 0.140, 0.260, 205.0, "SIGNS", &[("", &["^SEAT BELTS", "^NO SMOKING", "^EMER EXIT LT"])]);
-    oh_panel(m, OH_R[0], OH_R[1], 0.140, 0.260, 206.0, "INT LT", &[("", &["*OVHD INTEG LT", "^ICE IND", "^STBY COMPASS", "^ANN LT"])]);
+    work.extend(oh_panel(m, OH_R[0], OH_R[1], 0.140, 0.260, 206.0, "INT LT", &[("", &["#OVHD INTEG LT", "^ICE IND", "^STBY COMPASS", "^ANN LT"])]));
     // Anti-ice and engine start; oxygen; cargo smoke.
     oh_panel(m, OH_L[0], OH_L[1], 0.270, 0.420, 207.0, "OXYGEN", &[("", &["CREW SUPPLY", "PASSENGER|ON", "-", "MASK MAN ON"])]);
     oh_panel(m, OH_C[0], OH_C[1], 0.270, 0.340, 208.0, "ANTI ICE", &[("", &["WING|ON", "ENG 1|ON", "ENG 2|ON", "ENG 3|ON", "ENG 4|ON"])]);
@@ -1817,6 +1821,26 @@ fn overhead(m: &mut Mesh, b: &mut Builder) {
                 for (a, s) in [(0.8f32, "CRANK"), (0.0, "NORM"), (-0.8, "IGN START")] {
                     word(m, &g, u + a.sin() * 0.022, v + a.cos() * 0.019, 0.0024, s);
                 }
+            }
+            "OVHD INTEG LT" => {
+                // The panels' integral lighting (the simulator's panel lights, on or
+                // off): turned clockwise from OFF.
+                let mut k = Mesh::default();
+                knob(&mut k, &g, u, v, 0.0060, 206.0);
+                let i = b.add("integral light knob", G_ENGINE, k, Anim::hinge(Drive::new(Input::PanelLights, -2.0)), g.at(u, v), f.n(), None);
+                b.pieces[i].hotspot = Some(Hotspot::click(f.n() * 0.008, 0.010, "panel_lights"));
+            }
+            "DOME" => {
+                // The dome light: forward for on, as the landing lights' switches (the
+                // real one has BRT, DIM and OFF).
+                let c = g.at(u, v);
+                let mut k = Mesh::default();
+                k.lathe(&CHROME, c, f.n(), &[[0.0050, 0.0], [0.0050, 0.0016], [0.0038, 0.0020], [0.0038, 0.0038], [0.0, 0.0040]], 8, false);
+                let tip = c + f.n() * 0.014;
+                k.tube(&CHROME, &[c + f.n() * 0.004, tip], &|t| 0.0016 + 0.0005 * t, 8, true);
+                k.dome(&CHROME, tip, f.n(), 0.0023, 0.0018, 8, 0.0);
+                let i = b.add("dome light switch", G_ENGINE, k, Anim::hinge(Drive::new(Input::DomeLight, -0.6).offset(0.3)), c, f.ax, None);
+                b.pieces[i].hotspot = Some(Hotspot::click(f.n() * 0.013, 0.010, "dome_light"));
             }
             "BAT 1" | "BAT 2" => {
                 let k_ = (nm == "BAT 2") as u8;
