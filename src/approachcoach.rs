@@ -1205,6 +1205,14 @@ pub(crate) fn lateral_dots(plan: &ApproachPlan, p: &Progress) -> Option<f64> {
     }
 }
 
+/// Whether the final has a real glidepath to hold to a dot: an ILS glide slope, an LPV
+/// or GLS glide path, or a coded VNAV path. An advisory angle on a non-precision
+/// approach, the trainer's derived one and the generated procedure's are not: those
+/// are flown down to an MDA, by the step-downs if the pilot likes.
+pub(crate) fn guided_path(plan: &ApproachPlan) -> bool {
+    plan.final_app.glidepath.is_some_and(|g| matches!(g.kind, PathKind::Electronic | PathKind::Vnav))
+}
+
 /// Feet above (+) the path, and that in dots.
 pub(crate) fn vertical_dots(plan: &ApproachPlan, p: &Progress, ac: &Aircraft) -> Option<(f64, f64)> {
     let path = p.path_ft?;
@@ -1927,7 +1935,9 @@ impl Coach {
         let bad: Vec<Msg> = unstable.iter().map(unstable_msg).collect();
         let h = Arg::Ft(gate as f64);
         let c = if bad.is_empty() {
-            let ok = vec![Msg::new("coach.st_path"), Msg::new("coach.st_speed").arg("kt", Arg::Kt(ias_kt)), Msg::new("coach.st_config"), Msg::new("coach.st_sink").arg("fpm", Arg::Fpm((-vs_fpm).max(0.0)))];
+            // ("on the path" only where there is one to be held to: `guided_path`)
+            let path = guided_path(&self.plan).then(|| Msg::new("coach.st_path"));
+            let ok: Vec<Msg> = path.into_iter().chain([Msg::new("coach.st_speed").arg("kt", Arg::Kt(ias_kt)), Msg::new("coach.st_config"), Msg::new("coach.st_sink").arg("fpm", Arg::Fpm((-vs_fpm).max(0.0)))]).collect();
             Callout::new(Id::Gate(gate), Msg::new("coach.gate_ok").arg("h", h).arg("what", Arg::Sentence(ok)), Priority::High, t, 12.0)
         } else {
             Callout::new(Id::Gate(gate), Msg::new("coach.gate_bad").arg("h", h).arg("what", Arg::Sentence(bad)), Priority::High, t, 12.0).why(Msg::new("coach.gate_bad_why"))

@@ -440,7 +440,8 @@ pub fn build(plan: &ApproachPlan, minimums: Minimums, samples: &[Sample], events
         } else if xte_max > LATERAL_NM {
             findings.push(Finding::OffCourse { nm: xte_max });
         }
-        if let Some(d) = path_dots.filter(|d| d.abs() > DOTS) {
+        // (graded on a real glidepath only: an advisory or derived angle is a guide down to an MDA)
+        if let Some(d) = path_dots.filter(|d| d.abs() > DOTS && coach::guided_path(plan)) {
             findings.push(Finding::OffPath { dots: d });
             if let Some(s) = on_final.iter().find(|s| s.vert_dots == Some(d)) {
                 marks.push(Mark { along_nm: s.along_nm, alt_ft: s.alt_ft, grade: Grade::Outside });
