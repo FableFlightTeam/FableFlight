@@ -1812,6 +1812,9 @@ pub struct Session {
     pub stopped_at: Option<f64>,
     /// The coach's words on their way from the voice.
     pub(crate) speech: Option<crate::approachcoach::Speaking>,
+    /// The time to the autopilot's next step and the controls it holds until then, kept from
+    /// one frame to the next so its steps keep to simulated time at any frame rate.
+    drive: (f64, Option<Controls>),
 }
 
 impl Flyer {
@@ -1872,7 +1875,7 @@ impl crate::Game {
         flyer.engage(&mut self.ap, &self.plane);
         let coach = crate::approachcoach::Coach::new(&flyer.plan, &flyer.schedule, flyer.minimums);
         let min_edit = flyer.minimums.ft;
-        self.trainer = Some(Session { flyer, active: true, thr, coach, brief_page: setup.brief_page, brief_pending: setup.brief, min_edit, stopped_at: None, speech: None });
+        self.trainer = Some(Session { flyer, active: true, thr, coach, brief_page: setup.brief_page, brief_pending: setup.brief, min_edit, stopped_at: None, speech: None, drive: (0.0, None) });
         if setup.skip_secs > 0.0 {
             self.approach_skip(setup.skip_secs);
         }
@@ -1931,6 +1934,19 @@ impl crate::Game {
     /// Whether the trainer is flying the aircraft.
     pub(crate) fn trainer_flying(&self) -> bool {
         self.trainer.as_ref().is_some_and(|s| s.active)
+    }
+
+    /// The controls held and the time to the autopilot's next step, as the last frame left them
+    /// (the pilot's own `c` and no wait on the first frame of a flight).
+    pub(crate) fn trainer_held(&self, c: Controls) -> (Controls, f64) {
+        self.trainer.as_ref().map_or((c, 0.0), |s| (s.drive.1.unwrap_or(c), s.drive.0))
+    }
+
+    /// Keeps them for the next frame.
+    pub(crate) fn trainer_hold(&mut self, c: Controls, due: f64) {
+        if let Some(s) = self.trainer.as_mut() {
+            s.drive = (due, Some(c));
+        }
     }
 
     /// One step of the trainer's flying (in place of the autopilot's own).

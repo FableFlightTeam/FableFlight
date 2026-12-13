@@ -377,9 +377,12 @@ impl Game {
             // faster than real time the autopilot flies as it does at 1x: once every 60th of a second of
             // sim time, its controls held between, so it is as steady at 16x as at 1x.
             const AP_DT: f64 = 1.0 / 60.0;
-            let (mut cs, mut ap_due) = (c, 0.0f64);
-            // (the approach trainer flies this way at any rate: a slow frame does not make it a slow pilot)
-            let stepped_ap = rate > 1.0 || self.trainer_flying();
+            // (the approach trainer flies this way at any rate: a slow frame does not make it a slow pilot.
+            // Its wait and held controls carry over from the last frame: starting each frame at zero
+            // stepped it once too often a frame, 1.5 times too fast at 30 frames a second.)
+            let trainer_ap = self.trainer_flying();
+            let (mut cs, mut ap_due) = if trainer_ap { self.trainer_held(c) } else { (c, 0.0f64) };
+            let stepped_ap = rate > 1.0 || trainer_ap;
             while self.acc >= h && steps < max_substeps {
                 self.acc -= h;
                 let mut imp = if stepped_ap {
@@ -658,6 +661,9 @@ impl Game {
                     self.acc = 0.0;
                     break;
                 }
+            }
+            if trainer_ap {
+                self.trainer_hold(cs, ap_due);
             }
         }
         crate::gputime::cpu("sim.flight_physics+weapons");
