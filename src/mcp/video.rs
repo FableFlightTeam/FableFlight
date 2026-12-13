@@ -75,7 +75,7 @@ impl VideoTool {
                     "query": { "type": "string", "minLength": 1, "description": "A city, an airport (ICAO, IATA or name) and optionally the runway or approach: \"Monterey\", \"KSFO 28R\", \"San Francisco, runway 28R\", \"KMRY RNAV 28L\", \"ILS 28R at SFO\", \"KSFO I28R\"." },
                     "aircraft": { "type": "string", "description": "Aircraft key (c172 the default: the Cessna 172RG; also bonanza, dr400, g650, a320, 747 ...)." },
                     "transition": { "type": "string", "description": "The approach's transition (an initial approach fix's name), or \"none\" to start at the intermediate fix. Default: the first published one." },
-                    "ending": { "type": "string", "enum": ["land", "missed", "surprise"], "default": "land", "description": "Land; fly the published missed approach to its end (once round its hold where it has one); or let the trainer decide (a surprise go-around at minimums)." },
+                    "ending": { "type": "string", "enum": ["land", "missed", "surprise", "maybe"], "default": "land", "description": "Land; fly the published missed approach to its end (once round its hold where it has one); or let the trainer decide (a surprise go-around at minimums; \"maybe\" is the same, the game's own name for it)." },
                     "surprise_seed": { "type": "integer", "minimum": 0, "description": "With ending surprise: the seed, so the same seed decides the same way." },
                     "minimums_ft": { "type": "number", "minimum": -1000, "maximum": 20000, "description": "The DA or MDA from the current approach plate, feet MSL. Never guess it: without it the trainer uses its own default (200 ft above the threshold), which is not a published minimum, and the answer says so." },
                     "start": { "type": "string", "description": "Where the video starts: faf (the final approach fix, the default), start (before the first fix: much longer), or a number of seconds into the procedure." },
@@ -216,6 +216,21 @@ pub fn command_args(args: &Value, dry_run: bool) -> Result<Vec<String>, String> 
     Ok(v)
 }
 
+/// The job's own command, after its dry run's `plan`: on the file the plan named, and with the
+/// surprise seed the plan drew (a surprise asked for without one is decided by the clock: the
+/// job must use the one the answer reports, not draw another).
+pub fn job_args(args: &Value, plan: &Value) -> Result<Vec<String>, String> {
+    let mut args = args.clone();
+    if let (Some(seed), Value::Object(m)) = (plan["surprise_seed"].as_u64(), &mut args) {
+        m.insert("surprise_seed".into(), json!(seed));
+    }
+    let mut a = command_args(&args, false)?;
+    if let Some(out) = plan["out"].as_str() {
+        a.extend(["--out".to_string(), out.to_string()]);
+    }
+    Ok(a)
+}
+
 /// The game: `FABLEFLIGHT_GAME`, else `fablegame` beside the bridge.
 pub fn game_exe() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("FABLEFLIGHT_GAME").map(PathBuf::from).filter(|p| p.is_file()) {
@@ -350,11 +365,8 @@ impl Jobs {
         if plan["status"] != "ok" {
             return Ok(plan);
         }
-        // then the job, on the file the plan named (another name if it is taken meanwhile).
-        let mut a = command_args(args, false)?;
-        if let Some(out) = plan["out"].as_str() {
-            a.extend(["--out".to_string(), out.to_string()]);
-        }
+        // then the job, on the file the plan named (another name if it is taken meanwhile), and its seed.
+        let a = job_args(args, &plan)?;
         let mut cmd = Command::new(&exe);
         cmd.args(&a).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         own_group(&mut cmd);
@@ -477,5 +489,21 @@ mod tests {
         assert!(command_args(&json!({"query": "  "}), true).is_err());
         assert!(command_args(&json!({}), true).is_err());
         assert_eq!(last_json("progress {\"a\":1}\n{\"status\":\"ok\"}\n"), Some(json!({"status": "ok"})));
+    }
+
+    /// The job is run with the seed its dry run drew and reported, not one of its own.
+    #[test]
+    fn job_uses_the_reported_seed() {
+        let plan = json!({"status": "ok", "out": "/v/KSFO-I28R.mp4", "ending": "surprise", "surprise_seed": 424242});
+        for ending in ["surprise", "maybe"] {
+            let a = job_args(&json!({"query": "KSFO 28R", "ending": ending}), &plan).unwrap();
+            let has = |k: &str, v: &str| a.windows(2).any(|w| w[0] == k && w[1] == v);
+            assert!(has("--surprise", "424242") && has("--out", "/v/KSFO-I28R.mp4") && !a.contains(&"--dry-run".to_string()), "{a:?}");
+        }
+        // a seed given is the one used; no surprise, no seed.
+        let a = job_args(&json!({"query": "KSFO 28R", "ending": "surprise", "surprise_seed": 7}), &json!({"surprise_seed": 7})).unwrap();
+        assert!(a.windows(2).any(|w| w[0] == "--surprise" && w[1] == "7"));
+        let a = job_args(&json!({"query": "KSFO 28R", "ending": "land"}), &json!({"ending": "land"})).unwrap();
+        assert!(!a.contains(&"--surprise".to_string()), "{a:?}");
     }
 }

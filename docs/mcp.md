@@ -140,7 +140,8 @@ airport's code or name, and optionally the runway or approach: `"Monterey"`,
 `"KSFO 28R"`, `"San Francisco, runway 28R"`, `"KMRY RNAV 28L"`, `"ILS 28R at
 SFO"`, `"KSFO I28R"`), and optionally `aircraft`, `transition` (or `"none"`),
 `ending` (`land`; `missed`: the published missed approach flown to its end,
-once round its hold where it has one; `surprise`) and `surprise_seed`, `minimums_ft`,
+once round its hold where it has one; `surprise`, or `maybe`, the start screen's
+name for it) and `surprise_seed`, `minimums_ft`,
 `start` (`faf`, `start` or seconds), `hour`, `weather`, `size` (`720p`,
 `1080p`, `4k`, `WxH`), `fps`, `overlays` (`default`, `clean` or a list of
 `coach`, `gates`, `profile`, `plate`, `notice`), `view` (`cockpit`, `chase`,
@@ -163,7 +164,7 @@ fablegame --make-approach-video "KMRY RNAV 28L" --missed --minimums 457 --video-
 ```
 
 Options: `--dry-run`, `--aircraft KEY`, `--transition NAME|none`, `--missed`,
-`--surprise [SEED]`, `--ending land|missed|surprise`, `--minimums FT`,
+`--surprise [SEED]`, `--ending land|missed|surprise|maybe`, `--minimums FT`,
 `--from faf|start|SECS`, `--time HOUR`, `--weather
 clear|fair|hazy|overcast|windy|storm`, `--video-size`, `--video-fps`,
 `--video-overlays`, `--video-view`, `--video-max-seconds`,
