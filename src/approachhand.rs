@@ -61,10 +61,13 @@ pub enum Unstable {
 
 /// Why the approach is not stabilized now; empty if it is. One dot as the
 /// coach measures it (approachcoach.rs), VREF to VREF + 20 kt, landing flaps
-/// and gear, no more than 1000 ft/min down.
+/// and gear, no more than 1000 ft/min down. The dot above or below the path only
+/// where there is a real glidepath (`coach::guided_path`): ALAR 7.1's glide slope
+/// criterion is for a precision approach, and a non-precision one may be flown
+/// down by its step-downs (the floors and the MDA are watched on their own).
 pub fn unstable_reasons(plan: &ApproachPlan, s: &Schedule, p: &Progress, ac: &Aircraft) -> Vec<Unstable> {
     let mut bad = Vec::new();
-    if let Some((dev, dots)) = coach::vertical_dots(plan, p, ac) {
+    if let Some((dev, dots)) = coach::vertical_dots(plan, p, ac).filter(|_| coach::guided_path(plan)) {
         if dots.abs() > 1.0 {
             bad.push(if dev > 0.0 { Unstable::High(dev) } else { Unstable::Low(-dev) });
         }
@@ -541,6 +544,31 @@ fn to_alt(ap: &mut Autopilot, s: &State, alt: f64, vs: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The one-dot vertical criterion of a stabilized approach is for a real glidepath (a glide
+    /// slope, an LPV or a coded VNAV path): a non-precision approach flown down by its step-downs
+    /// under its advisory (or the trainer's derived) angle is not unstable for that alone.
+    #[test]
+    fn vertical_gate_only_on_a_glidepath() {
+        let spec = crate::aircraft::by_key("c172").unwrap();
+        let s = Schedule::for_aircraft(&Plane::spawn(spec, 0.6, -2.1, 1000.0, 0.0, spec.approach.0 * 1.6));
+        for (apt, app, trans, guided) in [("KSFO", "I28R", Some("ARCHI"), true), ("KCCR", "S19R", Some("COLLI"), false), ("EBBR", "G25L", None, false)] {
+            let plan = crate::approachplan::build(apt, app, trans).unwrap();
+            let gp = plan.final_app.glidepath.unwrap();
+            let faf = plan.final_app.faf.unwrap();
+            let along = plan.legs[faf].along_end_nm + 1.0;
+            let leg = (faf + 1..plan.legs.len()).find(|&i| plan.legs[i].along_end_nm >= along).unwrap();
+            let path = gp.alt_at(along);
+            let p = Progress { phase: Phase::Final, leg, segment: Segment::Final, fix: None, to_fix_nm: None, along_nm: along, cross_nm: 0.0, window: plan.window(along), target_ft: path, target_kt: s.final_kt, path_ft: Some(path), minimums: crate::approachfly::minimums_for(&plan, None), hold_circuits: 0, want_trk: None, turn: None, want_flaps: s.landing_flaps, want_gear: true, speed_kt: s.final_kt, hand: true };
+            let on = Aircraft { alt_ft: path, ias_kt: s.final_kt, gs_kt: s.final_kt, vs_fpm: -500.0, trk_deg: 0.0, flaps: s.landing_flaps, gear_down: true, on_ground: false };
+            assert!(unstable_reasons(&plan, &s, &p, &on).is_empty(), "{apt} {app}");
+            let low = unstable_reasons(&plan, &s, &p, &Aircraft { alt_ft: path - 400.0, ..on });
+            assert_eq!(low.iter().any(|u| matches!(u, Unstable::Low(_))), guided, "{apt} {app} {:?}: {low:?}", gp.kind);
+            // (the other criteria hold on every approach)
+            let fast = unstable_reasons(&plan, &s, &p, &Aircraft { alt_ft: path - 400.0, ias_kt: s.vref_kt + 25.0, flaps: 0, vs_fpm: -1200.0, ..on });
+            assert!(fast.iter().any(|u| matches!(u, Unstable::Fast(..))) && fast.contains(&Unstable::Config) && fast.iter().any(|u| matches!(u, Unstable::Sink(_))), "{apt} {app}: {fast:?}");
+        }
+    }
 
     fn dev(kind: DevKind, by: f64) -> Deviation {
         Deviation { kind, by }

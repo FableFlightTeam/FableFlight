@@ -388,6 +388,55 @@ pub fn default_dir() -> PathBuf {
     dirs::video_dir().or_else(|| dirs::home_dir().map(|h| h.join("Videos"))).unwrap_or_else(|| PathBuf::from(".")).join("Fable Flight")
 }
 
+/// The files a run writes beside its video, after its name's stem.
+const SIDE_FILES: [&str; 4] = ["srt", "vtt", "chapters.json", "chapters.txt"];
+
+/// Everything a run can write for the video `out`: the video, its parts folder
+/// while it is made, the frames kept when there is no ffmpeg, the subtitles and the chapters.
+pub fn outputs(out: &Path) -> Vec<PathBuf> {
+    let stem = out.file_stem().map_or("video".into(), |s| s.to_string_lossy().into_owned());
+    let mut v = vec![out.to_path_buf(), parts_dir(out), out.with_file_name(format!("{stem}_frames"))];
+    v.extend(SIDE_FILES.iter().map(|e| out.with_file_name(format!("{stem}.{e}"))));
+    v
+}
+
+/// A video's name is taken when anything a run writes under it exists (an earlier
+/// run's video, frames or subtitles), or a video is being made under it.
+pub fn taken(out: &Path) -> bool {
+    outputs(out).iter().any(|p| p.symlink_metadata().is_ok())
+}
+
+/// Takes a free name for the video `out` (its own, else `name (2).mp4` ...) by
+/// making its parts folder, so that two runs never write one file.
+pub fn reserve(out: &Path) -> Result<PathBuf, String> {
+    let dir = out.parent().filter(|d| !d.as_os_str().is_empty()).map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let name = out.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| "approach.mp4".into());
+    for _ in 0..100 {
+        let p = free_path(&dir, &name, taken);
+        match std::fs::create_dir(parts_dir(&p)) {
+            Ok(()) => return Ok(p),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("{}: {e}", parts_dir(&p).display())),
+        }
+    }
+    Err(format!("no free name for {name} in {}", dir.display()))
+}
+
+/// Writes a new file; never over one that is there.
+fn write_new(p: &Path, data: &[u8]) -> Result<(), String> {
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    f.write_all(data).map_err(|e| format!("{}: {e}", p.display()))
+}
+
+/// The parts of a video made without ffmpeg kept as `keep`; never over an earlier run's.
+fn keep_parts(parts: &Path, keep: &Path) -> Result<(), String> {
+    if keep.symlink_metadata().is_ok() {
+        return Err(format!("{} is there already: the frames are left in {}", keep.display(), parts.display()));
+    }
+    std::fs::rename(parts, keep).map_err(|e| format!("{}: {e}", keep.display()))
+}
+
 /// A path that is not taken yet: `name.mp4`, else `name (2).mp4` and so on.
 pub fn free_path(dir: &Path, name: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
     let p = dir.join(name);
@@ -946,12 +995,22 @@ pub struct Progress {
 
 // ---------------------------------------------------------------- running a job
 
+/// How long a cancelled run has to stop before it is killed (s).
+const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Runs a job in a run of the game of its own (this executable, or `exe`),
-/// with no window shown, and reports each line of progress; `progress`
-/// returning false cancels it. On Linux with no display it runs under
-/// `xvfb-run` when that is installed.
-pub fn render(job: &Job, exe: Option<&Path>, mut progress: impl FnMut(&Progress) -> bool) -> anyhow::Result<Summary> {
-    let mut child = spawn(job, exe)?;
+/// with no window shown, and reports each line of progress; `cancel` set
+/// stops it. On Linux with no display it runs under `xvfb-run` when that is
+/// installed.
+pub fn render(job: &Job, exe: Option<&Path>, cancel: &std::sync::atomic::AtomicBool, progress: impl FnMut(&Progress)) -> anyhow::Result<Summary> {
+    follow(spawn(job, exe)?, cancel, progress)
+}
+
+/// A job's run followed to its end: its progress lines handed on and its summary
+/// taken. `cancel` is looked at four times a second, whether the run says
+/// anything or not; once set, the run is stopped with all it started (its X
+/// server and the game under `xvfb-run`: `stop_tree`).
+fn follow(mut child: std::process::Child, cancel: &std::sync::atomic::AtomicBool, mut progress: impl FnMut(&Progress)) -> anyhow::Result<Summary> {
     let out = child.stdout.take().ok_or_else(|| anyhow::anyhow!("no output from the video run"))?;
     let err = child.stderr.take();
     // (the run's log, kept to say why if it fails)
@@ -968,15 +1027,28 @@ pub fn render(job: &Job, exe: Option<&Path>, mut progress: impl FnMut(&Progress)
             }
         })
     });
+    let (tx, rx) = crossbeam_channel::unbounded::<String>();
+    std::thread::spawn(move || {
+        for l in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+            if tx.send(l).is_err() {
+                break;
+            }
+        }
+    });
     let mut summary: Option<Summary> = None;
-    for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+    loop {
+        if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            fablegame::mcp::video::stop_tree(&mut child, STOP_GRACE);
+            anyhow::bail!("cancelled");
+        }
+        let line = match rx.recv_timeout(std::time::Duration::from_millis(250)) {
+            Ok(l) => l,
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+        };
         if let Some(j) = line.strip_prefix("progress ") {
             if let Ok(p) = serde_json::from_str::<Progress>(j) {
-                if !progress(&p) {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    anyhow::bail!("cancelled");
-                }
+                progress(&p);
             }
         } else if line.starts_with('{') {
             if let Ok(s) = serde_json::from_str::<Summary>(&line) {
@@ -1016,6 +1088,8 @@ pub fn spawn(job: &Job, exe: Option<&Path>) -> anyhow::Result<std::process::Chil
         None => Command::new(&exe),
     };
     cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // (its own process group: a cancel stops xvfb-run's X server and the game with it)
+    fablegame::mcp::video::own_group(&mut cmd);
     Ok(cmd.spawn()?)
 }
 
@@ -1167,6 +1241,8 @@ pub(crate) fn resolve_pick(args: &mut crate::cli::Args) -> Result<(), String> {
         Resolved::Runway { airport, asked, runways } => Err(format!("{airport} has no approach to runway {asked}; these runways have one: {}", runways.join(", "))),
         Resolved::Approaches { airport, asked, approaches } => Err(format!("{airport} has \"{asked}\" approaches to several runways: {}", approaches.iter().map(|a| format!("{} ({})", a.name, a.title)).collect::<Vec<_>>().join("; "))),
         Resolved::NoApproach { airport, asked, approaches } => Err(format!("{airport} has no \"{asked}\" approach; it has: {}", approaches.iter().map(|a| format!("{} ({})", a.name, a.title)).collect::<Vec<_>>().join("; "))),
+        Resolved::Runways { airport, asked, approaches } => Err(format!("{airport}: more than one runway named ({}): {}", asked.join(", "), approaches.iter().map(|a| format!("{} ({})", a.name, a.title)).collect::<Vec<_>>().join("; "))),
+        Resolved::NoPlace => Err(format!("\"{q}\" names no airport")),
         Resolved::NoAirport => Err(format!("no airport found for \"{q}\"")),
     }
 }
@@ -1473,11 +1549,12 @@ impl crate::Game {
             let stem = v.opts.out.file_stem().map_or("video".into(), |s| s.to_string_lossy().into_owned());
             let side = |ext: &str| v.opts.out.with_file_name(format!("{stem}.{ext}"));
             let srt_p = side("srt");
-            std::fs::write(&srt_p, srt(&c)).map_err(|e| e.to_string())?;
-            std::fs::write(side("vtt"), vtt(&c)).map_err(|e| e.to_string())?;
+            // (never over an earlier run's: the name was taken free of them all, `taken`)
+            write_new(&srt_p, srt(&c).as_bytes())?;
+            write_new(&side("vtt"), vtt(&c).as_bytes())?;
             let ch_p = side("chapters.json");
-            std::fs::write(&ch_p, serde_json::to_string_pretty(&m).unwrap_or_default()).map_err(|e| e.to_string())?;
-            std::fs::write(side("chapters.txt"), chapters_text(&m)).map_err(|e| e.to_string())?;
+            write_new(&ch_p, serde_json::to_string_pretty(&m).unwrap_or_default().as_bytes())?;
+            write_new(&side("chapters.txt"), chapters_text(&m).as_bytes())?;
             let comment = match &plan_cycle {
                 Some(cy) => t!("video.notice_line", cycle = cy.ident.as_str()),
                 None => tr("video.notice_line_generated").to_string(),
@@ -1510,8 +1587,7 @@ impl crate::Game {
                 Sink::Images { dir } => {
                     // the frames kept, beside the video's name, with the command to make it.
                     let keep = v.opts.out.with_file_name(format!("{stem}_frames"));
-                    let _ = std::fs::remove_dir_all(&keep);
-                    std::fs::rename(&v.parts, &keep).map_err(|e| e.to_string())?;
+                    keep_parts(&v.parts, &keep)?;
                     let rel = |p: &Path| keep.join(p.strip_prefix(&v.parts).unwrap_or(p));
                     let pattern = rel(&dir).join("f%06d.jpg");
                     let (a, s, mt) = (rel(&audio), subs.map(|_| srt_p.clone()), rel(&meta));
@@ -1677,17 +1753,22 @@ impl Default for Panel {
 
 impl Panel {
     /// Starts a job on a thread of its own; the game goes on.
-    pub fn start(&mut self, job: Job) {
+    pub fn start(&mut self, mut job: Job) {
+        // the name taken at once (its parts folder made): never an earlier run's files, nor another run's.
+        match reserve(&job.video.out) {
+            Ok(p) => job.video.out = p,
+            Err(e) => {
+                self.last = Some(Outcome::Failed(e));
+                return;
+            }
+        }
         let state = std::sync::Arc::new(parking_lot::Mutex::new(Progress { stage: "start".into(), ..Default::default() }));
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (st, cn) = (state.clone(), cancel.clone());
         let out = job.video.out.clone();
         let handle = std::thread::Builder::new()
             .name("approach-video".into())
-            .spawn(move || render(&job, None, |p| {
-                *st.lock() = p.clone();
-                !cn.load(std::sync::atomic::Ordering::SeqCst)
-            }))
+            .spawn(move || render(&job, None, &cn, |p| *st.lock() = p.clone()))
             .ok();
         self.last = None;
         self.running = Some(Running { out, state, cancel, handle });
@@ -1714,7 +1795,11 @@ impl Panel {
                 let _ = std::fs::remove_dir_all(parts_dir(&r.out));
                 Outcome::Cancelled
             }
-            Some(Ok(Err(e))) => Outcome::Failed(e.to_string()),
+            Some(Ok(Err(e))) => {
+                // (an empty parts folder goes; one with frames in it is left, and its name is not used again)
+                let _ = std::fs::remove_dir(parts_dir(&r.out));
+                Outcome::Failed(e.to_string())
+            }
             _ => Outcome::Failed("the video job stopped".into()),
         });
     }
@@ -1753,7 +1838,7 @@ impl crate::Game {
             }
         };
         let name = file_name(&setup.airport, &setup.approach, &today());
-        let out = free_path(&default_dir(), &name, |p| p.exists());
+        let out = free_path(&default_dir(), &name, taken);
         let mut video = Opts::new(out);
         (video.width, video.height, video.fps, video.view, video.overlays) = (w, h, p.fps, p.view, p.overlays);
         let ending = match (setup.surprise, setup.ending) {
@@ -1978,6 +2063,77 @@ mod tests {
         assert_eq!(free_path(Path::new("/v"), "A.mp4", taken), Path::new("/v/A (3).mp4"));
         assert_eq!(free_path(Path::new("/v"), "B.mp4", taken), Path::new("/v/B.mp4"));
         assert!(default_dir().ends_with("Fable Flight"));
+    }
+
+    /// A cancel stops the run at once, though it says nothing, and everything it started: a
+    /// stand-in for `xvfb-run` that starts two more processes (its X server, the game) and is silent.
+    #[cfg(unix)]
+    #[test]
+    fn cancel_stops_the_whole_run() {
+        let dir = std::env::temp_dir().join(format!("fablegame-video-cancel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pids = dir.join("pids");
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg(format!("sleep 300 & echo $! > '{p}'; sleep 300 & echo $! >> '{p}'; wait", p = pids.display())).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        fablegame::mcp::video::own_group(&mut cmd);
+        let child = cmd.spawn().unwrap();
+        let leader = child.id();
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let c2 = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            c2.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        let t0 = std::time::Instant::now();
+        let r = follow(child, &cancel, |_| {});
+        assert!(r.is_err_and(|e| e.to_string() == "cancelled"));
+        assert!(t0.elapsed() < std::time::Duration::from_secs(6), "{:?}", t0.elapsed());
+        // gone, or at most a zombie for whoever adopted it to reap: none left running.
+        let alive = |pid: &str| std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|st| st.rsplit(')').next().is_some_and(|r| !r.trim_start().starts_with('Z')));
+        let started: Vec<String> = std::fs::read_to_string(&pids).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(started.len(), 2);
+        let t1 = std::time::Instant::now();
+        while started.iter().any(|p| alive(p)) && t1.elapsed() < std::time::Duration::from_secs(3) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(started.iter().all(|p| !alive(p)), "left running: {started:?}");
+        // and the run itself reaped: no zombie of ours.
+        assert!(!std::path::Path::new(&format!("/proc/{leader}")).exists() || !alive(&leader.to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An earlier run's output, whatever it left (frames without ffmpeg, subtitles,
+    /// chapters, its parts), is never written over nor deleted: the next run takes another name.
+    #[test]
+    fn earlier_output_kept() {
+        let dir = std::env::temp_dir().join(format!("fablegame-video-keep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("A.mp4");
+        for left in ["A_frames/f000000.jpg", "A.srt", "A.vtt", "A.chapters.json", "A.chapters.txt", ".A.parts/audio.wav", "A.mp4"] {
+            let _ = std::fs::remove_dir_all(&dir);
+            let p = dir.join(left);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "earlier").unwrap();
+            assert!(taken(&out), "{left}");
+            assert_eq!(reserve(&out).unwrap(), dir.join("A (2).mp4"), "{left}");
+            assert!(parts_dir(&dir.join("A (2).mp4")).is_dir());
+        }
+        // and the frames kept, or a side file written, never over one that is there.
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("A_frames")).unwrap();
+        std::fs::write(dir.join("A_frames/f000000.jpg"), "earlier").unwrap();
+        std::fs::create_dir_all(dir.join(".A.parts/frames")).unwrap();
+        assert!(keep_parts(&dir.join(".A.parts"), &dir.join("A_frames")).is_err());
+        assert_eq!(std::fs::read_to_string(dir.join("A_frames/f000000.jpg")).unwrap(), "earlier");
+        assert!(dir.join(".A.parts/frames").is_dir());
+        std::fs::write(dir.join("A.srt"), "earlier").unwrap();
+        assert!(write_new(&dir.join("A.srt"), b"new").is_err());
+        assert_eq!(std::fs::read_to_string(dir.join("A.srt")).unwrap(), "earlier");
+        keep_parts(&dir.join(".A.parts"), &dir.join("B_frames")).unwrap();
+        assert!(dir.join("B_frames/frames").is_dir() && !dir.join(".A.parts").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The coach's clock running half as fast again as the frames (as the

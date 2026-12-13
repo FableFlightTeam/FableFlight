@@ -448,7 +448,8 @@ impl Db {
 /// generated procedures for each runway end with known thresholds.
 /// approach g28l is an rnav t: iaf straight in 16 nm out, iafs 5 nm either side of the if at 10 nm,
 /// faf at 5 nm on a 3 degree path, threshold at 50 ft. departure gen28l climbs on the runway
-/// heading to 500 ft then goes to a fix 8 nm out.
+/// heading to 500 ft then goes to a fix 8 nm out. a water lane (04w) gets no approach: an
+/// instrument approach is to a runway, and its name would lose the w (approach_runway).
 pub fn generated(apt: &str) -> Vec<Route> {
     use crate::flightplan::{ahead, course};
     let db = crate::airports::Db::get();
@@ -467,6 +468,7 @@ pub fn generated(apt: &str) -> Vec<Route> {
             if id.is_empty() || id.len() > 3 {
                 continue;
             }
+            let water = id.ends_with('W');
             let (thr, far) = if e == 0 { (p0, p1) } else { (p1, p0) };
             let c = course(thr, far);
             let back = c + 180.0;
@@ -477,14 +479,16 @@ pub fn generated(apt: &str) -> Vec<Route> {
             let right = ahead(iff, c + 90.0, 5.0 * nm);
             let name = format!("G{id}");
             let route = |trans: String, legs: Vec<RawLeg>| Route { kind: 'F', name: name.clone(), trans, legs, coded: Vec::new() };
-            for (t, p) in [(format!("IA{id}"), iaf), (format!("IL{id}"), left), (format!("IR{id}"), right)] {
+            for (t, p) in [(format!("IA{id}"), iaf), (format!("IL{id}"), left), (format!("IR{id}"), right)].into_iter().filter(|_| !water) {
                 out.push(route(t.clone(), vec![fix(t, p, "IF", None, '+', Some(ft(4000.0))), fix(format!("IF{id}"), iff, "TF", None, '+', Some(ft(3000.0)))]));
             }
-            out.push(route(String::new(), vec![
-                fix(format!("IF{id}"), iff, "IF", None, '+', Some(ft(3000.0))),
-                fix(format!("FF{id}"), faf, "CF", Some(c), ' ', Some(ft(1600.0))),
-                fix(format!("RW{id}"), thr, "CF", Some(c), ' ', Some(ft(50.0))),
-            ]));
+            if !water {
+                out.push(route(String::new(), vec![
+                    fix(format!("IF{id}"), iff, "IF", None, '+', Some(ft(3000.0))),
+                    fix(format!("FF{id}"), faf, "CF", Some(c), ' ', Some(ft(1600.0))),
+                    fix(format!("RW{id}"), thr, "CF", Some(c), ' ', Some(ft(50.0))),
+                ]));
+            }
             let dp = ahead(thr, c, (r.len as f64) + 8.0 * nm);
             out.push(Route { kind: 'D', name: format!("GEN{id}"), trans: format!("RW{id}"), coded: Vec::new(), legs: vec![
                 RawLeg { fix: String::new(), lat: 0.0, lon: 0.0, pt: "VA".into(), course: Some(c), alt_desc: '+', alt1: Some(ft(500.0)), alt2: None, speed: None },
@@ -595,6 +599,22 @@ mod tests {
         let fin = mex.iter().find(|r| r.kind == 'F' && r.name == "G05R" && r.trans.is_empty()).expect("G05R");
         let alts: Vec<f64> = fin.legs.iter().map(|l| l.alt1.unwrap()).collect();
         assert_eq!(alts, vec![10300.0, 8900.0, 7400.0], "IF, FAF and threshold of G05R at MMMX");
+        // no approach to a water lane (Honolulu's 04W/22W, 08W/26W): only to its runways, titled as they are.
+        let hnl: Vec<String> = generated("PHNL").iter().filter(|r| r.kind == 'F' && r.trans.is_empty()).map(|r| r.name.clone()).collect();
+        assert!(hnl.contains(&"G22L".to_string()) && hnl.contains(&"G08R".to_string()), "{hnl:?}");
+        assert!(hnl.iter().all(|n| !n.ends_with('W')), "{hnl:?}");
+    }
+
+    /// The FAA's procedures outside the lower 48 are in the bundle (the CIFP's CAN, PAC, LAM and
+    /// SPA areas): Anchorage, Honolulu, San Juan, Guam and Pago Pago have their published ILS.
+    #[test]
+    fn procedures_beyond_the_lower_48() {
+        let db = Db::get();
+        for (apt, app) in [("PANC", "I15"), ("PHNL", "I04RY"), ("TJSJ", "I10"), ("PGUM", "I06L"), ("NSTU", "I05")] {
+            assert!(db.approach(apt, app).is_some(), "{apt} {app}: {:?}", db.names(apt, 'F'));
+            assert!(!db.names(apt, 'F').iter().any(|n| is_generated(n)), "{apt}");
+            assert!(db.runway_end(apt, &approach_runway(app)).is_some(), "{apt} {app}");
+        }
     }
 
     /// assets/testdata/cifp_fixture.txt is a cut of the cycle 2612 FAACIFP18 (three approaches,

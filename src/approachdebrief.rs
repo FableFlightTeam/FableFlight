@@ -191,7 +191,9 @@ pub enum Outcome {
     Landed,
     /// The missed approach flown and a circuit of its hold.
     MissedAndHold,
-    /// Gone around, the hold not reached or not flown round.
+    /// A missed approach with no hold flown to its end.
+    MissedFlown,
+    /// Gone around, the missed approach not flown to its end (its hold not flown round).
     Missed,
     /// Ended early: a crash, or the pilot left the flight.
     Abandoned,
@@ -438,7 +440,8 @@ pub fn build(plan: &ApproachPlan, minimums: Minimums, samples: &[Sample], events
         } else if xte_max > LATERAL_NM {
             findings.push(Finding::OffCourse { nm: xte_max });
         }
-        if let Some(d) = path_dots.filter(|d| d.abs() > DOTS) {
+        // (graded on a real glidepath only: an advisory or derived angle is a guide down to an MDA)
+        if let Some(d) = path_dots.filter(|d| d.abs() > DOTS && coach::guided_path(plan)) {
             findings.push(Finding::OffPath { dots: d });
             if let Some(s) = on_final.iter().find(|s| s.vert_dots == Some(d)) {
                 marks.push(Mark { along_nm: s.along_nm, alt_ft: s.alt_ft, grade: Grade::Outside });
@@ -608,6 +611,8 @@ pub fn build(plan: &ApproachPlan, minimums: Minimums, samples: &[Sample], events
         Outcome::Landed
     } else if held {
         Outcome::MissedAndHold
+    } else if ga_t.is_some_and(|g| events.iter().any(|e| e.t >= g && e.event == Event::MissedComplete)) {
+        Outcome::MissedFlown
     } else if meta.abandoned {
         Outcome::Abandoned
     } else if ga_t.is_some() {
@@ -786,6 +791,7 @@ pub fn panel(ui: &mut egui::Ui, d: &Debrief, plan: &ApproachPlan) -> Option<Act>
     let outcome = match d.outcome {
         Outcome::Landed => tr("debrief.out_landed"),
         Outcome::MissedAndHold => tr("debrief.out_held"),
+        Outcome::MissedFlown => tr("debrief.out_missed_flown"),
         Outcome::Missed => tr("debrief.out_missed"),
         Outcome::Abandoned => tr("debrief.out_abandoned"),
         Outcome::InProgress => tr("debrief.out_progress"),
@@ -971,20 +977,17 @@ impl crate::Game {
         ses.debrief = Some(d);
     }
 
-    /// Whether the trainer flight has come to its end: stopped on the runway,
-    /// once round the missed approach's hold, or crashed. Its debrief then, opened
-    /// (paused) unless the flight is a scripted one.
+    /// Whether the trainer flight has come to its end: stopped on the runway, once
+    /// round the missed approach's hold, the missed approach flown to its end where
+    /// it has no hold, or crashed. Its debrief then, opened (paused) unless the
+    /// flight is a scripted one.
     pub(crate) fn trainer_end_check(&mut self) {
         let crashed = self.crashed;
         let Some(ses) = self.trainer.as_ref() else { return };
         if ses.ended {
             return;
         }
-        let f = &ses.flyer;
-        let ga = f.events().iter().position(|e| matches!(e.event, Event::GoAround { .. }));
-        let held = ga.is_some_and(|g| f.events()[g..].iter().any(|e| matches!(e.event, Event::HoldCircuit { n, .. } if n >= 1)));
-        let done = f.phase() == Phase::Done;
-        if !(done || held || crashed) {
+        if !(ses.flyer.flown_to_end() || crashed) {
             return;
         }
         let auto = ses.debrief_auto && !crashed;
@@ -1164,6 +1167,25 @@ mod tests {
         let seed = (0..200u64).find(|s| !Surprise::decide(*s, &plan, mins).go).unwrap();
         let f = flown(Case { apt: "KSFO", app: "I28R", trans: Some("ARCHI"), key: "c172", ending: Ending::Land, minimums: None, wind: None }, 3600.0, None, Some(seed));
         assert_eq!(f.d.outcome, Outcome::Landed);
+    }
+
+    /// A missed approach with no hold (KHOU ILS 13R: a climb, then direct to a fix; KRFD ILS 07:
+    /// a climb, then a heading to fly until vectored): the flight ends once its last leg is
+    /// flown, and the debrief says the missed approach was flown to its end.
+    #[test]
+    fn missed_approach_without_hold_ends() {
+        for (apt, app, end_fix) in [("KHOU", "I13R", true), ("KRFD", "I07", false)] {
+            let f = flown(Case { apt, app, trans: None, key: "c172", ending: Ending::Missed, minimums: None, wind: None }, 4000.0, None, None);
+            assert!(f.fl.plan.missed_hold().is_none(), "{apt} {app}");
+            assert!(f.fl.flown_to_end(), "{apt} {app}: not ended");
+            let done = f.fl.events().iter().find(|e| e.event == Event::MissedComplete).expect("no end of the missed approach");
+            let ga = f.fl.events().iter().find(|e| matches!(e.event, Event::GoAround { .. })).unwrap();
+            // (a heading to fly: a minute on it at the missed approach altitude)
+            assert!(end_fix || done.t > ga.t + 60.0, "{apt} {app}: ended {:.0} s after the go-around", done.t - ga.t);
+            assert_eq!(f.d.outcome, Outcome::MissedFlown, "{apt} {app}: {}", overall_text(&f.d));
+            assert!(f.d.parts.iter().filter(|p| p.kind == PartKind::Missed).all(|p| p.grade == Grade::Within), "{apt} {app}");
+            assert!(shown(&f, Id::MissedComplete), "{apt} {app}: the coach never said so");
+        }
     }
 
     #[test]

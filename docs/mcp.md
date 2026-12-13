@@ -139,7 +139,9 @@ The bridge finds `fablegame` beside itself, or at `FABLEFLIGHT_GAME`.
 airport's code or name, and optionally the runway or approach: `"Monterey"`,
 `"KSFO 28R"`, `"San Francisco, runway 28R"`, `"KMRY RNAV 28L"`, `"ILS 28R at
 SFO"`, `"KSFO I28R"`), and optionally `aircraft`, `transition` (or `"none"`),
-`ending` (`land`, `missed`, `surprise`) and `surprise_seed`, `minimums_ft`,
+`ending` (`land`; `missed`: the published missed approach flown to its end,
+once round its hold where it has one; `surprise`, or `maybe`, the start screen's
+name for it) and `surprise_seed`, `minimums_ft`,
 `start` (`faf`, `start` or seconds), `hour`, `weather`, `size` (`720p`,
 `1080p`, `4k`, `WxH`), `fps`, `overlays` (`default`, `clean` or a list of
 `coach`, `gates`, `profile`, `plate`, `notice`), `view` (`cockpit`, `chase`,
@@ -162,7 +164,7 @@ fablegame --make-approach-video "KMRY RNAV 28L" --missed --minimums 457 --video-
 ```
 
 Options: `--dry-run`, `--aircraft KEY`, `--transition NAME|none`, `--missed`,
-`--surprise [SEED]`, `--ending land|missed|surprise`, `--minimums FT`,
+`--surprise [SEED]`, `--ending land|missed|surprise|maybe`, `--minimums FT`,
 `--from faf|start|SECS`, `--time HOUR`, `--weather
 clear|fair|hazy|overcast|windy|storm`, `--video-size`, `--video-fps`,
 `--video-overlays`, `--video-view`, `--video-max-seconds`,
@@ -174,8 +176,10 @@ approach unless a runway is named; on that runway the best guided approach
 (glide slope, then LPV, then baro-VNAV, then none); its first transition; the
 Cessna 172RG; from the final approach fix (the whole approach is hours of
 rendering); landing; noon, clear; 1920x1080 at 30 frames a second; the coach's
-captions, the fix gates and the profile strip; the pilot's view; the best
-graphics.  The file goes to the Videos folder under `Fable Flight`, named
+captions, the fix gates and the profile strip; the pilot's view, held still
+(`--video-head-motion` adds a little natural head movement); the best
+graphics, each frame waiting at most 30 s for the scenery
+(`--video-tile-timeout SECS`, 0 to 600).  The file goes to the Videos folder under `Fable Flight`, named
 `AIRPORT-APPROACH-DATE.mp4`; a name in use gets ` (2)`, ` (3)` ..., and a run
 takes its name as it starts, so two runs never share one.
 

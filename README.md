@@ -148,9 +148,10 @@ cargo run --release
 | `--graphics very-low` | Lowest graphics preset |
 | `--offline` | Fly with cached data only |
 | `--mute` | Start with sound off |
-| `--fly-approach KSFO,I28R[,ARCHI]` | Approach trainer: watch that approach flown (`--hand` to fly it, `--missed` or `--surprise SEED` for the missed approach, `--minimums FT` from the plate, `--approach-skip SECS\|final`) |
+| `--fly-approach KSFO,I28R[,ARCHI]` | Approach trainer: watch that approach flown (`--hand` to fly it, `--missed` or `--surprise SEED` for the missed approach, `--minimums FT` from the plate, `--approach-skip SECS\|final`, `--approach-student clean\|low,drift,fast` to watch a scripted student fly it with those mistakes while the trainer coaches) |
 | `--pick-approach "Monterey"` | Approach trainer's start screen on the approach found from those words |
-| `--approach-video OUT.mp4` | With `--fly-approach` or `--pick-approach`: save that flight as a video (`--video-size`, `--video-fps`, `--video-overlays`, `--video-view`, `--video-max-seconds`, `--ffmpeg`) |
+| `--trainer-overlays gates,profile,plate` | The trainer's overlays for this run: any of `gates`, `profile` and `plate`, or `all` or `none`; `bare` hides every overlay, the coach's card included |
+| `--approach-video OUT.mp4` | With `--fly-approach` or `--pick-approach`: save that flight as a video (`--video-size`, `--video-fps`, `--video-overlays`, `--video-view`, `--video-max-seconds`, `--video-tile-timeout SECS` for the longest a frame waits for the scenery, 30 by default, `--video-head-motion` for a little head movement, `--ffmpeg`) |
 | `--make-approach-video "KSFO 28R"` | A training video with no window, from a city, airport or runway ([below](#approach-training-videos)) |
 | `FABLE_GOOGLE_KEY` | Enable Google 3D Tiles |
 | `FABLE_GPU_TIMES=1` | Log GPU time per render stage |

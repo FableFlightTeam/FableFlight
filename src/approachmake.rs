@@ -45,7 +45,7 @@ pub const DEFAULT_AIRCRAFT: &str = "c172";
 pub const NOTICE: &str = "For familiarisation only: not for navigation, and no substitute for current charts or instruction. The procedure comes from the FAA's coded instrument procedures (CIFP), which the FAA marks not for navigation; procedures change every 28 days.";
 
 /// The command's options, for `--help` and the errors.
-pub const USAGE: &str = "fablegame --make-approach-video \"CITY, AIRPORT OR RUNWAY\" [--dry-run] [--aircraft KEY] [--transition NAME|none] [--missed | --surprise [SEED] | --ending land|missed|surprise] [--minimums FT] [--from faf|start|SECS] [--time HOUR] [--weather clear|fair|hazy|overcast|windy|storm] [--video-size WxH|720p|1080p|4k] [--video-fps N] [--video-overlays clean|default|coach,gates,profile,plate,notice] [--video-view cockpit|chase|cuts] [--video-max-seconds N] [--video-tile-timeout SECS] [--video-head-motion] [--graphics very-low|low|medium|high|ultra] [--ffmpeg PATH] [--out FOLDER_OR_FILE.mp4] [--offline] [--lang CODE]";
+pub const USAGE: &str = "fablegame --make-approach-video \"CITY, AIRPORT OR RUNWAY\" [--dry-run] [--aircraft KEY] [--transition NAME|none] [--missed | --surprise [SEED] | --ending land|missed|surprise|maybe] [--minimums FT] [--from faf|start|SECS] [--time HOUR] [--weather clear|fair|hazy|overcast|windy|storm] [--video-size WxH|720p|1080p|4k] [--video-fps N] [--video-overlays clean|default|coach,gates,profile,plate,notice] [--video-view cockpit|chase|cuts] [--video-max-seconds N] [--video-tile-timeout SECS] [--video-head-motion] [--graphics very-low|low|medium|high|ultra] [--ffmpeg PATH] [--out FOLDER_OR_FILE.mp4] [--offline] [--lang CODE]";
 
 /// The software renderer's pace measured here (llvmpipe under xvfb, 640x360 to 1280x720), s a frame.
 pub const SOFTWARE_PACE: (f64, f64) = (2.2, 3.5);
@@ -203,7 +203,7 @@ pub fn parse_ending(s: &str) -> Result<EndAsk, String> {
         "land" | "landing" => Ok(EndAsk::Land),
         "missed" | "go-around" | "goaround" | "missed-approach" => Ok(EndAsk::Missed),
         "surprise" | "maybe" => Ok(EndAsk::Surprise(None)),
-        o => Err(format!("--ending: expected land, missed or surprise, got '{o}'")),
+        o => Err(format!("--ending: expected land, missed, surprise or maybe, got '{o}'")),
     }
 }
 
@@ -295,6 +295,13 @@ pub fn plan(r: &Request, date: &str, taken: &dyn Fn(&Path) -> bool) -> Outcome {
         Resolved::NoApproach { airport, asked, approaches } => {
             let choices: Vec<Value> = approaches.iter().map(|a| json!({"airport": airport, "approach": a.name, "title": a.title, "runway": a.runway, "query": query_for(&airport, &a.name)})).collect();
             return Outcome::NotFound(answer("not_found", q, json!({"what": "approach", "airport": airport, "message": format!("{airport} has no approach that fits \"{asked}\". It has these."), "choices": choices})));
+        }
+        Resolved::Runways { airport, asked, approaches } => {
+            let choices: Vec<Value> = approaches.iter().map(|a| json!({"airport": airport, "approach": a.name, "title": a.title, "runway": a.runway, "query": query_for(&airport, &a.name)})).collect();
+            return Outcome::Ambiguous(answer("ambiguous", q, json!({"what": "runway", "question": format!("\"{q}\" names more than one runway ({}). Which one?", asked.join(", ")), "airport": airport, "choices": choices})));
+        }
+        Resolved::NoPlace => {
+            return Outcome::NotFound(answer("not_found", q, json!({"what": "airport", "message": format!("\"{q}\" names no airport. Give a city, an airport's name, or its ICAO or IATA code, with the runway if you like (\"KSFO 28R\")."), "choices": []})));
         }
         Resolved::NoAirport => {
             return Outcome::NotFound(answer("not_found", q, json!({"what": "airport", "message": format!("No airport fits \"{}\". Give a city, an airport's name, or its ICAO or IATA code (KMRY, MRY).", ask.place), "choices": []})));
@@ -433,9 +440,10 @@ pub fn out_path(out: Option<&Path>, name: &str, taken: &dyn Fn(&Path) -> bool) -
     Ok(video::free_path(o.parent().unwrap_or(Path::new(".")), &file, taken))
 }
 
-/// A file is taken when it exists, or when a video is being made under its name.
+/// A video's name is taken when anything a run writes under it exists, or a video
+/// is being made under it (`approachvideo::taken`).
 pub fn taken(p: &Path) -> bool {
-    p.exists() || video::parts_dir(p).exists()
+    video::taken(p)
 }
 
 // ---------------------------------------------------------------- the command
@@ -509,9 +517,8 @@ pub fn main(args: &[String]) -> i32 {
             }
         }
     });
-    let result = video::render(&p.job, None, |pr: &Progress| {
+    let result = video::render(&p.job, None, &cancel, |pr: &Progress| {
         say(&format!("progress {}", serde_json::to_string(pr).unwrap_or_default()));
-        !cancel.load(std::sync::atomic::Ordering::SeqCst)
     });
     let parts = video::parts_dir(&p.job.video.out);
     let (status, code, more) = match result {
@@ -546,22 +553,8 @@ fn finished(mut s: Summary) -> Value {
 
 /// Takes the job's file name by making its parts folder; another name if it is taken meanwhile.
 fn reserve(job: &mut Job) -> Result<(), String> {
-    let out = job.video.out.clone();
-    let dir = out.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let name = out.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| "approach.mp4".into());
-    for _ in 0..100 {
-        let p = video::free_path(&dir, &name, &taken);
-        match std::fs::create_dir(video::parts_dir(&p)) {
-            Ok(()) => {
-                job.video.out = p;
-                return Ok(());
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("{}: {e}", video::parts_dir(&p).display())),
-        }
-    }
-    Err(format!("no free name for {name} in {}", dir.display()))
+    job.video.out = video::reserve(&job.video.out)?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------- tests
@@ -671,6 +664,28 @@ mod tests {
             o => panic!("{o:?}"),
         }
         assert_eq!((exit_for(&r("New York")), exit_for(&r("zzzzqqq")), exit_for(&r("KSFO 28R"))), (EXIT_AMBIGUOUS, EXIT_NOT_FOUND, EXIT_OK));
+        // a runway and no place: no airport named, said so (not "runway" taken for a place).
+        match r("runway 28R") {
+            Outcome::NotFound(v) => {
+                assert_eq!(v["what"], "airport");
+                assert!(v["message"].as_str().unwrap().contains("names no airport"), "{v}");
+            }
+            o => panic!("{o:?}"),
+        }
+        // a runway number no runway has: the runway is what is wrong, not the airport.
+        match r("KSFO 99") {
+            Outcome::NotFound(v) => assert!(v["what"] == "runway" && v["airport"] == "KSFO" && v["message"].as_str().unwrap().contains("runway 99"), "{v}"),
+            o => panic!("{o:?}"),
+        }
+        // two runways: which one, not the last one silently.
+        match r("KSFO 28R 28L") {
+            Outcome::Ambiguous(v) => {
+                assert_eq!(v["what"], "runway");
+                let q: Vec<&str> = v["choices"].as_array().unwrap().iter().map(|c| c["query"].as_str().unwrap()).collect();
+                assert!(q.contains(&"KSFO I28R") && q.contains(&"KSFO I28L"), "{v}");
+            }
+            o => panic!("{o:?}"),
+        }
     }
 
     /// The training video's defaults, said back plainly, the minimums' source among them.
