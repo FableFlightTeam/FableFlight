@@ -729,13 +729,14 @@ mod tests {
     #[test]
     fn output_names() {
         let none = |_: &Path| false;
-        assert_eq!(out_path(Some(Path::new("/v/clips/")), "KSFO-I28R-2026-12-13.mp4", &none).unwrap(), Path::new("/v/clips/KSFO-I28R-2026-12-13.mp4"));
-        assert_eq!(out_path(Some(Path::new("/v/clips")), "A.mp4", &none).unwrap(), Path::new("/v/clips/A.mp4"));
-        assert_eq!(out_path(Some(Path::new("/v/mine.mp4")), "A.mp4", &none).unwrap(), Path::new("/v/mine.mp4"));
+        let v = std::path::absolute(Path::new("/v")).unwrap();
+        assert_eq!(out_path(Some(Path::new("/v/clips/")), "KSFO-I28R-2026-12-13.mp4", &none).unwrap(), v.join("clips").join("KSFO-I28R-2026-12-13.mp4"));
+        assert_eq!(out_path(Some(Path::new("/v/clips")), "A.mp4", &none).unwrap(), v.join("clips").join("A.mp4"));
+        assert_eq!(out_path(Some(Path::new("/v/mine.mp4")), "A.mp4", &none).unwrap(), v.join("mine.mp4"));
         assert!(out_path(Some(Path::new("/v/mine.mov")), "A.mp4", &none).is_err());
         let busy = |p: &Path| p.ends_with("mine.mp4") || p.ends_with("A.mp4") || p.ends_with("A (2).mp4");
-        assert_eq!(out_path(Some(Path::new("/v/mine.mp4")), "A.mp4", &busy).unwrap(), Path::new("/v/mine (2).mp4"));
-        assert_eq!(out_path(Some(Path::new("/v")), "A.mp4", &busy).unwrap(), Path::new("/v/A (3).mp4"));
+        assert_eq!(out_path(Some(Path::new("/v/mine.mp4")), "A.mp4", &busy).unwrap(), v.join("mine (2).mp4"));
+        assert_eq!(out_path(Some(Path::new("/v")), "A.mp4", &busy).unwrap(), v.join("A (3).mp4"));
         assert_eq!(out_path(None, "A.mp4", &none).unwrap(), video::default_dir().join("A.mp4"));
         // a run takes its name at once: the next one gets another.
         let dir = std::env::temp_dir().join(format!("fablegame-make-test-{}", std::process::id()));
@@ -765,7 +766,7 @@ mod tests {
         let Outcome::Ready(p) = plan(&r, "2026-12-13", &|_| false) else { panic!() };
         let j = &p.job;
         assert_eq!((j.approach.as_str(), j.transition.as_deref(), j.ending, j.from_faf), ("R28LY", None, Ending::Missed, false));
-        assert_eq!(j.video.out, Path::new("/tmp/x/KMRY-R28LY-2026-12-13.mp4"));
+        assert_eq!(j.video.out, std::path::absolute(Path::new("/tmp/x")).unwrap().join("KMRY-R28LY-2026-12-13.mp4"));
         // the video run reads the job's arguments back as the same flight.
         let parsed = crate::cli::parse_args_from(&j.args()).unwrap();
         let f = parsed.fly_approach.unwrap();

@@ -261,6 +261,8 @@ pub fn own_group(cmd: &mut Command) {
 /// made to (KILL) once it has gone or after `grace`; and waited for, so none is left a zombie.
 /// (Elsewhere than Unix, the child alone.)
 pub fn stop_tree(child: &mut Child, grace: Duration) {
+    #[cfg(not(unix))]
+    let _ = grace;
     #[cfg(unix)]
     {
         let group = format!("-{}", child.id());
