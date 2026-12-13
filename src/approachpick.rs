@@ -390,13 +390,20 @@ pub fn airports_for(query: &str) -> Vec<AirportHit> {
     let hits = db.search(&q, 12);
     let Some(best) = hits.iter().filter_map(|i| tier(&db.apts[*i as usize], &q)).min() else { return Vec::new() };
     let mut top: Vec<u32> = hits.iter().copied().filter(|i| tier(&db.apts[*i as usize], &q) == Some(best) && !db.apts[*i as usize].rwys.is_empty()).collect();
-    // with a published approach before the game's generated ones; the biggest of those.
+    // with a published approach before the game's generated ones; the biggest of those. A
+    // bigger airport that fits as well is offered too, published or not: Paris is not only
+    // Cox Field, Texas (the US airports have the FAA's procedures, the others do not).
+    let kind_of = |v: &[u32]| v.iter().map(|i| db.apts[*i as usize].kind).max();
     let with: Vec<u32> = top.iter().copied().filter(|i| published(&db.apts[*i as usize].ident)).collect();
-    if !with.is_empty() {
-        top = with;
-    }
-    let kind = top.iter().map(|i| db.apts[*i as usize].kind).max().unwrap_or(0);
-    top.retain(|i| db.apts[*i as usize].kind == kind);
+    let (kw, kall) = (kind_of(&with), kind_of(&top).unwrap_or(0));
+    top.retain(|i| {
+        let a = &db.apts[*i as usize];
+        match kw {
+            Some(k) if kall > k => a.kind == kall || a.kind == k && with.contains(i),
+            Some(k) => a.kind == k && with.contains(i),
+            None => a.kind == kall,
+        }
+    });
     top.into_iter().map(hit).collect()
 }
 
@@ -1290,6 +1297,25 @@ mod tests {
             r => panic!("{r:?}"),
         }
         assert_eq!(resolve("zzzzqqq", None), Resolved::NoAirport);
+    }
+
+    /// A city whose name a bigger airport abroad shares, with no published procedure there:
+    /// both offered, never the small one alone (Paris is not Cox Field, Texas).
+    #[test]
+    fn cities_with_a_bigger_airport_elsewhere() {
+        for (q, small, big) in [("Paris", "KPRX", "LFPG"), ("London", "KLOZ", "EGLL"), ("Melbourne", "KMLB", "YMML"), ("Vancouver", "KVUO", "CYVR"), ("Rome", "KRME", "LIRF"), ("Dublin", "KDBN", "EIDW"), ("Frankfurt", "EDFH", "EDDF"), ("Sydney", "YSSY", "YSSY")] {
+            match resolve(q, None) {
+                Resolved::Airports(v) => {
+                    let ids: Vec<&str> = v.iter().map(|a| a.ident.as_str()).collect();
+                    assert!(ids.contains(&small) && ids.contains(&big), "{q}: {ids:?}");
+                }
+                r => panic!("{q}: {r:?}"),
+            }
+        }
+        // the clear ones stay clear, and a city of several big airports stays a choice.
+        assert!(matches!(resolve("Monterey", None), Resolved::Found(c) if c.airport == "KMRY"));
+        assert!(matches!(resolve("San Francisco", None), Resolved::Found(c) if c.airport == "KSFO"));
+        assert!(matches!(resolve("Houston", None), Resolved::Airports(v) if v.iter().any(|a| a.ident == "KHOU") && v.iter().any(|a| a.ident == "KIAH")));
     }
 
     /// Every trainer key the code names is in english and french with the same placeholders,
