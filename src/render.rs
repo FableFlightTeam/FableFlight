@@ -893,6 +893,8 @@ pub struct MeshGpu {
 /// the aircraft shader specialised for one kind, without the instrument faces.
 pub struct ObjFast {
     kind: u32,
+    /// it draws the kind's displays as well (`OWN_DISPLAYS`)
+    own_displays: bool,
     cut: wgpu::RenderPipeline,
     solid: wgpu::RenderPipeline,
     /// depth only, for the whole pieces before `solid` shades them
@@ -911,6 +913,15 @@ fn split_instruments(verts: &[PartVertex], idx: &[u32]) -> (Vec<u32>, u32) {
     main.extend(rest);
     (main, n)
 }
+
+/// The kinds whose displays their specialised shader draws (plane.wgsl `case
+/// 14u`), as the rest of them: their pages are in that shader alone, not in the
+/// generic one that draws every other cockpit's displays (and their own dark,
+/// until their specialised shader is built or for another player's). The
+/// A380's (deck380.wgsl): in the generic shader they grew it past what the
+/// Windows CI's WARP survives (device lost). (Only displays: such a kind's
+/// instrument faces, `mat::GAUGE`, would be drawn blank.)
+pub const OWN_DISPLAYS: [u32; 1] = [15];
 
 /// the aircraft shader source with its kind fixed and the instrument faces left out.
 pub fn specialise(src: &str, kind: u32) -> String {
@@ -4809,7 +4820,7 @@ impl Renderer {
                 // (a trivial fragment shader: quick next to the two above)
                 let pre = obj_pipeline(&d, &pl, &m, ObjPass::Pre);
                 job.step();
-                ObjFast { kind, cut, solid, pre }
+                ObjFast { kind, own_displays: OWN_DISPLAYS.contains(&kind), cut, solid, pre }
             };
             FAST_STATE.store(2, Relaxed);
             log::info!("aircraft shader for kind {kind} ready in {:.1} s", t.elapsed().as_secs_f64());
@@ -6028,15 +6039,17 @@ impl Renderer {
                 rp.set_bind_group(1, m.bind.as_deref().unwrap_or(&self.bg_obj), &[(i as u64 * OBJ_STRIDE) as u32]);
                 rp.set_vertex_buffer(0, m.vbuf.slice(..));
                 rp.set_index_buffer(m.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                // the lean shader for the kind flown, the full one for the instruments.
+                // the lean shader for the kind flown, the full one for the instruments
+                // (but where the lean one draws its displays too: OWN_DISPLAYS).
                 if is_fast {
-                    if m.n_main > 0 {
+                    let own = if fast.is_some_and(|fp| fp.own_displays) { m.n_idx } else { m.n_main };
+                    if own > 0 {
                         set(rp, 2 + o.cut as u8);
-                        rp.draw_indexed(0..m.n_main, 0, 0..1);
+                        rp.draw_indexed(0..own, 0, 0..1);
                     }
-                    if m.n_main < m.n_idx && generic.is_some() {
+                    if own < m.n_idx && generic.is_some() {
                         set(rp, o.cut as u8);
-                        rp.draw_indexed(m.n_main..m.n_idx, 0, 0..1);
+                        rp.draw_indexed(own..m.n_idx, 0, 0..1);
                     }
                 } else {
                     set(rp, o.cut as u8);

@@ -2215,6 +2215,21 @@ mod tests {
         assert!(lit_n > 400, "{lit_n}");
     }
 
+    /// The displays are drawn by the A380's own specialised shader (render.rs
+    /// `OWN_DISPLAYS`), and plane.wgsl compiles its pages and skin into that
+    /// one only, by its id (`KIND == 15u`), not into the generic one.
+    #[test]
+    fn its_shader_has_its_displays() {
+        let id = crate::aircraft::a380::SPEC.id;
+        assert!(crate::render::OWN_DISPLAYS.contains(&id));
+        let plane = include_str!("../../shaders/plane.wgsl");
+        let gate = format!("if (KIND == {id}u) {{ emit = display380(");
+        assert!(plane.contains(&gate), "plane.wgsl lacks {gate}");
+        for f in ["livery_a380(", "weather_a380(", "relief_a380(", "window_a380(p)", "well_a380(p)"] {
+            assert!(plane.contains(&format!("if (KIND == {id}u) {{ return {f}")), "plane.wgsl: {f} not gated on KIND == {id}u");
+        }
+    }
+
     /// The shader's copies of the limits are the flight model's.
     #[test]
     fn shader_knows_the_limits() {

@@ -62,7 +62,10 @@
 //
 // Interface:
 // - `display380(id, uv, px)` from plane.wgsl for every `mat::DISPLAY` quad
-//   whose id is 100 or more; it returns the emitted colour. ids: a380
+//   of the A380's; it returns the emitted colour. Only in the shader
+//   specialised to the A380 (plane.wgsl `case 14u`, `KIND == 15u`), which
+//   draws its displays (render.rs `OWN_DISPLAYS`): not in the generic one,
+//   which draws every other cockpit's. ids: a380
 //   deck.rs `screen::*`; 100000 and up a lit legend: 100000 + 128 x string
 //   + 5 x condition + colour (deck.rs `lit`).
 // - uv -1..1 across and up each screen; the display units are 0.749 wide

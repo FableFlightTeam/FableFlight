@@ -1,14 +1,14 @@
-// The A380-841's exterior (aircraft/a380, kind 14): its flight deck windows
+// The A380-841's exterior (aircraft/a380, kind 15): its flight deck windows
 // and gear wells (cut in the skin by plane.wgsl's `window` and `well`), its
 // paint schemes, panel lines and fasteners, finish and weathering. Appended
 // to plane.wgsl after skin320.wgsl and deck380.wgsl (render.rs), as the
-// A320's skin320.wgsl is. The window and well cuts and the flight deck
-// envelope are read by every shader that draws the aircraft (the generic one
-// draws its glass and shadows); the paint, relief, finish and weather only in
-// the shader specialised to the A380 (plane.wgsl tests the compile-time
-// `KIND == 14u`), so they do not grow the generic one (see relief320).
+// A320's skin320.wgsl is. Everything here is compiled only into the shader
+// specialised to the A380 (plane.wgsl tests the compile-time `KIND == 15u`),
+// so it does not grow the generic one (see relief320), but for the window
+// cut and the flight deck envelope that the generic one's glass reads
+// (plane.wgsl `tex_glass`).
 
-// ---------------------------------------------------------------- A380 (kind 14)
+// ---------------------------------------------------------------- A380 (kind 15)
 // A380: its frame (a380::dims ZN, YG), the flight deck windows (dims::WINDOWS,
 // as the C-130's: view 0 front (|x|, h) gated by d, 1 side (d, h) gated by
 // |x|; WIN_R), the gear wells (dims::well) and the flight deck envelope (dims
