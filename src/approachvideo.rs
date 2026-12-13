@@ -388,6 +388,55 @@ pub fn default_dir() -> PathBuf {
     dirs::video_dir().or_else(|| dirs::home_dir().map(|h| h.join("Videos"))).unwrap_or_else(|| PathBuf::from(".")).join("Fable Flight")
 }
 
+/// The files a run writes beside its video, after its name's stem.
+const SIDE_FILES: [&str; 4] = ["srt", "vtt", "chapters.json", "chapters.txt"];
+
+/// Everything a run can write for the video `out`: the video, its parts folder
+/// while it is made, the frames kept when there is no ffmpeg, the subtitles and the chapters.
+pub fn outputs(out: &Path) -> Vec<PathBuf> {
+    let stem = out.file_stem().map_or("video".into(), |s| s.to_string_lossy().into_owned());
+    let mut v = vec![out.to_path_buf(), parts_dir(out), out.with_file_name(format!("{stem}_frames"))];
+    v.extend(SIDE_FILES.iter().map(|e| out.with_file_name(format!("{stem}.{e}"))));
+    v
+}
+
+/// A video's name is taken when anything a run writes under it exists (an earlier
+/// run's video, frames or subtitles), or a video is being made under it.
+pub fn taken(out: &Path) -> bool {
+    outputs(out).iter().any(|p| p.symlink_metadata().is_ok())
+}
+
+/// Takes a free name for the video `out` (its own, else `name (2).mp4` ...) by
+/// making its parts folder, so that two runs never write one file.
+pub fn reserve(out: &Path) -> Result<PathBuf, String> {
+    let dir = out.parent().filter(|d| !d.as_os_str().is_empty()).map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let name = out.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| "approach.mp4".into());
+    for _ in 0..100 {
+        let p = free_path(&dir, &name, taken);
+        match std::fs::create_dir(parts_dir(&p)) {
+            Ok(()) => return Ok(p),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("{}: {e}", parts_dir(&p).display())),
+        }
+    }
+    Err(format!("no free name for {name} in {}", dir.display()))
+}
+
+/// Writes a new file; never over one that is there.
+fn write_new(p: &Path, data: &[u8]) -> Result<(), String> {
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    f.write_all(data).map_err(|e| format!("{}: {e}", p.display()))
+}
+
+/// The parts of a video made without ffmpeg kept as `keep`; never over an earlier run's.
+fn keep_parts(parts: &Path, keep: &Path) -> Result<(), String> {
+    if keep.symlink_metadata().is_ok() {
+        return Err(format!("{} is there already: the frames are left in {}", keep.display(), parts.display()));
+    }
+    std::fs::rename(parts, keep).map_err(|e| format!("{}: {e}", keep.display()))
+}
+
 /// A path that is not taken yet: `name.mp4`, else `name (2).mp4` and so on.
 pub fn free_path(dir: &Path, name: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
     let p = dir.join(name);
@@ -1473,11 +1522,12 @@ impl crate::Game {
             let stem = v.opts.out.file_stem().map_or("video".into(), |s| s.to_string_lossy().into_owned());
             let side = |ext: &str| v.opts.out.with_file_name(format!("{stem}.{ext}"));
             let srt_p = side("srt");
-            std::fs::write(&srt_p, srt(&c)).map_err(|e| e.to_string())?;
-            std::fs::write(side("vtt"), vtt(&c)).map_err(|e| e.to_string())?;
+            // (never over an earlier run's: the name was taken free of them all, `taken`)
+            write_new(&srt_p, srt(&c).as_bytes())?;
+            write_new(&side("vtt"), vtt(&c).as_bytes())?;
             let ch_p = side("chapters.json");
-            std::fs::write(&ch_p, serde_json::to_string_pretty(&m).unwrap_or_default()).map_err(|e| e.to_string())?;
-            std::fs::write(side("chapters.txt"), chapters_text(&m)).map_err(|e| e.to_string())?;
+            write_new(&ch_p, serde_json::to_string_pretty(&m).unwrap_or_default().as_bytes())?;
+            write_new(&side("chapters.txt"), chapters_text(&m).as_bytes())?;
             let comment = match &plan_cycle {
                 Some(cy) => t!("video.notice_line", cycle = cy.ident.as_str()),
                 None => tr("video.notice_line_generated").to_string(),
@@ -1510,8 +1560,7 @@ impl crate::Game {
                 Sink::Images { dir } => {
                     // the frames kept, beside the video's name, with the command to make it.
                     let keep = v.opts.out.with_file_name(format!("{stem}_frames"));
-                    let _ = std::fs::remove_dir_all(&keep);
-                    std::fs::rename(&v.parts, &keep).map_err(|e| e.to_string())?;
+                    keep_parts(&v.parts, &keep)?;
                     let rel = |p: &Path| keep.join(p.strip_prefix(&v.parts).unwrap_or(p));
                     let pattern = rel(&dir).join("f%06d.jpg");
                     let (a, s, mt) = (rel(&audio), subs.map(|_| srt_p.clone()), rel(&meta));
@@ -1677,7 +1726,15 @@ impl Default for Panel {
 
 impl Panel {
     /// Starts a job on a thread of its own; the game goes on.
-    pub fn start(&mut self, job: Job) {
+    pub fn start(&mut self, mut job: Job) {
+        // the name taken at once (its parts folder made): never an earlier run's files, nor another run's.
+        match reserve(&job.video.out) {
+            Ok(p) => job.video.out = p,
+            Err(e) => {
+                self.last = Some(Outcome::Failed(e));
+                return;
+            }
+        }
         let state = std::sync::Arc::new(parking_lot::Mutex::new(Progress { stage: "start".into(), ..Default::default() }));
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (st, cn) = (state.clone(), cancel.clone());
@@ -1714,7 +1771,11 @@ impl Panel {
                 let _ = std::fs::remove_dir_all(parts_dir(&r.out));
                 Outcome::Cancelled
             }
-            Some(Ok(Err(e))) => Outcome::Failed(e.to_string()),
+            Some(Ok(Err(e))) => {
+                // (an empty parts folder goes; one with frames in it is left, and its name is not used again)
+                let _ = std::fs::remove_dir(parts_dir(&r.out));
+                Outcome::Failed(e.to_string())
+            }
             _ => Outcome::Failed("the video job stopped".into()),
         });
     }
@@ -1753,7 +1814,7 @@ impl crate::Game {
             }
         };
         let name = file_name(&setup.airport, &setup.approach, &today());
-        let out = free_path(&default_dir(), &name, |p| p.exists());
+        let out = free_path(&default_dir(), &name, taken);
         let mut video = Opts::new(out);
         (video.width, video.height, video.fps, video.view, video.overlays) = (w, h, p.fps, p.view, p.overlays);
         let ending = match (setup.surprise, setup.ending) {
@@ -1978,6 +2039,39 @@ mod tests {
         assert_eq!(free_path(Path::new("/v"), "A.mp4", taken), Path::new("/v/A (3).mp4"));
         assert_eq!(free_path(Path::new("/v"), "B.mp4", taken), Path::new("/v/B.mp4"));
         assert!(default_dir().ends_with("Fable Flight"));
+    }
+
+    /// An earlier run's output, whatever it left (frames without ffmpeg, subtitles,
+    /// chapters, its parts), is never written over nor deleted: the next run takes another name.
+    #[test]
+    fn earlier_output_kept() {
+        let dir = std::env::temp_dir().join(format!("fablegame-video-keep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("A.mp4");
+        for left in ["A_frames/f000000.jpg", "A.srt", "A.vtt", "A.chapters.json", "A.chapters.txt", ".A.parts/audio.wav", "A.mp4"] {
+            let _ = std::fs::remove_dir_all(&dir);
+            let p = dir.join(left);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "earlier").unwrap();
+            assert!(taken(&out), "{left}");
+            assert_eq!(reserve(&out).unwrap(), dir.join("A (2).mp4"), "{left}");
+            assert!(parts_dir(&dir.join("A (2).mp4")).is_dir());
+        }
+        // and the frames kept, or a side file written, never over one that is there.
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("A_frames")).unwrap();
+        std::fs::write(dir.join("A_frames/f000000.jpg"), "earlier").unwrap();
+        std::fs::create_dir_all(dir.join(".A.parts/frames")).unwrap();
+        assert!(keep_parts(&dir.join(".A.parts"), &dir.join("A_frames")).is_err());
+        assert_eq!(std::fs::read_to_string(dir.join("A_frames/f000000.jpg")).unwrap(), "earlier");
+        assert!(dir.join(".A.parts/frames").is_dir());
+        std::fs::write(dir.join("A.srt"), "earlier").unwrap();
+        assert!(write_new(&dir.join("A.srt"), b"new").is_err());
+        assert_eq!(std::fs::read_to_string(dir.join("A.srt")).unwrap(), "earlier");
+        keep_parts(&dir.join(".A.parts"), &dir.join("B_frames")).unwrap();
+        assert!(dir.join("B_frames/frames").is_dir() && !dir.join(".A.parts").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The coach's clock running half as fast again as the frames (as the

@@ -433,9 +433,10 @@ pub fn out_path(out: Option<&Path>, name: &str, taken: &dyn Fn(&Path) -> bool) -
     Ok(video::free_path(o.parent().unwrap_or(Path::new(".")), &file, taken))
 }
 
-/// A file is taken when it exists, or when a video is being made under its name.
+/// A video's name is taken when anything a run writes under it exists, or a video
+/// is being made under it (`approachvideo::taken`).
 pub fn taken(p: &Path) -> bool {
-    p.exists() || video::parts_dir(p).exists()
+    video::taken(p)
 }
 
 // ---------------------------------------------------------------- the command
@@ -546,22 +547,8 @@ fn finished(mut s: Summary) -> Value {
 
 /// Takes the job's file name by making its parts folder; another name if it is taken meanwhile.
 fn reserve(job: &mut Job) -> Result<(), String> {
-    let out = job.video.out.clone();
-    let dir = out.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let name = out.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| "approach.mp4".into());
-    for _ in 0..100 {
-        let p = video::free_path(&dir, &name, &taken);
-        match std::fs::create_dir(video::parts_dir(&p)) {
-            Ok(()) => {
-                job.video.out = p;
-                return Ok(());
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("{}: {e}", video::parts_dir(&p).display())),
-        }
-    }
-    Err(format!("no free name for {name} in {}", dir.display()))
+    job.video.out = video::reserve(&job.video.out)?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------- tests
