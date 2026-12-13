@@ -1748,7 +1748,8 @@ impl crate::Game {
         let voice = crate::atc::tts::Tts::available();
         let pnl = &mut self.trainer_ui.video;
         let busy = pnl.running.is_some();
-        egui::Window::new(tr("video.title")).id(egui::Id::unique("approach_video_window")).collapsible(false).resizable(false).open(&mut open).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+        // (on the tooltips' layer: above the pause menu's debrief panel, which is in the foreground)
+        egui::Window::new(tr("video.title")).id(egui::Id::unique("approach_video_window")).collapsible(false).resizable(false).open(&mut open).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).order(egui::Order::Tooltip).frame(egui::Frame::window(&ctx.global_style()).fill(menu::SURFACE)).show(ctx, |ui| {
             ui.set_width(460.0);
             ui.spacing_mut().item_spacing.y = 6.0;
             let note = |ui: &mut egui::Ui, s: &str| {

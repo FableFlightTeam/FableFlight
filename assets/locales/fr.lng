@@ -2031,7 +2031,7 @@ debrief.fly_again = "Recommencer"
 debrief.back = "Retour"
 
 # Enregistrer en vidéo (approachvideo.rs)
-video.save = "Enregistrer en vidéo…"
+video.save = "Faire une vidéo…"
 video.title = "Enregistrer en vidéo"
 video.notice = "Simulation, pas pour la navigation"
 video.notice_line = "Simulation, pas pour la navigation. Cycle FAA CIFP {cycle}"
@@ -2061,7 +2061,7 @@ video.hand_note = "La vidéo est volée à nouveau par le pilote automatique de 
 video.slow_note = "Chaque image est rendue en qualité maximale et attend le paysage : c'est bien plus long que le vol. Le jeu reste utilisable pendant ce temps."
 video.no_voice = "La narration demande les voix téléchargées (Réglages, voix ATC) ; sans elles, la vidéo a des sous-titres mais pas d'instructeur parlé."
 video.no_ffmpeg = "ffmpeg est introuvable : les images, le son et les sous-titres sont enregistrés dans un dossier, avec la commande qui les assemble."
-video.folder = "Enregistrée dans {}"
+video.folder = "Fichier : {}"
 video.preparing = "Démarrage du vol et chargement du paysage…"
 video.rendering = "Rendu de l'image {n} ({secs} s de vidéo)"
 video.rendering_of = "Rendu de l'image {n} sur {of}"
