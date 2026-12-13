@@ -207,6 +207,10 @@ pub enum Resolved {
     Approaches { airport: String, asked: String, approaches: Vec<ApproachHit> },
     /// No approach of the kind asked for (or with that ident): the airport's approaches.
     NoApproach { airport: String, asked: String, approaches: Vec<ApproachHit> },
+    /// Several runways named ("KSFO 28R 28L"): one has to be chosen; the best approach to each that has one.
+    Runways { airport: String, asked: Vec<String>, approaches: Vec<ApproachHit> },
+    /// The words name a runway or a kind of approach but no airport ("runway 28R").
+    NoPlace,
     NoAirport,
 }
 
@@ -218,6 +222,8 @@ pub struct Ask {
     pub place: String,
     /// A runway, as typed (28R, 01, 1).
     pub runway: Option<String>,
+    /// More runways named after it, as typed: the words fit no one approach.
+    pub more_runways: Vec<String>,
     /// The kind of approach: words its title must have (ILS, LOC, RNAV, GPS, RNP, VOR, NDB ...), and LPV.
     pub kinds: Vec<String>,
     /// The letter of RNAV (GPS) Y RWY 28L.
@@ -244,11 +250,11 @@ enum Tok {
     Place,
 }
 
-/// "28R", "01", "9": a runway's number (1 to 36) and maybe its side.
-fn designator(u: &str) -> bool {
+/// "28R", "01", "9": written like a runway, one or two digits and maybe a side, whatever the number ("99"):
+/// read as the runway asked for, so that a wrong one is said to be the runway, not the place.
+fn runway_shaped(u: &str) -> bool {
     let d: String = u.chars().take_while(|c| c.is_ascii_digit()).collect();
-    let side = &u[d.len()..];
-    (1..=2).contains(&d.len()) && d.parse::<u32>().is_ok_and(|n| (1..=36).contains(&n)) && matches!(side, "" | "L" | "R" | "C")
+    (1..=2).contains(&d.len()) && matches!(&u[d.len()..], "" | "L" | "R" | "C")
 }
 
 /// An approach's ident as the CIFP writes it: a letter, the runway's two digits, maybe its side and a letter (I28R, R28LY).
@@ -271,12 +277,12 @@ fn classify(words: &[String]) -> Vec<Tok> {
     for w in words {
         let u = w.to_ascii_uppercase();
         let u = u.trim_matches(|c| c == '(' || c == ')');
-        let rwy_glued = ["RWY", "RW"].iter().any(|p| u.strip_prefix(p).is_some_and(designator));
+        let rwy_glued = ["RWY", "RW"].iter().any(|p| u.strip_prefix(p).is_some_and(runway_shaped));
         let t = if matches!(u, "RWY" | "RUNWAY" | "RW" | "RNWY") {
             Tok::Rwy
         } else if kind_word(u).is_some() {
             Tok::Kind
-        } else if designator(u) || rwy_glued {
+        } else if runway_shaped(u) || rwy_glued {
             Tok::Desig
         } else if u.len() == 1 && "WXYZ".contains(u) && out.last() == Some(&Tok::Kind) {
             Tok::Letter
@@ -313,6 +319,8 @@ pub fn parse_query(text: &str) -> Ask {
         }
         if j > 0 && telling(0..j) { (j..n, 0..j) } else { (0..n, n..n) }
     };
+    // nothing in the place that could name one ("runway 28R", "ILS"): no place, all of it asked.
+    let (place, part) = if toks[place.clone()].iter().any(|t| matches!(t, Tok::Place | Tok::Ident)) { (place, part) } else { (0..0, 0..n) };
     let mut ask = ask_from(&words[part.clone()], &toks[part]);
     // the place's words, without the filler at its ends.
     let (mut a, mut b) = (place.start, place.end);
@@ -332,7 +340,14 @@ fn ask_from(words: &[String], toks: &[Tok]) -> Ask {
         let u = w.to_ascii_uppercase();
         let u = u.trim_matches(|c| c == '(' || c == ')');
         match t {
-            Tok::Desig => ask.runway = Some(["RWY", "RW"].iter().find_map(|p| u.strip_prefix(p).filter(|r| designator(r))).unwrap_or(u).to_string()),
+            Tok::Desig => {
+                let r = ["RWY", "RW"].iter().find_map(|p| u.strip_prefix(p).filter(|r| runway_shaped(r))).unwrap_or(u).to_string();
+                match &ask.runway {
+                    None => ask.runway = Some(r),
+                    Some(first) if airports::norm_ident(first) != airports::norm_ident(&r) && !ask.more_runways.contains(&r) => ask.more_runways.push(r),
+                    _ => {}
+                }
+            }
             Tok::Kind => {
                 let k = kind_word(u).unwrap_or(u).to_string();
                 if !ask.kinds.contains(&k) {
@@ -435,6 +450,9 @@ pub fn resolve(query: &str, runway: Option<&str>) -> Resolved {
 
 /// An approach from words already split ([`parse_query`]).
 pub fn resolve_ask(ask: &Ask) -> Resolved {
+    if ask.place.trim().is_empty() {
+        return Resolved::NoPlace;
+    }
     let mut hits = airports_for(&ask.place);
     // "San Francisco, CA": the city alone.
     if hits.is_empty() {
@@ -460,6 +478,15 @@ pub fn resolve_ask(ask: &Ask) -> Resolved {
         return match all().find(|s| s.name == *id) {
             Some(s) => found(s),
             None => Resolved::NoApproach { airport: apt.clone(), asked: id.clone(), approaches: hits_of(all().collect()) },
+        };
+    }
+    // several runways named: which one (the best approach to each that has one).
+    if let (Some(first), false) = (&ask.runway, ask.more_runways.is_empty()) {
+        let asked: Vec<String> = std::iter::once(first).chain(&ask.more_runways).cloned().collect();
+        let best: Vec<&Summary> = asked.iter().filter_map(|r| groups.iter().find(|g| g.runway.as_deref().is_some_and(|x| airports::norm_ident(x) == airports::norm_ident(r)))).filter_map(|g| pick_approach(g, None)).collect();
+        return match best.is_empty() {
+            true => Resolved::Runway { airport: apt, asked: asked.join(", "), runways: runways() },
+            false => Resolved::Runways { airport: apt.clone(), asked, approaches: hits_of(best) },
         };
     }
     // the runway's group, if one was named.

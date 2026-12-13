@@ -296,6 +296,13 @@ pub fn plan(r: &Request, date: &str, taken: &dyn Fn(&Path) -> bool) -> Outcome {
             let choices: Vec<Value> = approaches.iter().map(|a| json!({"airport": airport, "approach": a.name, "title": a.title, "runway": a.runway, "query": query_for(&airport, &a.name)})).collect();
             return Outcome::NotFound(answer("not_found", q, json!({"what": "approach", "airport": airport, "message": format!("{airport} has no approach that fits \"{asked}\". It has these."), "choices": choices})));
         }
+        Resolved::Runways { airport, asked, approaches } => {
+            let choices: Vec<Value> = approaches.iter().map(|a| json!({"airport": airport, "approach": a.name, "title": a.title, "runway": a.runway, "query": query_for(&airport, &a.name)})).collect();
+            return Outcome::Ambiguous(answer("ambiguous", q, json!({"what": "runway", "question": format!("\"{q}\" names more than one runway ({}). Which one?", asked.join(", ")), "airport": airport, "choices": choices})));
+        }
+        Resolved::NoPlace => {
+            return Outcome::NotFound(answer("not_found", q, json!({"what": "airport", "message": format!("\"{q}\" names no airport. Give a city, an airport's name, or its ICAO or IATA code, with the runway if you like (\"KSFO 28R\")."), "choices": []})));
+        }
         Resolved::NoAirport => {
             return Outcome::NotFound(answer("not_found", q, json!({"what": "airport", "message": format!("No airport fits \"{}\". Give a city, an airport's name, or its ICAO or IATA code (KMRY, MRY).", ask.place), "choices": []})));
         }
@@ -658,6 +665,28 @@ mod tests {
             o => panic!("{o:?}"),
         }
         assert_eq!((exit_for(&r("New York")), exit_for(&r("zzzzqqq")), exit_for(&r("KSFO 28R"))), (EXIT_AMBIGUOUS, EXIT_NOT_FOUND, EXIT_OK));
+        // a runway and no place: no airport named, said so (not "runway" taken for a place).
+        match r("runway 28R") {
+            Outcome::NotFound(v) => {
+                assert_eq!(v["what"], "airport");
+                assert!(v["message"].as_str().unwrap().contains("names no airport"), "{v}");
+            }
+            o => panic!("{o:?}"),
+        }
+        // a runway number no runway has: the runway is what is wrong, not the airport.
+        match r("KSFO 99") {
+            Outcome::NotFound(v) => assert!(v["what"] == "runway" && v["airport"] == "KSFO" && v["message"].as_str().unwrap().contains("runway 99"), "{v}"),
+            o => panic!("{o:?}"),
+        }
+        // two runways: which one, not the last one silently.
+        match r("KSFO 28R 28L") {
+            Outcome::Ambiguous(v) => {
+                assert_eq!(v["what"], "runway");
+                let q: Vec<&str> = v["choices"].as_array().unwrap().iter().map(|c| c["query"].as_str().unwrap()).collect();
+                assert!(q.contains(&"KSFO I28R") && q.contains(&"KSFO I28L"), "{v}");
+            }
+            o => panic!("{o:?}"),
+        }
     }
 
     /// The training video's defaults, said back plainly, the minimums' source among them.

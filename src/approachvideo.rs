@@ -1216,6 +1216,8 @@ pub(crate) fn resolve_pick(args: &mut crate::cli::Args) -> Result<(), String> {
         Resolved::Runway { airport, asked, runways } => Err(format!("{airport} has no approach to runway {asked}; these runways have one: {}", runways.join(", "))),
         Resolved::Approaches { airport, asked, approaches } => Err(format!("{airport} has \"{asked}\" approaches to several runways: {}", approaches.iter().map(|a| format!("{} ({})", a.name, a.title)).collect::<Vec<_>>().join("; "))),
         Resolved::NoApproach { airport, asked, approaches } => Err(format!("{airport} has no \"{asked}\" approach; it has: {}", approaches.iter().map(|a| format!("{} ({})", a.name, a.title)).collect::<Vec<_>>().join("; "))),
+        Resolved::Runways { airport, asked, approaches } => Err(format!("{airport}: more than one runway named ({}): {}", asked.join(", "), approaches.iter().map(|a| format!("{} ({})", a.name, a.title)).collect::<Vec<_>>().join("; "))),
+        Resolved::NoPlace => Err(format!("\"{q}\" names no airport")),
         Resolved::NoAirport => Err(format!("no airport found for \"{q}\"")),
     }
 }
