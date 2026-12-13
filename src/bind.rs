@@ -688,15 +688,15 @@ mod tests {
         let pitch_down = action("pitch_down").unwrap();
         let pitch_up = action("pitch_up").unwrap();
         assert_eq!(b.map_key(KeyCode::KeyW), Some(KeyCode::KeyW));
-        // Pitch down onto F9: F9 now pitches down, W does nothing.
-        b.set_key("pitch_down", KeyCode::F9);
-        assert_eq!(b.map_key(KeyCode::F9), Some(KeyCode::KeyW));
+        // Pitch down onto F13 (a key no action has): F13 now pitches down, W does nothing.
+        b.set_key("pitch_down", KeyCode::F13);
+        assert_eq!(b.map_key(KeyCode::F13), Some(KeyCode::KeyW));
         assert_eq!(b.map_key(KeyCode::KeyW), None);
         // Pitch down onto S takes it from pitch up, which is left without a key.
         b.set_key("pitch_down", KeyCode::KeyS);
         assert_eq!(b.map_key(KeyCode::KeyS), Some(KeyCode::KeyW));
         assert_eq!(b.key_of(pitch_up), None);
-        assert_eq!(b.map_key(KeyCode::F9), Some(KeyCode::F9));
+        assert_eq!(b.map_key(KeyCode::F13), Some(KeyCode::F13));
         // Back to the defaults.
         b.reset_key("pitch_down");
         b.reset_key("pitch_up");
