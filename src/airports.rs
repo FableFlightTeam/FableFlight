@@ -1207,6 +1207,21 @@ fn find_stands(g: &mut Geo, blds: &[(Vec2, Vec2, Vec<Vec2>)]) {
     g.stands = stands;
 }
 
+/// An airfield of runways and stands alone, on flat ground at the airport's
+/// elevation (no map tiles needed): for the traffic's tests.
+#[cfg(test)]
+pub(crate) fn bare_field(idx: u32, runways: Vec<Runway>, stands: Vec<Stand>) -> Geo {
+    let apt = &Db::get().apts[idx as usize];
+    let origin = geo::lla_to_pos(apt.lat.to_radians(), apt.lon.to_radians(), 0.0);
+    let (e, n, u) = geo::enu(origin);
+    let radius = runways.iter().flat_map(|r| [r.a.length(), r.b.length()]).fold(500.0, f32::max);
+    let hx = Vec2::splat(-radius - 1100.0);
+    let hn = (((radius + 1100.0) * 2.0 / 50.0) as usize + 2, ((radius + 1100.0) * 2.0 / 50.0) as usize + 2);
+    let mut g = Geo { idx, origin, e, n, u, center: origin, elev: apt.elev, radius, runways, taxiways: Vec::new(), aprons: Vec::new(), gates: Vec::new(), helipads: Vec::new(), graph: Graph::default(), stands, holds: Vec::new(), ramp: Default::default(), hx, hstep: 50.0, hn, hgrid: vec![apt.elev; hn.0 * hn.1] };
+    g.center = g.world(Vec2::ZERO, g.elev as f64);
+    g
+}
+
 /// Get (or put together) an airfield. Called from worker threads.
 pub fn geo_for(src: &Sources, idx: u32) -> Result<std::sync::Arc<Geo>> {
     if let Some(g) = src.fields.lock().get(&idx) {
