@@ -288,9 +288,17 @@ fn lining(m: &mut Mesh) {
         m.rbox(&mt(mat::PLASTIC, 0.06, 0.07, 0.06), Vec3::new(sx * 0.27, 0.565, -0.93), Vec3::new(0.16, 0.004, 0.065), 0.004, Quat::from_rotation_x(0.12));
         m.tube(&CHROME, &[Vec3::new(sx * 0.10, 0.575, -0.995), Vec3::new(sx * 0.44, 0.575, -0.995)], &|_| 0.004, 6, true);
     }
-    // Dome light.
-    m.lathe(&mt(mat::PLASTIC, 0.7, 0.7, 0.66), Vec3::new(0.0, inner(-0.2).top, -0.2), Vec3::NEG_Y, &[[0.04, 0.0], [0.04, 0.006], [0.032, 0.012], [0.0, 0.014]], 20, true);
+    // Dome light: its frosted lens (lit with the switch beside it: `switches`).
+    m.lathe(&mt(mat::LAMP, 0.93, 0.92, 0.86).x(lamp::DOME), dome_light(), Vec3::NEG_Y, &[[0.04, 0.0], [0.04, 0.006], [0.032, 0.012], [0.0, 0.014]], 20, true);
+    m.rbox(&mt(mat::PLASTIC, 0.06, 0.06, 0.06), dome_light() + Vec3::new(0.056, -0.004, 0.0), Vec3::new(0.012, 0.004, 0.009), 0.003, Quat::IDENTITY);
 }
+
+/// The dome light's lens, in the roof over the front seats, and the panel
+/// light dimmer's knob, low on the panel left of the throttle.
+fn dome_light() -> Vec3 {
+    Vec3::new(0.0, inner(-0.2).top, -0.2)
+}
+const PANEL_DIMMER: Vec3 = Vec3::new(-0.088, -0.226, PANEL_Z + 0.0005);
 
 // ---------------------------------------------------------------- window trim
 
@@ -765,10 +773,12 @@ fn panel(m: &mut Mesh) {
         label(m, Vec3::new(x, -0.2195, f + 0.001), hx, 0.003, text);
     }
     label(m, Vec3::new(CARB.x, -0.1715, f + 0.001), 0.009, 0.003, "PULL");
-    // Panel light dimmer and the alternate static source.
-    for (p, text) in [(Vec3::new(-0.088, -0.226, f), "PANEL"), (Vec3::new(-0.040, -0.231, f), "ALTN")] {
-        m.lathe(&KNOB, p, Vec3::Z, &[[0.0075, 0.0], [0.0075, 0.006], [0.0068, 0.0075], [0.0, 0.0078]], 18, false);
-        m.disc(&ALU, p + Vec3::Z * 0.0079, Vec3::Z, Vec3::Y, 0.0042, 14);
+    // Panel light dimmer (a piece: see `switches`) and the alternate static source.
+    for (p, text) in [(PANEL_DIMMER, "PANEL"), (Vec3::new(-0.040, -0.231, f), "ALTN")] {
+        if text == "ALTN" {
+            m.lathe(&KNOB, p, Vec3::Z, &[[0.0075, 0.0], [0.0075, 0.006], [0.0068, 0.0075], [0.0, 0.0078]], 18, false);
+            m.disc(&ALU, p + Vec3::Z * 0.0079, Vec3::Z, Vec3::Y, 0.0042, 14);
+        }
         label(m, p + Vec3::new(0.0, 0.0115, 0.001), 0.009, 0.0026, text);
     }
     // The flap lever's slot with the stops at 10° and 20°, its scale on the left.
@@ -1246,6 +1256,22 @@ fn switches(b: &mut Builder) {
     let (alt, bat) = (MASTER - Vec3::X * 0.0063, MASTER + Vec3::X * 0.0063);
     b.add("master switch", G_FUSE, rocker(&MASTER_RED, bat, 0.0057), Anim::hinge(Drive::new(Input::Master, -0.36).offset(0.18)), bat - Vec3::Z * 0.004, Vec3::X, None);
     b.add("alternator switch", G_FUSE, rocker(&MASTER_RED, alt, 0.0057), Anim::hinge(Drive::new(Input::Master, -0.36).offset(0.18)), alt - Vec3::Z * 0.004, Vec3::X, None);
+    // The panel light dimmer, turned clockwise from OFF to bright (the
+    // simulator's panel lights are on or off), with the line on its face.
+    let mut k = Mesh::default();
+    let p = PANEL_DIMMER;
+    k.lathe(&KNOB, p, Vec3::Z, &[[0.0075, 0.0], [0.0075, 0.006], [0.0068, 0.0075], [0.0, 0.0078]], 18, false);
+    k.disc(&ALU, p + Vec3::Z * 0.0079, Vec3::Z, Vec3::Y, 0.0042, 14);
+    k.rbox(&PAINT_WHITE, p + Vec3::new(0.0, 0.0058, 0.0072), Vec3::new(0.0006, 0.0016, 0.0005), 0.0002, Quat::IDENTITY);
+    let i = b.add("panel light dimmer", G_FUSE, k, Anim::hinge(Drive::new(Input::PanelLights, -2.2)), p, Vec3::Z, None);
+    b.pieces[i].hotspot = Some(Hotspot::click(Vec3::Z * 0.007, 0.0085, "panel_lights"));
+    // The dome light's slide-toggle, in its block beside the lens: a small
+    // black lever, forward for on.
+    let mut t = Mesh::default();
+    let sw = dome_light() + Vec3::new(0.056, -0.008, 0.0);
+    t.rbox(&BLACK, sw + Vec3::new(0.0, -0.005, 0.0), Vec3::new(0.0025, 0.006, 0.002), 0.001, Quat::IDENTITY);
+    let i = b.add("dome light switch", G_FUSE, t, Anim::hinge(Drive::new(Input::DomeLight, -0.7).offset(0.35)), sw, Vec3::X, None);
+    b.pieces[i].hotspot = Some(Hotspot::click(Vec3::new(0.0, -0.009, 0.0), 0.011, "dome_light"));
     for (i, name, input) in [(LANDING_ROCKER, "landing light switch", Input::LandingLights), (PITOT_ROCKER, "pitot heat switch", Input::PitotHeat)] {
         let at = Vec3::new(ROCKER_X0 + i as f32 * ROCKER_DX, SW_Y, PANEL_Z + 0.0065);
         b.add(name, G_FUSE, rocker(&ROCKER_WHITE, at, 0.0058), Anim::hinge(Drive::new(input, -0.36).offset(0.18)), at - Vec3::Z * 0.004, Vec3::X, None);

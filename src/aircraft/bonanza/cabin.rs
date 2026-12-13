@@ -595,11 +595,13 @@ fn panel(m: &mut Mesh, b: &mut Builder) {
         toggle(m, x, 0.008, up);
         plabel(m, x, -0.0115, 0.0118, 0.0031, text);
     }
-    for (i, text) in ["PANEL", "FLOOD", "DOME", "LIGHTS"].iter().enumerate() {
-        let p = Vec3::new(0.29 + i as f32 * 0.05, -0.068, f);
+    for (i, text) in RHEOSTATS.iter().enumerate() {
+        let p = rheostat(i, f);
         m.lathe(&CHROME, p, Vec3::Z, &[[0.009, 0.0], [0.009, 0.0015], [0.004, 0.0025]], 14, false);
-        m.lathe(&KNOB.pat(pat::KNURL), p + Vec3::Z * 0.002, Vec3::Z, &[[0.0085, 0.0], [0.0085, 0.009], [0.0072, 0.011], [0.0, 0.011]], 16, false);
-        m.rbox(&PAINT_WHITE, p + Vec3::new(0.0, 0.0055, 0.0132), Vec3::new(0.0008, 0.0025, 0.0003), 0.0002, Quat::IDENTITY);
+        // (PANEL and DOME turn with their lights: `switches`)
+        if i != RHEO_PANEL && i != RHEO_DOME {
+            rheostat_knob(m, p);
+        }
         plabel(m, p.x, p.y + 0.0185, 0.011, 0.0032, text);
     }
 
@@ -1144,7 +1146,20 @@ fn sides(m: &mut Mesh) {
         m.lathe(&CHROME, Vec3::new(x, top - 0.028, -0.05), Vec3::NEG_Y, &[[0.016, 0.0], [0.016, 0.003], [0.012, 0.006]], 16, false);
         m.dome(&BLACK, Vec3::new(x, top - 0.031, -0.05), Vec3::new(0.0, -1.0, 0.3), 0.012, 0.008, 12, 0.0);
     }
-    m.lathe(&mt(mat::PLASTIC, 0.75, 0.74, 0.70), Vec3::new(0.0, top - 0.028, 0.10), Vec3::NEG_Y, &[[0.03, 0.0], [0.03, 0.004], [0.022, 0.009], [0.0, 0.01]], 18, true);
+    m.lathe(&mt(mat::LAMP, 0.92, 0.91, 0.86).x(lamp::DOME), Vec3::new(0.0, top - 0.028, 0.10), Vec3::NEG_Y, &[[0.03, 0.0], [0.03, 0.004], [0.022, 0.009], [0.0, 0.01]], 18, true);
+}
+
+/// The light rheostats on the right subpanel, under the avionics breakers.
+const RHEOSTATS: [&str; 4] = ["PANEL", "FLOOD", "DOME", "LIGHTS"];
+const RHEO_PANEL: usize = 0;
+const RHEO_DOME: usize = 2;
+fn rheostat(i: usize, f: f32) -> Vec3 {
+    Vec3::new(0.29 + i as f32 * 0.05, -0.068, f)
+}
+/// A rheostat's knurled knob with the white line on its face, as built at OFF.
+fn rheostat_knob(m: &mut Mesh, p: Vec3) {
+    m.lathe(&KNOB.pat(pat::KNURL), p + Vec3::Z * 0.002, Vec3::Z, &[[0.0085, 0.0], [0.0085, 0.009], [0.0072, 0.011], [0.0, 0.011]], 16, false);
+    m.rbox(&PAINT_WHITE, p + Vec3::new(0.0, 0.0055, 0.0132), Vec3::new(0.0008, 0.0025, 0.0003), 0.0002, Quat::IDENTITY);
 }
 
 // ---------------------------------------------------------------- seats
@@ -1580,6 +1595,15 @@ fn switches(b: &mut Builder) {
     r.rbox(&KNOB, c, Vec3::new(0.0062, 0.011, 0.004), 0.002, Quat::IDENTITY);
     let k = b.add("landing light switch", G_FUSE, r, Anim::hinge(Drive::new(Input::LandingLights, -0.36).offset(0.18)), c - Vec3::Z * 0.004, Vec3::X, None);
     b.pieces[k].hotspot = Some(Hotspot::click(Vec3::Z * 0.006, 0.011, "landing_lights"));
+    // The PANEL and DOME rheostats: turned clockwise from OFF (the
+    // simulator's lights are on or off).
+    for (i, name, input, id) in [(RHEO_PANEL, "panel light rheostat", Input::PanelLights, "panel_lights"), (RHEO_DOME, "dome light rheostat", Input::DomeLight, "dome_light")] {
+        let p = rheostat(i, PANEL_Z + 0.0005);
+        let mut km = Mesh::default();
+        rheostat_knob(&mut km, p);
+        let k = b.add(name, G_FUSE, km, Anim::hinge(Drive::new(input, -2.2)), p, Vec3::Z, None);
+        b.pieces[k].hotspot = Some(Hotspot::click(Vec3::Z * 0.009, 0.0095, id));
+    }
 
     // The key turns clockwise from OFF to BOTH, on to START while the starter runs.
     // A brass blade in the lock's chrome barrel, a black rubber-capped head
