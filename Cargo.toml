@@ -7,6 +7,11 @@ license = "MIT"
 default-run = "fablegame"
 
 [features]
+default = ["plates"]
+# the FAA approach plates drawn inside the game (plateview.rs) with hayro, a
+# pure Rust PDF rasteriser. Off (--no-default-features), a plate opens in the
+# system's PDF viewer instead.
+plates = ["dep:hayro"]
 # gpu memory use in the --fps-log lines, for profiling
 mem-stats = ["wgpu/counters"]
 
@@ -55,6 +60,9 @@ zip = { version = "9.6.0", default-features = false, features = ["deflate"] }
 ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "load-dynamic"] }
 # Ogg Vorbis decoding for the menu music (src/audio/music.rs); pure Rust.
 lewton = "0.10.2"
+# the approach trainer's plates (plateview.rs): FAA PDFs drawn to a texture.
+# Pure Rust, forbids unsafe code, MIT or Apache-2.0; behind the plates feature.
+hayro = { version = "0.10.0", optional = true }
 
 # Windows: shaders compiled with DXC built in. wgpu otherwise falls back to
 # FXC, which can't compile the composite pass (it gives up unrolling its
