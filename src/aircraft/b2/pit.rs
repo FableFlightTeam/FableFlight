@@ -25,7 +25,8 @@
 //! The panel's dimensions and every console's layout are estimates from
 //! photographs (the cockpit's drawings are not public), and so are the
 //! displays' pages: the 747's primary flight display, map and engine pages
-//! (deck747.wgsl) stand in for the B-2's own (deckb2.wgsl). The consoles
+//! (deck747.wgsl) stand in for the B-2's own, and the Raptor's scratchpad
+//! (pit18.wgsl) for the keypads' (plane.wgsl, the display case). The consoles
 //! other than the start panel and the throttles are stand-ins: titles and
 //! switches decorative. Clickable: both sets of throttles, the gear handle,
 //! the parking brake, the battery, the four engine start switches (the
@@ -50,7 +51,8 @@ const AMBER_LENS: Mat = mt(mat::LAMP, 1.0, 0.55, 0.05).x(lamp::ANNUNC);
 const GRIP: Mat = mt(mat::RUBBER, 0.030, 0.030, 0.032).pat(pat::KNURL);
 const CAP: Mat = mt(mat::PLASTIC, 0.012, 0.012, 0.013);
 
-/// What `mat::DISPLAY` extra the B-2's screens get (deckb2.wgsl).
+/// What `mat::DISPLAY` extra the B-2's screens get (plane.wgsl sends them to
+/// the 747's and the Raptor's pages).
 pub mod screens {
     /// The pilot's four: top outboard, top inboard, bottom outboard, bottom inboard.
     pub const PILOT: [f32; 4] = [48.0, 49.0, 50.0, 51.0];

@@ -2044,10 +2044,19 @@ fn deck_swell(sd: f32, wx: Weather) -> f32 {
   return DECK_SWELL * wx.ns * sx * sx * mix(0.35, 1.5, wx.cell);
 }
 fn cloud_shape_f(pp: vec3f, h: f32, wx: Weather, detail: bool, fine: f32) -> f32 {
-  if (G.nuke_n.x < 0.5) { return cloud_shape_f0(pp, h, wx, detail, fine); }
-  let nk = nuke_cloud(pp);
-  if (nk.w <= 0.0) { return 0.0; }
-  return cloud_shape_f0(nk.xyz, h + length(nk.xyz) - length(pp), wx, detail, fine) * nk.w;
+  // (one call of the shape: called twice, its whole body is inlined twice into
+  // every cloud shader, past what the Windows CI's WARP survives)
+  var p = pp;
+  var hp = h;
+  var k = 1.0;
+  if (G.nuke_n.x >= 0.5) {
+    let nk = nuke_cloud(pp);
+    if (nk.w <= 0.0) { return 0.0; }
+    p = nk.xyz;
+    hp = h + length(nk.xyz) - length(pp);
+    k = nk.w;
+  }
+  return cloud_shape_f0(p, hp, wx, detail, fine) * k;
 }
 fn cloud_shape_f0(pp: vec3f, h: f32, wx: Weather, detail: bool, fine: f32) -> f32 {
   // (hs: above the layer's base, for the storms; hb: above this column's base.
@@ -2237,10 +2246,19 @@ fn cloud_shape(pp: vec3f, h: f32, wx: Weather, detail: bool) -> f32 { return clo
 // pipeline, halving register footprint and boosting GPU occupancy.
 // ow: vec4f(cov, typ, top, cellv).
 fn cloud_shape_plain(pp: vec3f, h: f32, ow: vec4f, detail: bool, fine: f32) -> f32 {
-  if (G.nuke_n.x < 0.5) { return cloud_shape_plain0(pp, h, ow, detail, fine); }
-  let nk = nuke_cloud(pp);
-  if (nk.w <= 0.0) { return 0.0; }
-  return cloud_shape_plain0(nk.xyz, h + length(nk.xyz) - length(pp), ow, detail, fine) * nk.w;
+  // (one call of the shape: called twice, its whole body is inlined twice into
+  // every cloud shader, past what the Windows CI's WARP survives)
+  var p = pp;
+  var hp = h;
+  var k = 1.0;
+  if (G.nuke_n.x >= 0.5) {
+    let nk = nuke_cloud(pp);
+    if (nk.w <= 0.0) { return 0.0; }
+    p = nk.xyz;
+    hp = h + length(nk.xyz) - length(pp);
+    k = nk.w;
+  }
+  return cloud_shape_plain0(p, hp, ow, detail, fine) * k;
 }
 fn cloud_shape_plain0(pp: vec3f, h: f32, ow: vec4f, detail: bool, fine: f32) -> f32 {
   let hb = h - G.cloud.y;
@@ -2329,10 +2347,19 @@ fn storm_tier() -> i32 {
 // for the decoupled storm pass (`clouds.wgsl` `fs_storm`): keeps register
 // footprint small so the GPU runs at high occupancy while rendering full storms.
 fn cloud_shape_storm_only(pp: vec3f, h: f32, ci: u32, cb: f32, detail: bool, fine: f32) -> f32 {
-  if (G.nuke_n.x < 0.5) { return cloud_shape_storm_only0(pp, h, ci, cb, detail, fine); }
-  let nk = nuke_cloud(pp);
-  if (nk.w <= 0.0) { return 0.0; }
-  return cloud_shape_storm_only0(nk.xyz, h + length(nk.xyz) - length(pp), ci, cb, detail, fine) * nk.w;
+  // (one call of the shape: called twice, its whole body is inlined twice into
+  // every cloud shader, past what the Windows CI's WARP survives)
+  var p = pp;
+  var hp = h;
+  var k = 1.0;
+  if (G.nuke_n.x >= 0.5) {
+    let nk = nuke_cloud(pp);
+    if (nk.w <= 0.0) { return 0.0; }
+    p = nk.xyz;
+    hp = h + length(nk.xyz) - length(pp);
+    k = nk.w;
+  }
+  return cloud_shape_storm_only0(p, hp, ci, cb, detail, fine) * k;
 }
 fn cloud_shape_storm_only0(pp: vec3f, h: f32, ci: u32, cb: f32, detail: bool, fine: f32) -> f32 {
   let hs = h - G.cloud.y;
