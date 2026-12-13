@@ -230,6 +230,39 @@ fn no_game() -> String {
     "the game (fablegame) was not found beside fableflight-mcp; set FABLEFLIGHT_GAME to its path".into()
 }
 
+/// Puts a child in a process group of its own (on Unix), so that it can be stopped with
+/// everything it starts: the video run's `xvfb-run`, its X server and the game under it.
+pub fn own_group(cmd: &mut Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(not(unix))]
+    let _ = cmd;
+}
+
+/// Stops a child started with [`own_group`] and everything in its group: asked to (TERM),
+/// made to (KILL) once it has gone or after `grace`; and waited for, so none is left a zombie.
+/// (Elsewhere than Unix, the child alone.)
+pub fn stop_tree(child: &mut Child, grace: Duration) {
+    #[cfg(unix)]
+    {
+        let group = format!("-{}", child.id());
+        let signal = |s: &str| {
+            let _ = Command::new("kill").args([s, "--", group.as_str()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        };
+        signal("-TERM");
+        let t0 = Instant::now();
+        while t0.elapsed() < grace && child.try_wait().ok().flatten().is_none() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        signal("-KILL");
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 /// The command's last line of JSON: its answer.
 fn last_json(out: &str) -> Option<Value> {
     out.lines().rev().find(|l| l.starts_with('{')).and_then(|l| serde_json::from_str(l).ok())
@@ -322,7 +355,10 @@ impl Jobs {
         if let Some(out) = plan["out"].as_str() {
             a.extend(["--out".to_string(), out.to_string()]);
         }
-        let mut child = Command::new(&exe).args(&a).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("{}: {e}", exe.display()))?;
+        let mut cmd = Command::new(&exe);
+        cmd.args(&a).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        own_group(&mut cmd);
+        let mut child = cmd.spawn().map_err(|e| format!("{}: {e}", exe.display()))?;
         let stdin = child.stdin.take();
         let out = child.stdout.take().ok_or("no output")?;
         let child = Arc::new(parking_lot::Mutex::new(child));
@@ -382,7 +418,7 @@ impl Jobs {
                 std::thread::sleep(Duration::from_millis(100));
             }
             if job.state.lock().exit.is_none() {
-                let _ = job.child.lock().kill();
+                stop_tree(&mut job.child.lock(), Duration::from_secs(2));
             }
         }
         Ok(report(job))

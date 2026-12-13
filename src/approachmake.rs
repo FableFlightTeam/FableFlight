@@ -517,9 +517,8 @@ pub fn main(args: &[String]) -> i32 {
             }
         }
     });
-    let result = video::render(&p.job, None, |pr: &Progress| {
+    let result = video::render(&p.job, None, &cancel, |pr: &Progress| {
         say(&format!("progress {}", serde_json::to_string(pr).unwrap_or_default()));
-        !cancel.load(std::sync::atomic::Ordering::SeqCst)
     });
     let parts = video::parts_dir(&p.job.video.out);
     let (status, code, more) = match result {

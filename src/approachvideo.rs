@@ -995,12 +995,22 @@ pub struct Progress {
 
 // ---------------------------------------------------------------- running a job
 
+/// How long a cancelled run has to stop before it is killed (s).
+const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Runs a job in a run of the game of its own (this executable, or `exe`),
-/// with no window shown, and reports each line of progress; `progress`
-/// returning false cancels it. On Linux with no display it runs under
-/// `xvfb-run` when that is installed.
-pub fn render(job: &Job, exe: Option<&Path>, mut progress: impl FnMut(&Progress) -> bool) -> anyhow::Result<Summary> {
-    let mut child = spawn(job, exe)?;
+/// with no window shown, and reports each line of progress; `cancel` set
+/// stops it. On Linux with no display it runs under `xvfb-run` when that is
+/// installed.
+pub fn render(job: &Job, exe: Option<&Path>, cancel: &std::sync::atomic::AtomicBool, progress: impl FnMut(&Progress)) -> anyhow::Result<Summary> {
+    follow(spawn(job, exe)?, cancel, progress)
+}
+
+/// A job's run followed to its end: its progress lines handed on and its summary
+/// taken. `cancel` is looked at four times a second, whether the run says
+/// anything or not; once set, the run is stopped with all it started (its X
+/// server and the game under `xvfb-run`: `stop_tree`).
+fn follow(mut child: std::process::Child, cancel: &std::sync::atomic::AtomicBool, mut progress: impl FnMut(&Progress)) -> anyhow::Result<Summary> {
     let out = child.stdout.take().ok_or_else(|| anyhow::anyhow!("no output from the video run"))?;
     let err = child.stderr.take();
     // (the run's log, kept to say why if it fails)
@@ -1017,15 +1027,28 @@ pub fn render(job: &Job, exe: Option<&Path>, mut progress: impl FnMut(&Progress)
             }
         })
     });
+    let (tx, rx) = crossbeam_channel::unbounded::<String>();
+    std::thread::spawn(move || {
+        for l in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+            if tx.send(l).is_err() {
+                break;
+            }
+        }
+    });
     let mut summary: Option<Summary> = None;
-    for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+    loop {
+        if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            fablegame::mcp::video::stop_tree(&mut child, STOP_GRACE);
+            anyhow::bail!("cancelled");
+        }
+        let line = match rx.recv_timeout(std::time::Duration::from_millis(250)) {
+            Ok(l) => l,
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+        };
         if let Some(j) = line.strip_prefix("progress ") {
             if let Ok(p) = serde_json::from_str::<Progress>(j) {
-                if !progress(&p) {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    anyhow::bail!("cancelled");
-                }
+                progress(&p);
             }
         } else if line.starts_with('{') {
             if let Ok(s) = serde_json::from_str::<Summary>(&line) {
@@ -1065,6 +1088,8 @@ pub fn spawn(job: &Job, exe: Option<&Path>) -> anyhow::Result<std::process::Chil
         None => Command::new(&exe),
     };
     cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // (its own process group: a cancel stops xvfb-run's X server and the game with it)
+    fablegame::mcp::video::own_group(&mut cmd);
     Ok(cmd.spawn()?)
 }
 
@@ -1743,10 +1768,7 @@ impl Panel {
         let out = job.video.out.clone();
         let handle = std::thread::Builder::new()
             .name("approach-video".into())
-            .spawn(move || render(&job, None, |p| {
-                *st.lock() = p.clone();
-                !cn.load(std::sync::atomic::Ordering::SeqCst)
-            }))
+            .spawn(move || render(&job, None, &cn, |p| *st.lock() = p.clone()))
             .ok();
         self.last = None;
         self.running = Some(Running { out, state, cancel, handle });
@@ -2041,6 +2063,44 @@ mod tests {
         assert_eq!(free_path(Path::new("/v"), "A.mp4", taken), Path::new("/v/A (3).mp4"));
         assert_eq!(free_path(Path::new("/v"), "B.mp4", taken), Path::new("/v/B.mp4"));
         assert!(default_dir().ends_with("Fable Flight"));
+    }
+
+    /// A cancel stops the run at once, though it says nothing, and everything it started: a
+    /// stand-in for `xvfb-run` that starts two more processes (its X server, the game) and is silent.
+    #[cfg(unix)]
+    #[test]
+    fn cancel_stops_the_whole_run() {
+        let dir = std::env::temp_dir().join(format!("fablegame-video-cancel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pids = dir.join("pids");
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg(format!("sleep 300 & echo $! > '{p}'; sleep 300 & echo $! >> '{p}'; wait", p = pids.display())).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        fablegame::mcp::video::own_group(&mut cmd);
+        let child = cmd.spawn().unwrap();
+        let leader = child.id();
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let c2 = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            c2.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        let t0 = std::time::Instant::now();
+        let r = follow(child, &cancel, |_| {});
+        assert!(r.is_err_and(|e| e.to_string() == "cancelled"));
+        assert!(t0.elapsed() < std::time::Duration::from_secs(6), "{:?}", t0.elapsed());
+        // gone, or at most a zombie for whoever adopted it to reap: none left running.
+        let alive = |pid: &str| std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|st| st.rsplit(')').next().is_some_and(|r| !r.trim_start().starts_with('Z')));
+        let started: Vec<String> = std::fs::read_to_string(&pids).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(started.len(), 2);
+        let t1 = std::time::Instant::now();
+        while started.iter().any(|p| alive(p)) && t1.elapsed() < std::time::Duration::from_secs(3) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(started.iter().all(|p| !alive(p)), "left running: {started:?}");
+        // and the run itself reaped: no zombie of ours.
+        assert!(!std::path::Path::new(&format!("/proc/{leader}")).exists() || !alive(&leader.to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// An earlier run's output, whatever it left (frames without ffmpeg, subtitles,
