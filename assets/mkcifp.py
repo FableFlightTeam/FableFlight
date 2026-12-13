@@ -43,7 +43,11 @@ import datetime, gzip, re, sys
 src, out = sys.argv[1], sys.argv[2]
 # (records are fixed-width: a line ending of \r\n, as a windows checkout may have, is not part of one.)
 lines_in = [l.rstrip('\r\n') for l in open(src, encoding='latin-1', newline='')]
-recs = [l for l in lines_in if l.startswith('SUSA')]
+# the faa's own areas: usa (the lower 48), can (alaska), pac (hawaii, guam, the northern marianas and
+# the pacific islands), lam (puerto rico and the virgin islands) and spa (american samoa). the file's
+# eeu records are oceanic waypoints off russia, and its blank-area ones grid points: left out.
+AREAS = ('SUSA', 'SCAN', 'SPAC', 'SLAM', 'SSPA')
+recs = [l for l in lines_in if l[:4] in AREAS]
 
 def f(r, a, b):
     return r[a - 1:b].strip()
