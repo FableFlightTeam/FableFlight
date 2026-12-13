@@ -304,6 +304,8 @@ pub struct TrainerUi {
     pub open_plate: bool,
     /// every overlay hidden, the coach's card too: a clean picture for video (`--trainer-overlays bare`, step 6)
     pub bare: bool,
+    /// "Save as video": its choices and the job it started (approachvideo.rs)
+    pub video: crate::approachvideo::Panel,
 }
 
 /// The choices on the screen.
@@ -688,6 +690,7 @@ impl Game {
         if start {
             self.approach_picker_start();
         }
+        self.video_window(ui.ctx(), crate::approachvideo::From::Picker);
     }
 
     /// The left column: airport, runway, approach, transition, aircraft, ending, minimums, conditions.
@@ -880,6 +883,9 @@ impl Game {
             ui.spacing_mut().item_spacing.x = 10.0;
             if !generated && crate::widgets::action(ui, tr("trainer.plate"), false, true, 110.0, 46.0).clicked() {
                 plate = true;
+            }
+            if crate::widgets::action(ui, tr("video.save"), false, ready, 150.0, 46.0).clicked() {
+                self.trainer_ui.video.open = true;
             }
             let bw = ui.available_width();
             if crate::widgets::action(ui, tr("trainer.start"), true, ready, bw, 46.0).clicked() {

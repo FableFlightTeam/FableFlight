@@ -1146,6 +1146,8 @@ impl Game {
         let native = self.window.scale_factor() as f32;
         let h = self.window.inner_size().height as f32;
         let ppp = (h / UI_MIN_H).clamp(0.75, native.max(0.75));
+        // (a video: drawn as on a 1080-line screen, whatever its size)
+        let ppp = self.video.as_ref().map_or(ppp, |v| v.ppp());
         let zoom = ppp / native;
         if (self.egui_ctx.zoom_factor() - zoom).abs() > 1e-3 {
             self.egui_ctx.set_zoom_factor(zoom);

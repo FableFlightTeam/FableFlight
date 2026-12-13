@@ -73,7 +73,7 @@ impl Game {
         r.scripted = scripted;
         // Scripted pictures show the aircraft from the first frame they take.
         // (not when shaders are slowed on purpose: that is to see them compile)
-        r.wait_objs = (!args.shots.is_empty() || args.record.is_some()) && render::slow_shaders().is_none();
+        r.wait_objs = (!args.shots.is_empty() || args.record.is_some() || args.video.is_some()) && render::slow_shaders().is_none();
         // Cached scans load offline too; missing ones keep the procedural layer.
         r.load_ground_photos(fetch::Fetcher::new(cache.clone(), args.offline));
         let google_key = args.google_key.clone().or_else(|| std::env::var("FABLE_GOOGLE_KEY").ok().filter(|s| !s.is_empty()));
@@ -264,13 +264,13 @@ impl Game {
             utc: (args.hour - lon / 15.0).rem_euclid(24.0), doy: args.day.unwrap_or(doy), wx, time: 0.0, real: 0.0, last: Instant::now(), acc: 0.0, wave_off: DVec2::ZERO, shore: shore::Shore::default(), ocean_off: DVec2::ZERO, prev_cam: cam_pos, prev_vp: [[0.0; 4]; 4], gfx, gfx_applied: None, shown_at: 0, dyn_k: 1.0, dyn_ms: 0.0, dyn_seen: 0, dyn_skip: 0, dyn_t: 0.0, gfx_eff: gfx, dynq: dynamic::Dynamic::default(), storms_seen: false, topple_buildings: prefs.topple_buildings, atc_voices: prefs.atc_voices, atc_mic: prefs.atc_mic.clone(), casc_keep: [([[0.0; 4]; 4], DVec3::ZERO); 2], casc_ok: 0, casc_res: 0, dyn_cli: args.dynamic.is_some(), prev_plane: Mat4::IDENTITY, plane_box, lamps,
             frame: 0, fps: 60.0, fps_log: (args.fps_log, Instant::now(), 0, 0.0), paused: false, show_help: false, show_hud: !args.no_hud && prefs.show_hud, hud_cockpit: prefs.hud_cockpit, path_marker: prefs.path_marker, fullscreen: prefs.fullscreen, plan: flightplan::Plan::new(), mouse_yoke: false, yoke: (0.0, 0.0), yoke_thr: 0.0, planner: Default::default(), ap_bar_on: false, warp: 1, ap_alt_seen: (0.0, 0.0), ils_auto: None, prefs_simbrief: prefs.simbrief.clone(), profile: profile::Profile::load(), toasts: Vec::new(), pilot_tab: 0, activity_tab: 0, arcade: args.arcade || prefs.arcade, auto_trim: prefs.auto_trim, goto_open: false, goto_text: String::new(), goto_rx: None,
             status, status_until: 8.0, shots: args.shots.clone(), crash_at: args.crash_at, boost_at: args.boost_at, stage_at: args.stage_at, engines: args.engines, hold: args.hold, gilrs: open_gamepads(), pad: Controls::default(), pad_id: None, pad_fixed: Vec::new(), pad_events: Vec::new(), pad_step: None, pad_skip: None, pad_rep: None, pad_home: false, pad_home_age: 0, vcursor: false, vcursor_hold: None, pad_script: pad_script_from_env(), pad_y: false, pad_y_combo: false, pad_held: Vec::new(), pad_note: (String::new(), 0.0), pad_aim: false, pad_live: None, ap: autopilot::Autopilot::default(), ap_off_t: -100.0, ap_script: args.ap_script.clone(), cam_home: (cy.to_radians(), cp), rng: crash::Rng(secs.to_bits() | 1),
-            audio: if args.record.is_some() { Some(audio::Audio::offline()) } else if args.mute { None } else { audio::Audio::new() },
-            record: args.record.clone(), rec_audio: Vec::new(), rec_n: 0, rec_t0: Instant::now(), sound_on: prefs.sound_on, volume: prefs.volume, effects_volume: prefs.effects_volume, music_volume: prefs.music_volume, snow: args.snow.unwrap_or(prefs.snow), info_open: args.weather_panel, radial: Default::default(), info_page: if args.weather_panel { menu::Page::Weather } else { menu::Page::Flight }, pause_open: false, pause_page: menu::Page::Game, flight: None, logbook: flightlog::Logbook::load(), challenge: None, challenge_records: challenge::Records::load(), pending_challenge: args.challenge.as_deref().and_then(challenge::by_id), pending_mission: args.mission.as_deref().and_then(missions::by_id), trainer: None, trainer_ui: approachpick::TrainerUi { prefs: prefs.trainer.clone(), ..Default::default() }, pending_trainer: args.fly_approach.clone().map(|mut s| {
+            audio: if args.record.is_some() || args.video.is_some() { Some(audio::Audio::offline()) } else if args.mute { None } else { audio::Audio::new() },
+            record: args.record.clone(), rec_audio: Vec::new(), rec_n: 0, rec_t0: Instant::now(), sound_on: prefs.sound_on, volume: prefs.volume, effects_volume: prefs.effects_volume, music_volume: prefs.music_volume, snow: args.snow.unwrap_or(prefs.snow), info_open: args.weather_panel, radial: Default::default(), info_page: if args.weather_panel { menu::Page::Weather } else { menu::Page::Flight }, pause_open: false, pause_page: menu::Page::Game, flight: None, logbook: flightlog::Logbook::load(), challenge: None, challenge_records: challenge::Records::load(), pending_challenge: args.challenge.as_deref().and_then(challenge::by_id), pending_mission: args.mission.as_deref().and_then(missions::by_id), trainer: None, trainer_ui: approachpick::TrainerUi { prefs: prefs.trainer.clone(), ..Default::default() }, video: args.video.clone().map(approachvideo::Recorder::new), pending_trainer: args.fly_approach.clone().map(|mut s| {
                 s.hour = std::env::args().any(|a| a == "--time").then_some(args.hour);
                 s.weather_given = args.weather_preset.is_some();
-                s.brief = args.shots.is_empty() && args.record.is_none();
+                s.brief = args.shots.is_empty() && args.record.is_none() && args.video.is_none();
                 s
-            }), logbook_saves: !std::env::args().any(|a| a == "--headless" || a == "--shot" || a == "--record" || a == "--bench"), pause_at: args.pause_menu, radial_at: args.flight_menu, settings_sec: args.settings.unwrap_or(settings_ui::Section::General), settings_find: String::new(), look_sens: prefs.look_sens, vr, invert_look_cockpit: prefs.invert_look_cockpit, invert_look_outside_x: prefs.invert_look_outside_x, invert_look_outside_y: prefs.invert_look_outside_y, head: cockpit::Head::new(cy.to_radians(), cp), cockpit_fov: args.fov.unwrap_or(prefs.cockpit_fov).clamp(30.0, 90.0), head_live: false, warn: audio::Warn::default(), warn_t: [-10.0; 4], flt_t0: std::cell::Cell::new(-1.0), fu_ref: std::cell::Cell::new(-1.0),
+            }), logbook_saves: !std::env::args().any(|a| a == "--headless" || a == "--shot" || a == "--record" || a == "--bench" || a == "--approach-video"), pause_at: args.pause_menu, radial_at: args.flight_menu, settings_sec: args.settings.unwrap_or(settings_ui::Section::General), settings_find: String::new(), look_sens: prefs.look_sens, vr, invert_look_cockpit: prefs.invert_look_cockpit, invert_look_outside_x: prefs.invert_look_outside_x, invert_look_outside_y: prefs.invert_look_outside_y, head: cockpit::Head::new(cy.to_radians(), cp), cockpit_fov: args.fov.unwrap_or(prefs.cockpit_fov).clamp(30.0, 90.0), head_live: false, warn: audio::Warn::default(), warn_t: [-10.0; 4], flt_t0: std::cell::Cell::new(-1.0), fu_ref: std::cell::Cell::new(-1.0),
             quit_why: "", g_slow: 1.0, last_bump: 0.0, was_ground: false, prev_vs: 0.0, prev_gear: plane.gear, prev_flaps: plane.flaps, quit: false,
             mode: if args.menu.unwrap_or(true) { Mode::Menu } else { Mode::Fly }, menu, menu_go: args.menu_go, heading: args.heading.to_radians(), destr: destruct::Destruction::new(secs.to_bits()),
             sheds: damage::Sheds::default(), fx_anchor: plane.pos, fx_shift: DVec3::ZERO, smoke_acc: 0.0, flash: Vec::new(), weapon_flash: None, kills: Vec::new(), damage_spec: args.damage.clone(), wreck_dirty: false, wreck_t: 0.0, wreck_seen: 0.0,
@@ -372,6 +372,15 @@ impl Game {
             g.trainer_ui.prefs.gates = g_;
             g.trainer_ui.prefs.profile = p_;
             g.trainer_ui.open_plate = pl;
+        }
+        if let Some(o) = args.video.as_ref().map(|v| v.overlays) {
+            // a video: its own overlays, the sound on in full, no HUD (approachvideo.rs)
+            (g.trainer_ui.prefs.gates, g.trainer_ui.prefs.profile, g.trainer_ui.open_plate) = (o.gates, o.profile, o.plate);
+            (g.sound_on, g.volume, g.effects_volume, g.atc_voices, g.show_hud) = (true, 1.0, 1.0, true, false);
+            g.cockpit_fov = args.fov.unwrap_or(cockpit::FOV);
+            // the same flight every time, and nobody told about it: no live traffic, no discord status
+            g.live.set_enabled(false);
+            g.discord_on = false;
         }
         if let Some((q, r, t)) = &args.pick_approach {
             let found = g.approach_picker_choose(q, r.as_deref(), t.as_deref());
@@ -616,7 +625,7 @@ impl Game {
     /// Saves the settings when they have changed (looked at once a second,
     /// so dragging a slider does not write the file every frame).
     pub(crate) fn keep_settings(&mut self, now: bool) {
-        if std::env::args().any(|a| a == "--headless" || a == "--shot" || a == "--record" || a == "--bench") { return; }
+        if std::env::args().any(|a| a == "--headless" || a == "--shot" || a == "--record" || a == "--bench" || a == "--approach-video") { return; }
         if !now && self.real - self.prefs_t < 1.0 {
             return;
         }

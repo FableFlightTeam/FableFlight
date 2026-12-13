@@ -1256,6 +1256,8 @@ pub struct Frame<'a> {
     pub wake: Option<&'a crate::boatwake::WakeFrame>,
     pub egui: Option<(Vec<egui::ClippedPrimitive>, egui::TexturesDelta, f32)>,
     pub shot: Option<std::path::PathBuf>,
+    /// keep the frame in `Renderer::grabbed` (a video being made, approachvideo.rs)
+    pub grab: bool,
     /// the start screen's title, drawn at this UI scale (None: not shown)
     /// raindrops to draw around the camera (0: no rain)
     pub rain_drops: u32,
@@ -1474,6 +1476,8 @@ pub struct Renderer {
     pub occluded: bool,
     /// a scripted run (--shot, --record): keeps drawing while hidden, vsync off.
     pub scripted: bool,
+    /// the last frame asked for with `Frame::grab`, for the video to take
+    pub grabbed: Option<image::RgbaImage>,
     /// a GPU that shares the CPU's memory and power (Apple silicon, laptop
     /// chips): the defaults trade a little for speed there
     pub integrated: bool,
@@ -3876,7 +3880,7 @@ impl Renderer {
             #[cfg(any(windows, target_os = "linux"))] xr_eye: None,
             p_xr_blit,
             #[cfg(any(windows, target_os = "linux"))] xr_cs: [[0.0; 4]; 2 * CS_MAP],
-            queue, device, stats: [0.0; 4], headless: false, occluded: false, scripted: false, integrated, low_vram, fg: None, fg_plan, fg_err: None, out_of_memory: Default::default(),
+            queue, device, stats: [0.0; 4], headless: false, occluded: false, scripted: false, grabbed: None, integrated, low_vram, fg: None, fg_plan, fg_err: None, out_of_memory: Default::default(),
         })
     }
 
@@ -6633,7 +6637,7 @@ impl Renderer {
         // and for screenshots (which read `ldr` back) and OpenXR (where `t.ldr`
         // is sized to the headset eye extent, not the desktop window).
         let xr_standby = !in_xr && self.xr_active();
-        let direct = sview.filter(|_| !in_xr && !xr_standby && f.shot.is_none() && direct_out(&self.config));
+        let direct = sview.filter(|_| !in_xr && !xr_standby && f.shot.is_none() && !f.grab && direct_out(&self.config));
         let out = direct.unwrap_or(&t.ldr);
         let fsr3_final = if mode == crate::graphics::Upscaler::Fsr4 { self.up.fsr4.as_ref().and_then(|f| f.bg_final.as_ref()) } else { fsr_parity.and_then(|p| self.up.fsr3.as_ref()?.bg_final(p)) };
         match (&self.up.t, fsr3_final) {
@@ -6805,7 +6809,7 @@ impl Renderer {
         };
         let bgra = out_format(&self.config) == wgpu::TextureFormat::Bgra8Unorm;
         let still = f.g.detail[3] < -0.5;
-        let shot = f.shot.map(|path| {
+        let shot = f.shot.map(Some).or(f.grab.then_some(None)).map(|path| {
             let (w, h) = (self.config.width, self.config.height);
             let row = (w * 4).div_ceil(256) * 256;
             let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (row * h) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
@@ -6889,6 +6893,11 @@ impl Renderer {
                     p.0.swap(0, 2);
                 }
             }
+            // (a video's frame: kept for the video to take)
+            let Some(path) = path else {
+                self.grabbed = Some(img);
+                return;
+            };
             // (Aircraft-picker stills keep the alpha post.wgsl gives them, in a PNG.)
             let img = image::DynamicImage::ImageRgba8(img);
             let png = path.extension().is_some_and(|x| x.eq_ignore_ascii_case("png"));
