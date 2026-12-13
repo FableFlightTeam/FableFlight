@@ -1256,8 +1256,22 @@ fn overhead(m: &mut Mesh, b: &mut Builder) {
     }
     plate(m, &f, -0.016, v0, 0.170, v1, 72.0);
     word(m, &g, 0.077, v1 - 0.007, 0.0030, "COCKPIT LIGHTS");
+    // (MASTER CONTROL stands for the panel lights, OVHD FLOOD for the cabin's
+    // dome light: those two turn, clockwise from OFF, and can be clicked.)
     for (k, (u, v, s)) in [(0.010f32, 0.012f32, "OVHD PNL"), (0.010, -0.032, "PED PNL"), (0.077, -0.010, "MASTER CONTROL"), (0.144, 0.012, "CB PANELS"), (0.144, -0.032, "OVHD FLOOD")].into_iter().enumerate() {
-        knob(m, &g, u, v, 0.0070, 73.0 + k as f32);
+        let live = match k {
+            2 => Some(("panel light knob", Input::PanelLights, "panel_lights")),
+            4 => Some(("flood light knob", Input::DomeLight, "dome_light")),
+            _ => None,
+        };
+        if let Some((name, input, id)) = live {
+            let mut km = Mesh::default();
+            knob(&mut km, &g, u, v, 0.0070, 73.0 + k as f32);
+            let i = b.add(name, G_ENGINE, km, Anim::hinge(Drive::new(input, -2.0)), g.at(u, v), g.n(), None);
+            b.pieces[i].hotspot = Some(Hotspot::click(g.n() * 0.009, 0.0095, id));
+        } else {
+            knob(m, &g, u, v, 0.0070, 73.0 + k as f32);
+        }
         label(m, &g, u, v + 0.0135, 0.050, s);
     }
     plate(m, &f, 0.174, v0, 0.330, v1, 74.0);

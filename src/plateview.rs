@@ -263,7 +263,7 @@ impl crate::Game {
         self.trainer_ui.plate.open = true;
     }
 
-    /// The plate key (F10): the panel open or shut.
+    /// The plate key (comma): the panel open or shut.
     pub(crate) fn plate_toggle(&mut self) {
         if self.trainer_ui.plate.open {
             self.trainer_ui.plate.open = false;

@@ -78,6 +78,9 @@ pub const COVER_N: usize = 64;
 pub const SHORE_SLOT: usize = CASCADES + 2;
 /// Slot of the shore's wide mask's projection (shore.rs).
 pub const SHORE_WIDE_SLOT: usize = CASCADES + 3;
+/// Slot of the cockpit's own shadow map (the top-right quarter of the
+/// aircraft's layer, drawn from the seat: Globals `pit_vp`).
+pub const PIT_SLOT: usize = CASCADES + 4;
 
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
@@ -297,6 +300,20 @@ pub struct Globals {
     pub ctr: [[f32; 4]; 2 * crate::contrails::MAX_SHADOWS],
     /// x how many of them
     pub ctr_n: [f32; 4],
+    /// the cockpit's own shadow map (`PIT_SLOT`), drawn from the seat: its
+    /// light matrix; texel size (m), depth bias, share of the layer's side it
+    /// takes (its top-right corner), w = 1 when in use
+    pub pit_vp: [[f32; 4]; 4],
+    pub pit: [f32; 4],
+    /// nuclear detonations (nuke.rs `Detonation::globals`, common.wgsl
+    /// `nuke_cloud`, `nuke_ground`), G_ROWS each: burst point (camera-relative)
+    /// + shock radius; cleared radius, rim width, age, evaporated radius; the
+    /// column punched through (radius, top), shock ripple (m), condensation;
+    /// how far the hole has drifted with the clouds; burst height, fireball
+    /// radius, fire radius, ground glow
+    pub nuke: [[f32; 4]; crate::nuke::G_ROWS * crate::nuke::MAX_NUKES],
+    /// x how many of them
+    pub nuke_n: [f32; 4],
 }
 
 /// vec4s of Globals.gust (common.wgsl GUST_*)
@@ -639,6 +656,9 @@ struct ObjU {
     crumple_dir: [f32; 4],
     pose: [[f32; 4]; 3],
     flex: [f32; 4],
+    cabin: [f32; 4],
+    dome: [f32; 4],
+    panel: [f32; 4],
 }
 const _: () = assert!(std::mem::size_of::<ObjU>() <= OBJ_STRIDE as usize);
 
@@ -1197,10 +1217,18 @@ pub struct DrawObj {
     /// wing bending: tip deflection over the half-span squared (1/m), 0 for
     /// anything that is not part of a wing
     pub flex: f32,
+    /// the cockpit's lights (plane.wgsl `cabin_light`): panel and instrument
+    /// lighting 0..1, the dome light 0..1, and the aircraft's own interior
+    /// (1: the one being flown, lit by its fine shadow map); then the dome
+    /// light's place in the body frame and its reach (m)
+    pub cabin: [f32; 4],
+    pub dome: [f32; 4],
+    /// where the panel's displays glow from (body frame), and how much of the panel is screens
+    pub panel: [f32; 4],
 }
 
 impl DrawObj {
-    pub const DEFAULT: DrawObj = DrawObj { mesh: 0, model: Mat4::IDENTITY, tint: [0.0; 4], glow: [0.0; 4], params: [[0.0; 4]; 6], cast: 0, glass: false, cut: false, tear: [[0.0; 4]; 2], dmg: [0.0; 4], dmg2: [0.0; 4], crumple: [0.0; 4], crumple_dir: [0.0; 4], pose: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]], flex: 0.0 };
+    pub const DEFAULT: DrawObj = DrawObj { mesh: 0, model: Mat4::IDENTITY, tint: [0.0; 4], glow: [0.0; 4], params: [[0.0; 4]; 6], cast: 0, glass: false, cut: false, tear: [[0.0; 4]; 2], dmg: [0.0; 4], dmg2: [0.0; 4], crumple: [0.0; 4], crumple_dir: [0.0; 4], pose: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]], flex: 0.0, cabin: [0.0; 4], dome: [0.0; 4], panel: [0.0; 4] };
 }
 
 #[derive(Clone)]
@@ -1236,7 +1264,7 @@ pub struct Frame<'a> {
     /// trees (for their leaf cards) and undergrowth near the camera, relative to their tiles
     pub near: Vec<TreeInst>,
     /// shadow cascades, the aircraft's shadow, the 3D tiles' coverage mask
-    pub casc_vp: [[[f32; 4]; 4]; CASCADES + 4],
+    pub casc_vp: [[[f32; 4]; 4]; CASCADES + 5],
     /// bit per cascade kept from an earlier frame and not drawn (main.rs
     /// `casc_keep`: the outer two take turns)
     pub casc_skip: u8,
@@ -1265,6 +1293,8 @@ pub struct Frame<'a> {
     pub contrails: &'a crate::contrails::DrawData,
     /// smoke and steam plumes, by level of detail (smoke.rs)
     pub smoke: &'a crate::smoke::DrawData,
+    /// active atmospheric nuclear detonations (nuke.rs)
+    pub nuke: crate::nuke::NukeUniform,
     /// COVER_N x COVER_N, row by row: how far the building tile there has faded
     /// in (255 = fully drawn, 0 = none), from the corner tile in
     /// `World::cover_base`. The terrain's city glow gives way to it.
@@ -1424,6 +1454,10 @@ struct Targets {
     cloud_cls_data: wgpu::TextureView,
     cloud_cls_depth: wgpu::TextureView,
     cloud_hist: [wgpu::TextureView; 2],
+    /// half-resolution volumetric nuclear cloud and the scene depth each texel marched to
+    nuke_half: wgpu::TextureView,
+    nuke_hz: wgpu::TextureView,
+    bg_nuke_up: wgpu::BindGroup,
     /// anti-aliased frames: this one and the one before, taking turns
     taa: [wgpu::TextureView; 2],
     bg_taa: [wgpu::BindGroup; 2],
@@ -1565,6 +1599,12 @@ pub struct Renderer {
     p_smoke: wgpu::RenderPipeline,
     bg_smoke: wgpu::BindGroup,
     smoke_buf: wgpu::Buffer,
+    /// volumetric atmospheric nuclear detonations (nuke.wgsl): half-res march + full-res bilateral upsample & skyglow
+    p_nuke_march: wgpu::RenderPipeline,
+    p_nuke_up: wgpu::RenderPipeline,
+    l_nuke_up: wgpu::BindGroupLayout,
+    bg_nuke: wgpu::BindGroup,
+    nuke_buf: wgpu::Buffer,
     /// loose trees; `p_tree_near` draws the rest short of IMP_DIST (with the
     /// outlines of their crowns cut into clumps), `imp` the ones beyond
     p_tree: wgpu::RenderPipeline,
@@ -3473,6 +3513,71 @@ impl Renderer {
                 cache: None,
             })
         };
+        let l_nuke = layout(
+            "nuke",
+            &[
+                ub_entry(0, false, std::mem::size_of::<crate::nuke::NukeUniform>() as u64),
+                tex_entry(1, wgpu::TextureViewDimension::D3, false),
+                tex_entry(2, wgpu::TextureViewDimension::D3, false),
+            ],
+        );
+        let l_nuke_up = layout(
+            "nuke up",
+            &[
+                tex_entry(0, wgpu::TextureViewDimension::D2, false),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        );
+        let (p_nuke_march, p_nuke_up) = {
+            let m_nuke = module("nuke", include_str!("shaders/nuke.wgsl"));
+            let over = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add };
+            let keep = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
+            let p_march = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("nuke march"),
+                layout: Some(&d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&l0), Some(&l_cloud_apply), Some(&l_nuke)], immediate_size: 0 })),
+                vertex: wgpu::VertexState { module: &m_nuke, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
+                primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &m_nuke,
+                    entry_point: Some("fs_nuke_march"),
+                    compilation_options: Default::default(),
+                    targets: &[
+                        Some(wgpu::ColorTargetState { format: HDR, blend: None, write_mask: wgpu::ColorWrites::ALL }),
+                        Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::R32Float, blend: None, write_mask: wgpu::ColorWrites::ALL }),
+                    ],
+                }),
+                multiview_mask: None,
+                cache: None,
+            });
+            let p_up = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("nuke up"),
+                layout: Some(&d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&l0), Some(&l_cloud_apply), Some(&l_nuke), Some(&l_nuke_up)], immediate_size: 0 })),
+                vertex: wgpu::VertexState { module: &m_nuke, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
+                primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &m_nuke,
+                    entry_point: Some("fs_nuke_up"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState { format: HDR, blend: Some(wgpu::BlendState { color: over, alpha: keep }), write_mask: wgpu::ColorWrites::ALL })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            });
+            (p_march, p_up)
+        };
         crate::progress::step("shaders-done");
         let obj_gen_rx = {
             let (tx, rx) = crossbeam_channel::bounded(2);
@@ -3542,7 +3647,7 @@ impl Renderer {
 
         // ---- per-draw uniform pools
         let pool = |label: &str, n: u64| d.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: n * UB_ALIGN, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        let (tile_ub, build_ub, obj_ub, casc_ub) = (pool("tiles", MAX_TILES), pool("builds", MAX_BUILDS + 1 + MAX_FIELDS as u64), pool("objs", MAX_OBJS * OBJ_STRIDE / UB_ALIGN), pool("cascades", CASCADES as u64 + 4));
+        let (tile_ub, build_ub, obj_ub, casc_ub) = (pool("tiles", MAX_TILES), pool("builds", MAX_BUILDS + 1 + MAX_FIELDS as u64), pool("objs", MAX_OBJS * OBJ_STRIDE / UB_ALIGN), pool("cascades", CASCADES as u64 + 5));
         let photo_ub = pool("photo tiles", MAX_PHOTO);
         let bg_tileu = d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &l_tileu, entries: &[buf_res(0, &build_ub, 48)] });
         let bg_casc = d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &l_casc, entries: &[buf_res(0, &casc_ub, 64)] });
@@ -3578,6 +3683,13 @@ impl Renderer {
             mapped_at_creation: false,
         });
         let bg_smoke = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("smoke"), layout: &l_smoke, entries: &[buf_res(0, &smoke_buf, 0), tex_res(1, &ap_l), tex_res(2, &ap_t)] });
+        let nuke_buf = d.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nuke uniform"),
+            size: std::mem::size_of::<crate::nuke::NukeUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bg_nuke = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("nuke"), layout: &l_nuke, entries: &[buf_res(0, &nuke_buf, 0), tex_res(1, &ap_l), tex_res(2, &ap_t)] });
         // (No paint until the aircraft is known: `set_paint`.)
         let paint = paint_texture(d, &queue, None);
         let paint_ub = d.create_buffer(&wgpu::BufferDescriptor { label: Some("paint"), size: PAINT_UB, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
@@ -3627,7 +3739,7 @@ impl Renderer {
         let init_out = xr.as_ref().map(|x| (x.extent()[0], x.extent()[1])).unwrap_or((config.width, config.height));
         #[cfg(not(any(windows, target_os = "linux")))]
         let init_out = (config.width, config.height);
-        let targets = Self::make_targets(d, &config, init_out, init_out, &l_dres, &l_ao, &l_hiz, &l_comp_cls, &l_comp_main, &l_comp_edge, &l_comp_globe, &ap_l, &ap_t, &cloud_refl, &l_cloud, &l_cloud_storm, &l_cloud_rain, &l_cloud_apply, &l_cloud_temporal, &l_post, &l_pdraw, &l_glass, &psim_ub, &pbuf, &black);
+        let targets = Self::make_targets(d, &config, init_out, init_out, &l_dres, &l_ao, &l_hiz, &l_comp_cls, &l_comp_main, &l_comp_edge, &l_comp_globe, &ap_l, &ap_t, &cloud_refl, &l_cloud, &l_cloud_storm, &l_cloud_rain, &l_cloud_apply, &l_cloud_temporal, &l_nuke_up, &l_post, &l_pdraw, &l_glass, &psim_ub, &pbuf, &black);
         let fluid_t = fluid.draw_targets(d, &targets.depth, init_out.0, init_out.1);
         // The transmittance and multi-scatter tables depend only on the planet
         // and the haze: bake them now, and again whenever the haze changes.
@@ -3862,7 +3974,7 @@ impl Renderer {
             vr_ov_eye: None,
             #[cfg(any(windows, target_os = "linux"))]
             vr_globe_eye: None,
-            p_rain, p_veil, p_bolt, bolt_buf, p_contrails, bg_contrails, contrail_nodes, contrail_segs, p_smoke, bg_smoke, smoke_buf, p_tree, p_tree_near, imp, p_tree_shadow, p_tree_shadow_fixed, p_card, near_buf, p_inst, p_inst_shadow, inst_buf, fall_buf, tree_lib: None, inst_lib: None,
+            p_rain, p_veil, p_bolt, bolt_buf, p_contrails, bg_contrails, contrail_nodes, contrail_segs, p_smoke, bg_smoke, smoke_buf, p_nuke_march, p_nuke_up, l_nuke_up, bg_nuke, nuke_buf, p_tree, p_tree_near, imp, p_tree_shadow, p_tree_shadow_fixed, p_card, near_buf, p_inst, p_inst_shadow, inst_buf, fall_buf, tree_lib: None, inst_lib: None,
             p_scenery, p_scenery_shadow, l_scenery, scenery_buf, scenery_lib: None, bg_scenery: None,
             people_buf, people_lib: None, bg_people: None, p_wires, wires_buf,
             gpu_timer: crate::gputime::GpuTimer::new(&device, &queue),
@@ -4023,7 +4135,7 @@ impl Renderer {
         l_comp_cls: &wgpu::BindGroupLayout, l_comp_main: &wgpu::BindGroupLayout, l_comp_edge: &wgpu::BindGroupLayout, l_comp_globe: &wgpu::BindGroupLayout,
         ap_l: &wgpu::TextureView, ap_t: &wgpu::TextureView, cloud_refl: &wgpu::TextureView,
         l_cloud: &wgpu::BindGroupLayout, l_cloud_storm: &wgpu::BindGroupLayout, l_cloud_rain: &wgpu::BindGroupLayout, l_cloud_apply: &wgpu::BindGroupLayout, l_cloud_temporal: &wgpu::BindGroupLayout,
-        l_post: &wgpu::BindGroupLayout, l_pdraw: &wgpu::BindGroupLayout, l_glass: &wgpu::BindGroupLayout, psim_ub: &wgpu::Buffer, pbuf: &wgpu::Buffer, black: &wgpu::TextureView,
+        l_nuke_up: &wgpu::BindGroupLayout, l_post: &wgpu::BindGroupLayout, l_pdraw: &wgpu::BindGroupLayout, l_glass: &wgpu::BindGroupLayout, psim_ub: &wgpu::Buffer, pbuf: &wgpu::Buffer, black: &wgpu::TextureView,
     ) -> Targets {
         // Everything is drawn at the render resolution (w, h); the tonemap
         // scales it to the output target (ow, oh) (window or OpenXR eye).
@@ -4053,6 +4165,9 @@ impl Renderer {
         let cloud_cls_data = view(&make_tex(d, "cloud cls data", cw, ch, 1, 1, wgpu::TextureFormat::Rgba32Uint, rt));
         let cloud_cls_depth = view(&make_tex(d, "cloud cls depth", cw, ch, 1, 1, wgpu::TextureFormat::Depth16Unorm, wgpu::TextureUsages::RENDER_ATTACHMENT));
         let cloud_hist = [view(&make_tex(d, "cloud hist 0", cw, ch, 1, 1, HDR, rt)), view(&make_tex(d, "cloud hist 1", cw, ch, 1, 1, HDR, rt))];
+        let (nw, nh) = (w.div_ceil(2), h.div_ceil(2));
+        let nuke_half = view(&make_tex(d, "nuke half", nw, nh, 1, 1, HDR, rt));
+        let nuke_hz = view(&make_tex(d, "nuke half z", nw, nh, 1, 1, wgpu::TextureFormat::R32Float, rt));
         let bloom_tex = make_tex(d, "bloom", (w / 2).max(64), (h / 2).max(64), 1, BLOOM_MIPS, HDR, rt);
         let bloom: Vec<_> = (0..BLOOM_MIPS).map(|i| bloom_tex.create_view(&wgpu::TextureViewDescriptor { base_mip_level: i, mip_level_count: Some(1), ..Default::default() })).collect();
         let ldr_tex = make_tex(d, "ldr", ow, oh, 1, 1, out_format(config), rt | wgpu::TextureUsages::COPY_SRC);
@@ -4087,6 +4202,8 @@ impl Renderer {
             bg_cloud_rain: bg(l_cloud_rain, &[tex_res(0, &depth), tex_res(2, &cloud_raw), tex_res(3, &cloud_dist_raw), tex_res(6, &cloud_cls_data)]),
             bg_cloud_temporal: [0, 1].map(|i| bg(l_cloud_temporal, &[tex_res(2, &cloud), tex_res(3, &cloud_dist), tex_res(4, &cloud_hist[1 - i])])),
             bg_cloud_apply: [0, 1].map(|i| bg(l_cloud_apply, &[tex_res(0, &depth), tex_res(1, &cloud_hist[i]), tex_res(3, &cloud_dist), tex_res(5, &color)])),
+            bg_nuke_up: bg(l_nuke_up, &[tex_res(0, &nuke_half), tex_res(1, &nuke_hz)]),
+            nuke_half, nuke_hz,
             bg_glass: bg(l_glass, &[tex_res(1, &view(&scene_tex)), tex_res(2, &depth)]),
             hdr_tex, scene_tex,
             bg_particles: bg(l_pdraw, &[buf_res(0, psim_ub, 0), buf_res(1, pbuf, 0), tex_res(2, &depth)]),
@@ -4184,7 +4301,7 @@ impl Renderer {
         self.taa_hist_ok = false;
         let out = self.target_out_size();
         let (w, h) = self.render_size();
-        self.targets = Self::make_targets(&self.device, &self.config, out, (w, h), &self.l_dres, &self.l_ao, &self.l_hiz, &self.l_comp_cls, &self.l_comp_main, &self.l_comp_edge, &self.l_comp_globe, &self.ap_l, &self.ap_t, &self.cloud_refl, &self.l_cloud, &self.l_cloud_storm, &self.l_cloud_rain, &self.l_cloud_apply, &self.l_cloud_temporal, &self.l_post, &self.l_pdraw, &self.l_glass, &self.psim_ub, &self.pbuf, &self.black);
+        self.targets = Self::make_targets(&self.device, &self.config, out, (w, h), &self.l_dres, &self.l_ao, &self.l_hiz, &self.l_comp_cls, &self.l_comp_main, &self.l_comp_edge, &self.l_comp_globe, &self.ap_l, &self.ap_t, &self.cloud_refl, &self.l_cloud, &self.l_cloud_storm, &self.l_cloud_rain, &self.l_cloud_apply, &self.l_cloud_temporal, &self.l_nuke_up, &self.l_post, &self.l_pdraw, &self.l_glass, &self.psim_ub, &self.pbuf, &self.black);
         self.fluid_t = self.fluid.draw_targets(&self.device, &self.targets.depth, w, h);
         self.rebuild_upscale();
     }
@@ -5342,6 +5459,10 @@ impl Renderer {
         if n_smoke > 0 {
             q.write_buffer(&self.smoke_buf, 0, bytemuck::cast_slice(&f.smoke.plumes[..n_smoke]));
         }
+        let has_nuke = f.nuke.head[0] > 0.5;
+        if has_nuke {
+            q.write_buffer(&self.nuke_buf, 0, bytemuck::bytes_of(&f.nuke));
+        }
         let n_dyn = f.lights.len().min(MAX_DYN_LIGHTS);
         if n_dyn > 0 {
             q.write_buffer(&self.dyn_lights, 0, bytemuck::cast_slice(&f.lights[..n_dyn]));
@@ -5364,7 +5485,7 @@ impl Renderer {
             }
             q.write_buffer(&self.photo_ub, 0, &blob);
         }
-        let mut blob = vec![0u8; (CASCADES + 4) * UB_ALIGN as usize];
+        let mut blob = vec![0u8; (CASCADES + 5) * UB_ALIGN as usize];
         for (i, m) in f.casc_vp.iter().enumerate() {
             blob[i * 256..i * 256 + 64].copy_from_slice(bytemuck::bytes_of(m));
         }
@@ -5443,7 +5564,7 @@ impl Renderer {
         let stride = OBJ_STRIDE as usize;
         let mut blob = vec![0u8; n_objs * stride];
         for (i, o) in f.objs.iter().take(n_objs).enumerate() {
-            let u = ObjU { model: o.model.to_cols_array_2d(), tint: o.tint, glow: o.glow, params: o.params, tear: o.tear, dmg: o.dmg, dmg2: o.dmg2, crumple: o.crumple, crumple_dir: o.crumple_dir, pose: o.pose, flex: [o.flex, 0.0, 0.0, 0.0] };
+            let u = ObjU { model: o.model.to_cols_array_2d(), tint: o.tint, glow: o.glow, params: o.params, tear: o.tear, dmg: o.dmg, dmg2: o.dmg2, crumple: o.crumple, crumple_dir: o.crumple_dir, pose: o.pose, flex: [o.flex, 0.0, 0.0, 0.0], cabin: o.cabin, dome: o.dome, panel: o.panel };
             blob[i * stride..i * stride + std::mem::size_of::<ObjU>()].copy_from_slice(bytemuck::bytes_of(&u));
         }
         q.write_buffer(&self.obj_ub, 0, &blob);
@@ -6069,23 +6190,31 @@ impl Renderer {
             // The aircraft's own fine shadow map.
             let mut rp = enc.begin_render_pass(&pass_desc(&[], Some(depth_att(&self.shadow[PLANE_LAYER], 1.0))));
             if let (true, Some(generic)) = (f.g.pshadow[3] > 0.0, self.obj_gen.as_ref().and_then(|g| g.rest.as_ref())) {
-                let r = self.plane_shadow_res() as f32;
-                rp.set_viewport(0.0, 0.0, r, r, 0.0, 1.0);
+                // (its share of the layer: Renderer::plane_shadow_res, or half
+                // of it from the seat, which leaves room for the cockpit's own)
+                let r = (f.g.pshadow[2] * self.shadow_res as f32).round();
+                let half = (self.shadow_res / 2) as f32;
                 rp.set_bind_group(0, &self.bg0_pre, &[]);
-                rp.set_bind_group(2, &self.bg_casc, &[PLANE_LAYER as u32 * 256]);
-                for (i, o) in f.objs.iter().take(n_objs).enumerate() {
-                    if o.glass || o.cast & (1 << PLANE_LAYER) == 0 {
+                for (slot, x0, side) in [(PLANE_LAYER, 0.0, r), (PIT_SLOT, half, half)] {
+                    if slot == PIT_SLOT && f.g.pit[3] <= 0.0 {
                         continue;
                     }
-                    rp.set_pipeline(if o.cut { &generic.shadow } else { &generic.shadow_solid });
-                    let m = &self.meshes[o.mesh];
-                    if m.n_idx == 0 {
-                    continue;
-                }
-                rp.set_bind_group(1, m.bind.as_deref().unwrap_or(&self.bg_obj), &[(i as u64 * OBJ_STRIDE) as u32]);
-                    rp.set_vertex_buffer(0, m.vbuf.slice(..));
-                    rp.set_index_buffer(m.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                    rp.draw_indexed(0..m.n_idx, 0, 0..1);
+                    rp.set_viewport(x0, 0.0, side, side, 0.0, 1.0);
+                    rp.set_bind_group(2, &self.bg_casc, &[slot as u32 * 256]);
+                    for (i, o) in f.objs.iter().take(n_objs).enumerate() {
+                        if o.glass || o.cast & (1 << PLANE_LAYER) == 0 {
+                            continue;
+                        }
+                        rp.set_pipeline(if o.cut { &generic.shadow } else { &generic.shadow_solid });
+                        let m = &self.meshes[o.mesh];
+                        if m.n_idx == 0 {
+                            continue;
+                        }
+                        rp.set_bind_group(1, m.bind.as_deref().unwrap_or(&self.bg_obj), &[(i as u64 * OBJ_STRIDE) as u32]);
+                        rp.set_vertex_buffer(0, m.vbuf.slice(..));
+                        rp.set_index_buffer(m.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                        rp.draw_indexed(0..m.n_idx, 0, 0..1);
+                    }
                 }
             }
         }
@@ -6478,6 +6607,26 @@ impl Renderer {
             rp.draw(0..3, 0..1);
         }
         mark(&mut enc, "fire.draw");
+        let has_nuke_cloud = f.nuke.head[1] > 0.5;
+        if has_nuke_cloud {
+            let mut rp = enc.begin_render_pass(&pass_desc(&[Some(color_att(&t.nuke_half, true)), Some(color_att(&t.nuke_hz, true))], None));
+            rp.set_bind_group(0, &self.bg0, &[]);
+            rp.set_bind_group(1, &t.bg_cloud_apply[cf], &[]);
+            rp.set_bind_group(2, &self.bg_nuke, &[]);
+            rp.set_pipeline(&self.p_nuke_march);
+            rp.draw(0..3, 0..1);
+        }
+        mark(&mut enc, "nuke.march");
+        if has_nuke {
+            let mut rp = enc.begin_render_pass(&pass_desc(&[Some(color_att(&t.hdr, false))], None));
+            rp.set_bind_group(0, &self.bg0, &[]);
+            rp.set_bind_group(1, &t.bg_cloud_apply[cf], &[]);
+            rp.set_bind_group(2, &self.bg_nuke, &[]);
+            rp.set_bind_group(3, &t.bg_nuke_up, &[]);
+            rp.set_pipeline(&self.p_nuke_up);
+            rp.draw(0..3, 0..1);
+        }
+        mark(&mut enc, "nuke.up");
         if f.rain_drops > 0 || n_bolt > 0 {
             let ds = wgpu::RenderPassDepthStencilAttachment { view: &t.depth, depth_ops: None, stencil_ops: None };
             let mut rp = enc.begin_render_pass(&pass_desc(&[Some(color_att(&t.hdr, false))], Some(ds)));

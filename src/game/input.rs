@@ -115,6 +115,8 @@ impl Game {
             return;
         }
         let Some(g) = self.gilrs.as_mut() else { return };
+        #[cfg(target_os = "macos")]
+        ds_bt::pump(g);
         let (mut pressed, mut released, mut relayout) = (Vec::new(), Vec::new(), false);
         // A joystick capture (Settings › Controls › Buttons, Axes) takes every device but the pads.
         let stick_capture = self.binds.capture.as_ref().is_some_and(|c| !c.from_pad() && !matches!(c, bind::Capture::Key(_)));
@@ -422,7 +424,7 @@ impl Game {
             if self.pad_y && !self.pad_y_combo && nav == Nav::Off && self.mode == Mode::Fly && !self.pause_open {
                 if let Some(id) = self.binds.pad.action_at(padmap::Y_ALONE) {
                     // A tap of Y fires only at a locked target: no complaint otherwise.
-                    let quiet = id == "fire_missile" && (self.crashed || !self.missiles_ok() || self.weapons.lock < 1.0);
+                    let quiet = id == "fire_missile" && (self.crashed || !self.missiles_ok() || self.weapons.lock < 1.0 && !self.weapons.has_bombs());
                     if !quiet {
                         self.pad_do(id, false);
                     }
@@ -976,7 +978,12 @@ impl Game {
             KeyCode::Slash if !self.crashed => self.plane.toggle_speedbrake(),
             KeyCode::Digit6 if !self.crashed && self.model.pieces.iter().any(|p| p.anim.uses(airframe::Input::Canopy)) => {
                 self.plane.toggle_canopy();
-                self.status = if self.plane.canopy_open { t!("game.canopy_open") } else { t!("game.canopy_shut") }.into();
+                self.status = match (self.spec.bay().is_some(), self.plane.canopy_open) {
+                    (true, true) => t!("game.bay_doors_open"),
+                    (true, false) => t!("game.bay_doors_shut_2"),
+                    (false, true) => t!("game.canopy_open"),
+                    (false, false) => t!("game.canopy_shut"),
+                }.into();
                 self.status_until = self.real + 3.0;
             }
             KeyCode::Digit1 if !self.crashed => {
@@ -1041,6 +1048,22 @@ impl Game {
                 self.status = format!("{} {}", tr_en("Pitot heat"), if self.plane.pitot_heat { tr_en("on") } else { tr_en("off") });
                 self.status_until = self.real + 3.0;
             }
+            // The cockpit's lights (plane.wgsl `cabin_light`).
+            KeyCode::F10 => {
+                self.plane.panel_lights = !self.plane.panel_lights;
+                self.status = format!("{} {}", t!("action.panel_lights"), if self.plane.panel_lights { tr_en("on") } else { tr_en("off") });
+                self.status_until = self.real + 3.0;
+            }
+            KeyCode::Delete => {
+                self.show_controls = !self.show_controls;
+                self.status = format!("{} {}", t!("action.show_controls"), if self.show_controls { tr_en("on") } else { tr_en("off") });
+                self.status_until = self.real + 3.0;
+            }
+            KeyCode::End => {
+                self.plane.dome_light = !self.plane.dome_light;
+                self.status = format!("{} {}", t!("action.dome_light"), if self.plane.dome_light { tr_en("on") } else { tr_en("off") });
+                self.status_until = self.real + 3.0;
+            }
             KeyCode::Home if self.r.xr_active() => {
                 self.r.recenter_vr();
                 self.status = "VR view recentered".into();
@@ -1053,7 +1076,7 @@ impl Game {
             }
             KeyCode::KeyJ => self.minimap.toggle_full(),
             KeyCode::F9 if self.trainer.is_some() => self.trainer_guides_toggle(),
-            KeyCode::F10 if self.trainer.is_some() => self.plate_toggle(),
+            KeyCode::Comma if self.trainer.is_some() => self.plate_toggle(),
             KeyCode::Insert => {
                 self.plane.pair_off[1] = [false; 2];
                 let m = &mut self.plane.sys.elec.master;

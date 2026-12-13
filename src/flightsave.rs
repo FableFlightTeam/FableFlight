@@ -31,6 +31,11 @@ pub struct Saved {
     pub mixture: f64,
     pub parking_brake: bool,
     pub landing_lights: bool,
+    /// the cockpit's panel and dome lights (absent from older saves: panel on, dome off)
+    #[serde(default = "lights_on")]
+    pub panel_lights: bool,
+    #[serde(default)]
+    pub dome_light: bool,
     pub utc: f64,
     pub doy: f64,
     /// the route as tokens the planner reads, the destination last; the cruise level.
@@ -110,6 +115,8 @@ impl Game {
             mixture: p.mixture,
             parking_brake: p.parking_brake,
             landing_lights: p.landing_lights,
+            panel_lights: p.panel_lights,
+            dome_light: p.dome_light,
             utc: self.utc,
             doy: self.doy,
             route: route_tokens(&self.plan),
@@ -151,6 +158,7 @@ impl Game {
         p.mixture = s.mixture;
         p.parking_brake = s.parking_brake;
         p.landing_lights = s.landing_lights;
+        (p.panel_lights, p.dome_light) = (s.panel_lights, s.dome_light);
         if !s.running {
             p.cold_and_dark();
             (p.sys.elec.master, p.parking_brake) = (s.master, s.parking_brake);
@@ -245,4 +253,8 @@ impl Game {
         }
         resume
     }
+}
+
+fn lights_on() -> bool {
+    true
 }
