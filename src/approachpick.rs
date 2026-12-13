@@ -670,10 +670,13 @@ impl Game {
         let left_w = w - right_w - gap;
         let mut start = false;
         let mut plate = false;
+        // the choices down to the bottom of the right column's buttons (which go 16 px
+        // past `h`): at 1280x720 a line cut in half there was the note under "Who flies".
+        let left_h = h + 16.0;
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            ui.allocate_ui_with_layout(vec2(left_w, h), egui::Layout::top_down(egui::Align::Min), |ui| {
-                egui::ScrollArea::vertical().id_salt("trainer_choices").max_height(h).auto_shrink([false, false]).show(ui, |ui| {
+            ui.allocate_ui_with_layout(vec2(left_w, left_h), egui::Layout::top_down(egui::Align::Min), |ui| {
+                egui::ScrollArea::vertical().id_salt("trainer_choices").max_height(left_h).auto_shrink([false, false]).show(ui, |ui| {
                     ui.set_width(left_w - 14.0);
                     self.approach_choices(ui);
                     crate::padui::follow_focus(ui);
