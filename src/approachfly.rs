@@ -172,15 +172,20 @@ pub fn max_holding_kt(alt_ft: f64) -> f64 {
     }
 }
 
-/// The approach category for a VREF (14 CFR 97.3: A under 91 kt, B 91 to
-/// 120, C 121 to 140, D 141 to 165, E 166 and over).
+/// The approach category for a VREF (14 CFR 97.3: A less than 91 kt, B 91 or
+/// more but less than 121, C less than 141, D less than 166, E 166 and over),
+/// the speed compared as it is: 90.6 kt is under 91, category A.
 pub fn category(vref_kt: f64) -> char {
-    match vref_kt.round() as i64 {
-        ..=90 => 'A',
-        91..=120 => 'B',
-        121..=140 => 'C',
-        141..=165 => 'D',
-        _ => 'E',
+    if vref_kt < 91.0 {
+        'A'
+    } else if vref_kt < 121.0 {
+        'B'
+    } else if vref_kt < 141.0 {
+        'C'
+    } else if vref_kt < 166.0 {
+        'D'
+    } else {
+        'E'
     }
 }
 
@@ -2844,6 +2849,8 @@ pub(crate) mod tests {
         assert_eq!(max_holding_kt(6001.0), 230.0);
         assert_eq!(max_holding_kt(14001.0), 265.0);
         assert_eq!((category(90.0), category(91.0), category(121.0), category(141.0), category(166.0)), ('A', 'B', 'C', 'D', 'E'));
+        // "less than 91 knots" and so on: not rounded first.
+        assert_eq!((category(90.6), category(120.6), category(140.9), category(165.5)), ('A', 'B', 'C', 'D'));
     }
 
     #[test]
