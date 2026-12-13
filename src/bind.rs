@@ -164,6 +164,8 @@ pub const ACTIONS: &[Action] = &[
     act("clouds_less", KeyCode::KeyM),
     act("taa", KeyCode::F2),
     act("screenshot", KeyCode::F12),
+    act("trainer_guides", KeyCode::F9),
+    act("plate", KeyCode::F10),
     Action { id: "pause_menu", key: KeyCode::Escape, keyboard: false },
     Action { id: "flight_panel", key: KeyCode::Tab, keyboard: false },
 ];

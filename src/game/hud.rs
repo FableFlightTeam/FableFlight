@@ -269,6 +269,7 @@ impl Game {
                 self.replay_bar(ctx);
             }
             if self.trainer.is_some() && self.loading.is_none() {
+                self.trainer_overlays(ctx);
                 self.coach_card(ctx);
             }
             if self.mission.is_some() && self.loading.is_none() {

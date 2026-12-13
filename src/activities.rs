@@ -15,7 +15,16 @@ pub enum Pick {
 }
 
 /// free practice only: the career's lessons and checkrides are flown from its training page.
-pub const TABS: [&str; 3] = ["Tutorials", "Landing challenges", "Missions"];
+/// the last, the approach trainer's start screen (approachpick.rs).
+pub const TABS: [&str; 4] = ["Tutorials", "Landing challenges", "Missions", "Approach trainer"];
+
+/// the approach trainer's tab.
+pub const TRAINER_TAB: usize = 3;
+
+/// a tab's name on screen.
+fn tab_name(i: usize) -> &'static str {
+    if i == TRAINER_TAB { crate::i18n::tr("trainer.tab") } else { tr_en(TABS[i]) }
+}
 
 /// one card: the title, the words, where and in what, how it went, and fly.
 #[allow(clippy::too_many_arguments)]
@@ -119,7 +128,7 @@ impl Game {
         let tab = self.activity_tab.min(TABS.len() - 1);
         egui::Area::new(egui::Id::unique("activities")).fixed_pos(pos2(x0, 26.0)).constrain(false).show(ctx, |ui| {
             ui.set_width(w);
-            let names: Vec<&str> = TABS.iter().map(|t| tr_en(t)).collect();
+            let names: Vec<&str> = (0..TABS.len()).map(tab_name).collect();
             let done = self.profile.best.len() + self.challenge_records.best.len();
             let (b, hit) = widgets::page_head(ui, tr_en("Activities"), &names, tab, |ui| {
                 ui.label(egui::RichText::new(format!("{done} {}", tr_en("flown"))).font(menu::label()).color(DIM));
@@ -129,13 +138,23 @@ impl Game {
                 self.activity_tab = i;
             }
             let h = (screen.bottom() - ui.cursor().top() - 24.0).max(300.0);
+            if tab == TRAINER_TAB {
+                self.approach_picker(ui, w, h);
+                return;
+            }
             ui.allocate_ui_with_layout(vec2(w, h), egui::Layout::top_down(egui::Align::Min), |ui| {
                 egui::ScrollArea::vertical().id_salt("activities_cards").max_height(h).auto_shrink([false, false]).show(ui, |ui| {
                     pick = self.activities_grid(ui, tab, w - 16.0);
                 });
             });
         });
+        // the plate, over the trainer's preview.
+        if tab == TRAINER_TAB {
+            let r = egui::Rect::from_min_max(pos2(screen.center().x, 90.0), pos2(x0 + w, screen.bottom() - 20.0));
+            self.plate_panel(ctx, egui::Rect::from_min_max(pos2(r.right() - (r.height() * 0.72).min(r.width()), r.top()), r.max));
+        }
         if back {
+            self.trainer_ui.plate.open = false;
             self.menu.screen = menu::Screen::Main;
             self.pad_home = true;
         }

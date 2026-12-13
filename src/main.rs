@@ -57,7 +57,10 @@ mod navdata;
 mod approachplan;
 mod approachfly;
 mod approachcoach;
+mod approachpick;
+mod approachview;
 mod plates;
+mod plateview;
 mod fluid;
 mod dynamic;
 mod gputime;
@@ -793,6 +796,8 @@ struct Game {
     /// the approach trainer's flight (approachfly.rs), and one to start when the world is up (--fly-approach)
     trainer: Option<approachfly::Session>,
     pending_trainer: Option<approachfly::Setup>,
+    /// the trainer's start screen, remembered choices, plate panel and profile strip (approachpick.rs)
+    trainer_ui: approachpick::TrainerUi,
     pause_at: Option<(menu::Page, Option<settings_ui::Section>, f64)>,
     /// when to open the flight menu, for scripted screenshots.
     radial_at: Option<f64>,

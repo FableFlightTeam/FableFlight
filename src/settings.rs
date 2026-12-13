@@ -84,6 +84,8 @@ pub struct Settings {
     pub simbrief: String,
     /// where the last flight started.
     pub last: Option<LastStart>,
+    /// the approach trainer's last choices and overlays (approachpick.rs)
+    pub trainer: crate::approachpick::Prefs,
 }
 
 /// the start of the last flight.
@@ -118,7 +120,7 @@ impl LastStart {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { lang: None, sound_on: true, volume: 1.0, effects_volume: 1.0, music_volume: 0.7, cam_mode: 0, cockpit_fov: crate::cockpit::FOV, look_sens: 1.0, invert_look_cockpit: false, invert_look_outside_x: false, invert_look_outside_y: false, show_hud: true, hud_cockpit: false, path_marker: false, minimap: true, landing_guidance: true, arcade: false, minimap_plan: false, minimap_heading_up: false, minimap_zoom: 12, minimap_size: 280.0, minimap_height: 280.0, map_airports: true, map_navaids: true, taa: true, fullscreen: true, live_traffic: true, live_weather: true, real_time: true, snow: crate::snow::Mode::Auto, last: None, multiplayer: true, mp_server: "auto".into(), mp_name: String::new(), topple_buildings: false, atc_voices: true, atc_mic: String::new(), atc_auto: false, discord: true, simbrief: String::new(), auto_trim: true, vr_mode: false, vr_ipd: 0.063, vr_seat_offset: [0.0; 3], vr: crate::vr::VrPrefs::default() }
+        Self { lang: None, sound_on: true, volume: 1.0, effects_volume: 1.0, music_volume: 0.7, cam_mode: 0, cockpit_fov: crate::cockpit::FOV, look_sens: 1.0, invert_look_cockpit: false, invert_look_outside_x: false, invert_look_outside_y: false, show_hud: true, hud_cockpit: false, path_marker: false, minimap: true, landing_guidance: true, arcade: false, minimap_plan: false, minimap_heading_up: false, minimap_zoom: 12, minimap_size: 280.0, minimap_height: 280.0, map_airports: true, map_navaids: true, taa: true, fullscreen: true, live_traffic: true, live_weather: true, real_time: true, snow: crate::snow::Mode::Auto, last: None, multiplayer: true, mp_server: "auto".into(), mp_name: String::new(), topple_buildings: false, atc_voices: true, atc_mic: String::new(), atc_auto: false, discord: true, simbrief: String::new(), auto_trim: true, vr_mode: false, vr_ipd: 0.063, vr_seat_offset: [0.0; 3], vr: crate::vr::VrPrefs::default(), trainer: crate::approachpick::Prefs::default() }
     }
 }
 
@@ -212,6 +214,7 @@ impl Settings {
             vr: crate::vr::VrPrefs::from_json(&j["vr"]),
             simbrief: j["simbrief"].as_str().map(|s| s.trim().chars().take(64).collect()).unwrap_or_default(),
             last: LastStart::from_json(&j["last_start"]),
+            trainer: crate::approachpick::Prefs::from_json(&j["approach_trainer"]),
         }
     }
 
@@ -263,6 +266,7 @@ impl Settings {
             "vr": self.vr.to_json(),
             "simbrief": self.simbrief,
             "last_start": self.last.as_ref().map(LastStart::to_json),
+            "approach_trainer": self.trainer.to_json(),
         })
     }
 
@@ -286,7 +290,7 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let s = Settings { lang: Lang::parse("fr"), sound_on: false, volume: 0.4, effects_volume: 0.5, music_volume: 0.25, cam_mode: 1, cockpit_fov: 50.0, look_sens: 1.5, invert_look_cockpit: true, invert_look_outside_x: true, invert_look_outside_y: false, show_hud: false, hud_cockpit: true, path_marker: true, minimap: false, landing_guidance: false, arcade: true, auto_trim: false, minimap_plan: true, minimap_heading_up: true, minimap_zoom: 15, minimap_size: 420.0, minimap_height: 300.0, map_airports: false, map_navaids: false, taa: false, fullscreen: false, live_traffic: false, live_weather: false, real_time: false, snow: crate::snow::Mode::Always, last: Some(LastStart { lat: 37.6, lon: -122.4, name: "KSFO".into(), airport: Some("KSFO".into()), start: "approach".into(), runway: Some("28L".into()), aircraft: "c172".into() }), multiplayer: true, mp_server: "example.org:7000".into(), mp_name: "Dany".into(), topple_buildings: true, atc_voices: false, atc_mic: "Laptop mic".into(), atc_auto: true, discord: false, simbrief: "pilot42".into(), vr_mode: true, vr_ipd: 0.065, vr_seat_offset: [0.02, 0.05, 0.12], vr: crate::vr::VrPrefs { hands: crate::vr::HandStyle::Hidden, grab_flight_controls: false, show_yoke: false, haptics: 0.4, cockpit_shake: true, level_outside: false, vignette: 2, refresh_hz: 90.0, depth_layer: false, menu_layer: false, auto_pause: false } };
+        let s = Settings { lang: Lang::parse("fr"), sound_on: false, volume: 0.4, effects_volume: 0.5, music_volume: 0.25, cam_mode: 1, cockpit_fov: 50.0, look_sens: 1.5, invert_look_cockpit: true, invert_look_outside_x: true, invert_look_outside_y: false, show_hud: false, hud_cockpit: true, path_marker: true, minimap: false, landing_guidance: false, arcade: true, auto_trim: false, minimap_plan: true, minimap_heading_up: true, minimap_zoom: 15, minimap_size: 420.0, minimap_height: 300.0, map_airports: false, map_navaids: false, taa: false, fullscreen: false, live_traffic: false, live_weather: false, real_time: false, snow: crate::snow::Mode::Always, last: Some(LastStart { lat: 37.6, lon: -122.4, name: "KSFO".into(), airport: Some("KSFO".into()), start: "approach".into(), runway: Some("28L".into()), aircraft: "c172".into() }), multiplayer: true, mp_server: "example.org:7000".into(), mp_name: "Dany".into(), topple_buildings: true, atc_voices: false, atc_mic: "Laptop mic".into(), atc_auto: true, discord: false, simbrief: "pilot42".into(), vr_mode: true, vr_ipd: 0.065, vr_seat_offset: [0.02, 0.05, 0.12], vr: crate::vr::VrPrefs { hands: crate::vr::HandStyle::Hidden, grab_flight_controls: false, show_yoke: false, haptics: 0.4, cockpit_shake: true, level_outside: false, vignette: 2, refresh_hz: 90.0, depth_layer: false, menu_layer: false, auto_pause: false }, trainer: crate::approachpick::Prefs { airport: Some("KMRY".into()), approach: Some("R28LY".into()), transition: Some("SNS".into()), aircraft: Some("c172".into()), missed: true, hour: 7.5, weather: "Hazy".into(), minimums: vec![("KMRY R28LY".into(), 455.0)], gates: false, profile: false } };
         assert_eq!(Settings::from_json(&s.to_json()), s);
         assert_eq!(Settings::from_json(&serde_json::json!({"vr_seat_offset": [9.0, -9.0, 9.0]})).vr_seat_offset, [0.25, -0.25, 0.35]);
         // Multiplayer: on by default, and once for settings saved before it was;
