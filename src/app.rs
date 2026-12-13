@@ -195,7 +195,9 @@ impl ApplicationHandler for App {
                     let centre = (size.width as f64 * 0.5, size.height as f64 * 0.5);
                     g.cursor = Some(centre);
                     g.last_cursor = Some(centre);
-                    let _ = g.window.set_cursor_position(PhysicalPosition::new(centre.0, centre.1));
+                    if !cfg!(target_os = "macos") {
+                        let _ = g.window.set_cursor_position(PhysicalPosition::new(centre.0, centre.1));
+                    }
                 } else if g.mode == Mode::Menu {
                     if let (Some(_), Some((x, y))) = (g.menu.press, g.last_cursor) {
                         let h = g.window.inner_size().height.max(1) as f64;

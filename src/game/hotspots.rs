@@ -460,6 +460,13 @@ impl Game {
             && self.binds.capture.is_none()
             && !self.egui_ctx.text_edit_focused();
         if want && !self.mouse_captured {
+            // macOS: centre the pointer before locking it. winit's
+            // `set_cursor_position` there ends with a call that ties the pointer
+            // to the mouse again, so a warp after the lock undoes the lock.
+            if cfg!(target_os = "macos") {
+                let size = self.window.inner_size();
+                let _ = self.window.set_cursor_position(PhysicalPosition::new(size.width as f64 * 0.5, size.height as f64 * 0.5));
+            }
             if self.window.set_cursor_grab(CursorGrabMode::Locked).is_ok()
                 || self.window.set_cursor_grab(CursorGrabMode::Confined).is_ok()
             {
@@ -478,7 +485,11 @@ impl Game {
             let centre = (size.width as f64 * 0.5, size.height as f64 * 0.5);
             self.cursor = Some(centre);
             self.last_cursor = Some(centre);
-            let _ = self.window.set_cursor_position(PhysicalPosition::new(centre.0, centre.1));
+            // (macOS: the lock holds the pointer still; warping it every frame
+            // would release the lock and feed the jump back into the view.)
+            if !cfg!(target_os = "macos") {
+                let _ = self.window.set_cursor_position(PhysicalPosition::new(centre.0, centre.1));
+            }
         }
     }
 
