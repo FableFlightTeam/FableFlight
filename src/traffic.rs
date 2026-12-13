@@ -216,14 +216,16 @@ impl Traffic {
         let Some((ri, re)) = self.active else { return };
         let r = &g.runways[ri];
         let (thr, rdir) = r.end(re);
+        // The player on the final, out to where the arrivals appear and some way past: how far out.
+        let player_final = player.and_then(|(p, h)| {
+            let d = (thr - p).dot(rdir);
+            (d > 0.0 && d < ARRIVE_FROM + SPACING && (p - (thr - rdir * d)).length() < 400.0 && h < d * 0.09 + 60.0).then_some(d)
+        });
         // Is the runway free? The player rolling or landing on it counts.
         let player_on = player.is_some_and(|(p, h)| {
             let (s, x) = r.local(p);
-            (h < 40.0 && s > -400.0 && s < r.len + 100.0 && x.abs() < r.width * 0.5 + 25.0) || {
-                let d = (thr - p).dot(rdir);
-                d > 0.0 && d < 7000.0 && (p - (thr - rdir * d)).length() < 400.0 && h < d * 0.09 + 60.0
-            }
-        });
+            h < 40.0 && s > -400.0 && s < r.len + 100.0 && x.abs() < r.width * 0.5 + 25.0
+        }) || player_final.is_some_and(|d| d < 7000.0);
         self.lock = self.movers.iter().position(|m| matches!(m.phase, Phase::Roll | Phase::Rollout) || (m.phase == Phase::Climb && m.alt < 120.0) || (m.phase == Phase::TaxiOut && m.s > m.hold_s + 1.0 && m.s < m.entry_s + 400.0));
         let arriving_soon = self.movers.iter().any(|m| m.phase == Phase::Final && (thr - m.pos).dot(rdir) < 6500.0);
         let runway_free = self.lock.is_none() && !arriving_soon && !player_on;
@@ -236,7 +238,8 @@ impl Traffic {
                 self.next_dep = self.t + (60.0 + self.rng.f() * 120.0) / activity.max(0.2) / [1.0, 1.5, 3.0][g.apt().kind as usize];
                 self.depart(g);
             }
-            if self.t > self.next_arr && moving < cap {
+            // (none behind the player on the final: faster, it would fly into it and its wake)
+            if self.t > self.next_arr && moving < cap && player_final.is_none() {
                 self.next_arr = self.t + (70.0 + self.rng.f() * 120.0) / activity.max(0.2) / [1.0, 1.5, 3.0][g.apt().kind as usize];
                 self.arrive(g);
             }
@@ -250,6 +253,10 @@ impl Traffic {
             let has_lock = self.lock == Some(i);
             let m = &mut self.movers[i];
             let ty = TYPES[m.ty as usize];
+            // Closing on the player on the final ahead: around it goes, climbing away over the top.
+            if m.phase == Phase::Final && player_final.is_some_and(|dp| (0.0..SPACING).contains(&((thr - m.pos).dot(rdir) - dp))) {
+                m.phase = Phase::Climb;
+            }
             match m.phase {
                 Phase::Push => {
                     m.v = 1.2;
@@ -567,7 +574,7 @@ impl Traffic {
         }
         self.taken[si] = true;
         let (thr, dir) = r.end(re);
-        let d0 = if ty == 0 { 3500.0 } else { 11_000.0 };
+        let d0 = if ty == 0 { 3500.0 } else { ARRIVE_FROM };
         let pos = thr - dir * d0;
         let alt = (d0 + aim_dist(r.len)) * 3f32.to_radians().tan();
         let id = self.next_id;
@@ -791,6 +798,12 @@ impl Traffic {
     }
 }
 
+/// How far out on the final the arrivals appear (m; a light single nearer, 3.5 km).
+const ARRIVE_FROM: f32 = 11_000.0;
+/// Closer than this behind the player on the final, an arrival goes around (m): it is faster, and
+/// would otherwise fly through the player and leave its wake on it.
+const SPACING: f32 = 3000.0;
+
 /// Runway each type of aircraft needs (m).
 const RWY_NEED: [f32; 5] = [350.0, 1200.0, 1500.0, 1750.0, 2400.0];
 
@@ -808,6 +821,66 @@ pub fn aim_dist(len: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::airports::{bare_field, Db, Runway, Stand};
+
+    /// KSFO with one 3200 m runway landing west and ten free wide-body stands, nobody leaving.
+    fn west_field() -> (Geo, Traffic) {
+        let idx = Db::get().find("KSFO").unwrap();
+        let rwy = Runway { a: Vec2::new(1600.0, 0.0), b: Vec2::new(-1600.0, 0.0), dir: Vec2::new(-1.0, 0.0), len: 3200.0, width: 60.0, ident: ["27".into(), "9".into()], thr: [0.0, 0.0], paved: true, concrete: true, lighted: true, class: 2 };
+        let stands = (0..10).map(|i| Stand { pos: Vec2::new(-1000.0 + i as f32 * 80.0, 400.0), dir: Vec2::new(0.0, -1.0), size: 4, gate: String::new(), node: 0, terminal: true }).collect();
+        let g = bare_field(idx, vec![rwy], stands);
+        let mut t = Traffic::new(&g, 7);
+        t.parked.clear();
+        t.taken.iter_mut().for_each(|s| *s = false);
+        (g, t)
+    }
+
+    /// The player down the final at `v` m/s, 10 m under the 3° slope, from `from` metres out to
+    /// the threshold, with the traffic stepping along: how close an airborne arrival comes (m,
+    /// in 3D), and how many arrivals there were.
+    fn fly_final(g: &Geo, t: &mut Traffic, from: f32, v: f32) -> (f32, usize) {
+        let (thr, rdir) = g.runways[0].end(0);
+        let aim = aim_dist(g.runways[0].len);
+        let dt = 1.0 / 30.0;
+        let (mut d, mut closest, mut seen) = (from, f32::INFINITY, std::collections::HashSet::new());
+        while d > 0.0 {
+            let p = thr - rdir * d;
+            let h = (d + aim) * 3f32.to_radians().tan() - 10.0;
+            t.step(g, dt, 270.0, 5.0, 1.0, Some((p, h)));
+            for m in t.movers.iter().filter(|m| matches!(m.phase, Phase::Final | Phase::Climb)) {
+                seen.insert(m.id);
+                closest = closest.min(((m.pos - p).length().powi(2) + (m.ref_h - g.elev + m.alt - h).powi(2)).sqrt());
+            }
+            d -= v * dt;
+        }
+        (closest, seen.len())
+    }
+
+    /// A slow aircraft flying the final (the approach trainer's Cessna from the final approach
+    /// fix) is not overtaken by an arrival appearing behind it and flying through it, nor
+    /// caught in its wake: none appears while it is on the final, and one already on the final
+    /// when it turns on ahead goes around, climbing away over the top.
+    #[test]
+    fn arrivals_keep_clear_of_the_player_on_final() {
+        // A Cessna at 65 kt and a 747 at 145 kt (the wide-bodies arrive at 170 kt), from the final
+        // approach fix 9.9 km out, and down the whole final from 20 km.
+        for (v, from) in [(33.0, 9900.0), (33.0, 20_000.0), (75.0, 9900.0), (75.0, 20_000.0)] {
+            let (g, mut t) = west_field();
+            let (closest, n) = fly_final(&g, &mut t, from, v);
+            println!("{v} m/s from {from} m: {n} arrivals, closest {closest:.0} m");
+            assert!(closest > 300.0, "at {v} m/s from {from} m: an arrival came within {closest:.0} m of the player on the final");
+        }
+        // One already on the final, 4 km behind where the player turns on.
+        let (g, mut t) = west_field();
+        while !t.movers.iter().any(|m| m.phase == Phase::Final) {
+            t.step(&g, 1.0 / 30.0, 270.0, 5.0, 1.0, None);
+        }
+        let (thr, rdir) = g.runways[0].end(0);
+        let behind = t.movers.iter().find(|m| m.phase == Phase::Final).map(|m| (thr - m.pos).dot(rdir)).unwrap();
+        let (closest, n) = fly_final(&g, &mut t, behind - 4000.0, 33.0);
+        println!("turning on 4000 m ahead of an arrival at {behind:.0} m: {n} arrivals, closest {closest:.0} m");
+        assert!(n >= 1 && closest > 300.0, "an arrival came within {closest:.0} m of the player on the final");
+    }
 
     /// `AIRPORT=KSFO cargo test --release traffic_runs -- --ignored --nocapture`
     #[test]
