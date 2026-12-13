@@ -1363,12 +1363,12 @@ impl Flyer {
             Phase::GoAround | Phase::Missed | Phase::Holding => {
                 // up to the missed approach altitude, never back down below where the go-around started.
                 let target = self.missed_ft.max(self.ga_alt);
-                let mut rate = climb;
-                if self.phase == Phase::GoAround {
-                    // the power comes up first: the climb as the speed allows.
-                    let short = (self.schedule.ga_kt - 5.0 - s.ias / KT).max(0.0);
-                    rate = (climb * (1.0 - short / 15.0)).max(1.0);
-                }
+                // the power comes up first: the climb as the speed allows (the go-around's
+                // speed, then the climb's: slower than it, the climb gives way for the
+                // speed to build and the flaps to come up, as the handbooks have it).
+                let want = if self.phase == Phase::GoAround { self.schedule.ga_kt } else { self.target_kt };
+                let short = (want - 5.0 - s.ias / KT).max(0.0);
+                let rate = (climb * (1.0 - short / 15.0)).max(1.0);
                 self.set_alt(ap, s, target * FT, rate);
                 return;
             }
