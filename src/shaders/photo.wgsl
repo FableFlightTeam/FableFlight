@@ -86,7 +86,8 @@ fn photo_relight(own: bool) -> f32 {
 // piece, whose photographed light means nothing any more.
 fn photo_shade(P: vec3f, tex: vec4f, Nv: vec3f, tag: f32, own: bool) -> GOut {
   let l = light_at(P);
-  let albedo = tex.rgb;
+  var albedo = tex.rgb;
+  if (G.nuke_n.x > 0.5) { albedo = nuke_terrain_albedo(P, albedo); }
   var N = Nv;
   if (dot(N, N) < 1e-6) { N = l.upn; }
   N = normalize(N);
@@ -132,8 +133,10 @@ fn photo_shade(P: vec3f, tex: vec4f, Nv: vec3f, tag: f32, own: bool) -> GOut {
     // is sunlit concrete, three times as light as the asphalt we draw)
     var glow = albedo * LAMP_COL * photo_lamps(P, N, l.upn) * 0.032;
     if (tag > 0.5) { glow += photo_windows(P, N, l.upn, u32(tag), albedo); }
-    c += glow * night * G.sun_dir.w;
+    let nk_l = select(1.0, nuke_lights(P), G.nuke_n.x > 0.5);
+    c += glow * night * G.sun_dir.w * nk_l;
   }
+  if (G.nuke_n.x > 0.5) { c += nuke_ground(P); }
   return GOut(vec4f(c, 1.0), vec4f(N, 0.0), amb_share(c));
 }
 

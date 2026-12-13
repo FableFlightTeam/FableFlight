@@ -20,7 +20,7 @@ use glam::{Quat, Vec3};
 use std::f32::consts::{PI, TAU};
 
 /// The seat reference point: where the back and pan cushions meet.
-pub(super) const SRP: Vec3 = Vec3::new(0.0, 0.27, -5.32);
+pub(crate) const SRP: Vec3 = Vec3::new(0.0, 0.27, -5.32);
 
 const BUCKET: Mat = mt(mat::SATIN, 0.30, 0.31, 0.32).pat(pat::PIT);
 const BUCKET_DK: Mat = mt(mat::SATIN, 0.10, 0.104, 0.11).pat(pat::PIT);
@@ -101,7 +101,7 @@ fn eject_handle(m: &mut Mesh, s: f32) {
     m.rbox(&BUCKET_DK, foot + Vec3::new(0.0, -0.004, -0.040), Vec3::new(0.010, 0.006, 0.050), 0.003, Quat::IDENTITY);
 }
 
-pub(super) fn seat(m: &mut Mesh) {
+pub(crate) fn seat(m: &mut Mesh) {
     let up = back_dir();
     let tilt = Quat::from_rotation_arc(Vec3::Y, up);
     let pan_rot = Quat::from_rotation_x(0.10);
@@ -177,7 +177,7 @@ pub(super) fn seat(m: &mut Mesh) {
 /// The rudder pedals and the box they hang from under the panel. Each pedal
 /// swings fore and aft with the rudder and tips on its toe-brake hinge; its
 /// hotspot is the lower half of the tread, held for that wheel's brake.
-pub(super) fn pedals(b: &mut Builder) {
+pub(crate) fn pedals(b: &mut Builder) {
     let tread = mt(mat::RUBBER, 0.028, 0.028, 0.030);
     let metal = mt(mat::SATIN, 0.08, 0.082, 0.088).pat(pat::PIT);
     for s in [-1.0f32, 1.0] {

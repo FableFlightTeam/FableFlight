@@ -454,7 +454,8 @@ pub fn generated(apt: &str) -> Vec<Route> {
     let db = crate::airports::Db::get();
     let Some(i) = db.find(apt) else { return Vec::new() };
     let a = &db.apts[i as usize];
-    let elev = a.elev as f64;
+    // (airports.rs keeps elevations in metres; these heights are in feet)
+    let elev = a.elev as f64 / 0.3048;
     let ft = |agl: f64| ((elev + agl) / 100.0).round() * 100.0;
     let nm = 1852.0;
     let fix = |id: String, p: (f64, f64), pt: &str, crs: Option<f64>, desc: char, alt: Option<f64>| RawLeg { fix: id, lat: p.0, lon: p.1, pt: pt.into(), course: crs, alt_desc: desc, alt1: alt, alt2: None, speed: None };
@@ -589,6 +590,11 @@ mod tests {
         assert!(!db.names("KSFO", 'F').iter().any(|a| is_generated(a)));
         assert_eq!(approach_runway("G27L"), "27L");
         assert!(label('F', "G27L").contains("27L"));
+        // the heights are feet above the airport: Mexico City is 7316 ft (2230 m) up.
+        let mex = generated("MMMX");
+        let fin = mex.iter().find(|r| r.kind == 'F' && r.name == "G05R" && r.trans.is_empty()).expect("G05R");
+        let alts: Vec<f64> = fin.legs.iter().map(|l| l.alt1.unwrap()).collect();
+        assert_eq!(alts, vec![10300.0, 8900.0, 7400.0], "IF, FAF and threshold of G05R at MMMX");
     }
 
     /// assets/testdata/cifp_fixture.txt is a cut of the cycle 2612 FAACIFP18 (three approaches,

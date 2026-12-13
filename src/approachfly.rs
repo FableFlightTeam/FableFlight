@@ -2250,6 +2250,9 @@ pub struct Session {
     pub ended: bool,
     /// the pilot flying: when the flyer next follows (s of physics)
     follow_due: f64,
+    /// Flying it: the time to the autopilot's next step and the controls it holds until then,
+    /// kept from one frame to the next so its steps keep to simulated time at any frame rate.
+    drive: (f64, Option<Controls>),
 }
 
 impl Flyer {
@@ -2326,7 +2329,7 @@ impl crate::Game {
         let min_edit = flyer.minimums.ft;
         let student = setup.student.filter(|_| hand).map(Student::new);
         let debrief_auto = setup.brief;
-        self.trainer = Some(Session { flyer, active: true, thr, coach, brief_page: setup.brief_page, brief_pending: setup.brief, min_edit, stopped_at: None, speech: None, setup: setup.clone(), student, debrief: None, debrief_auto, ended: false, follow_due: 0.0 });
+        self.trainer = Some(Session { flyer, active: true, thr, coach, brief_page: setup.brief_page, brief_pending: setup.brief, min_edit, stopped_at: None, speech: None, setup: setup.clone(), student, debrief: None, debrief_auto, ended: false, follow_due: 0.0, drive: (0.0, None) });
         if setup.skip_secs > 0.0 {
             self.approach_skip(setup.skip_secs);
         }
@@ -2402,6 +2405,19 @@ impl crate::Game {
     /// Whether the trainer follows the pilot flying.
     pub(crate) fn trainer_following(&self) -> bool {
         self.trainer.as_ref().is_some_and(|s| s.active && s.flyer.is_hand() && s.student.is_none())
+    }
+
+    /// Flying it: the controls held and the time to the autopilot's next step, as the last frame
+    /// left them (the pilot's own `c` and no wait on the first frame of a flight).
+    pub(crate) fn trainer_held(&self, c: Controls) -> (Controls, f64) {
+        self.trainer.as_ref().map_or((c, 0.0), |s| (s.drive.1.unwrap_or(c), s.drive.0))
+    }
+
+    /// Keeps them for the next frame.
+    pub(crate) fn trainer_hold(&mut self, c: Controls, due: f64) {
+        if let Some(s) = self.trainer.as_mut() {
+            s.drive = (due, Some(c));
+        }
     }
 
     /// The pilot flying: the trainer follows, every 60th of a second of the physics' `h` steps.

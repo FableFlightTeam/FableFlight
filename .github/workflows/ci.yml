@@ -50,13 +50,28 @@ jobs:
         run: "cargo test --release --locked --bin fablegame aircraft:: -- --nocapture"
 
       # lavapipe compiles shaders on the CPU, slowly; keep its cache between runs.
+      # Key by CPU model/flags and Mesa version too: llvmpipe caches native JIT
+      # machine code, so restoring a cache built on a runner with different CPU
+      # features (e.g. AVX-512 vs AVX2) causes SIGILL (exit status -4).
+      - name: Mesa shader cache key
+        id: mesa_cache_key
+        if: runner.os == 'Linux'
+        run: |
+          env_hash=$(
+            {
+              grep -m1 '^model name' /proc/cpuinfo
+              grep -m1 '^flags' /proc/cpuinfo
+              dpkg-query -W -f='${Version}\n' mesa-vulkan-drivers
+            } | sha256sum | cut -c1-16
+          )
+          echo "env=${env_hash}" >> "$GITHUB_OUTPUT"
       - name: Mesa shader cache
         if: runner.os == 'Linux'
         uses: actions/cache@v4
         with:
           path: ~/.cache/mesa_shader_cache
-          key: mesa-shaders-${{ hashFiles('src/shaders/**') }}
-          restore-keys: mesa-shaders-
+          key: mesa-shaders-${{ steps.mesa_cache_key.outputs.env }}-${{ hashFiles('src/shaders/**') }}
+          restore-keys: mesa-shaders-${{ steps.mesa_cache_key.outputs.env }}-
 
       # Launch the game for real: the start menu and a flight scene, each a
       # scripted screenshot that must come out as a proper picture.
