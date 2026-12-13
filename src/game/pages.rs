@@ -507,7 +507,22 @@ impl Game {
                 if page == Page::Briefing {
                     self.pad_home_focus(&b);
                 }
-            } else if page == Page::Briefing {
+                // and its debrief: final once the flight has ended, else as it stands.
+                let d = menu::big_button(ui, t!("debrief.title"), Hint::None, false, page == Page::Debrief);
+                if d.clicked() {
+                    if page == Page::Debrief {
+                        self.pause_page = Page::Game;
+                    } else {
+                        if self.trainer.as_ref().is_some_and(|s| !s.ended) {
+                            self.trainer_debrief(false);
+                        }
+                        self.pause_page = Page::Debrief;
+                    }
+                }
+                if page == Page::Debrief {
+                    self.pad_home_focus(&d);
+                }
+            } else if matches!(page, Page::Briefing | Page::Debrief) {
                 self.pause_page = Page::Game;
             }
             for (p, text) in [(Page::Settings, t!("game.settings")), (Page::Logbook, t!("log.logbook")), (Page::Flights, tr_en("Flights and replay")), (Page::Controls, t!("game.controls_reference")), (Page::Failures, t!("game.failures_2"))] {
@@ -571,6 +586,19 @@ impl Game {
                     if self.briefing_panel(ui) {
                         *act = Some(PauseAct::Resume);
                     }
+                });
+            });
+        }
+        if self.pause_page == Page::Debrief && self.trainer.is_some() {
+            let x = margin + col_w + 48.0;
+            let w = (screen.width() - x - margin).clamp(300.0, 820.0);
+            let top = (margin * 0.5).max(40.0);
+            let h = screen.height() - 2.0 * top;
+            egui::Area::new(egui::Id::unique("pause_page")).order(egui::Order::Foreground).fixed_pos(egui::pos2(x, top)).show(ctx, |ui| {
+                menu::panel().inner_margin(20.0).show(ui, |ui| {
+                    ui.set_width(w - 40.0);
+                    ui.set_max_height(h - 40.0);
+                    self.debrief_panel(ui);
                 });
             });
         }

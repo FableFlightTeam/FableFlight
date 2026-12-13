@@ -33,6 +33,7 @@
 
 use crate::approachfly::{self as fly, Entry, Event, Figure, GoAroundAt, Logged, Minimums, MinimumsKind, MinimumsSource, Phase, Progress, Schedule, ScheduleSource};
 use crate::approachplan::{AltConstraint, AltRule, ApproachPlan, ApproachType, BriefFix, Briefing, Hold, HoldLeg, MissedStep, NavaidKind, PathKind, PilotEntry, Role, Segment, Shape, SpeedLimit, Steer, TchSource, Turn, VerticalGuidance};
+use crate::approachhand::{DevCalls, Unstable, DEV_CLEAR};
 use crate::i18n;
 use std::fmt::Display;
 
@@ -666,11 +667,12 @@ impl Lines {
 /// The plate briefed top to bottom: the procedure and its source, the
 /// navaid and final course, the plan view, the final approach, the
 /// minimums, the missed approach and hold, and the aircraft's speeds.
-pub fn briefing_pages(plan: &ApproachPlan, s: &Schedule, m: &Minimums) -> Vec<BriefPage> {
+/// `hand`: for the pilot flying (else the autopilot flies).
+pub fn briefing_pages(plan: &ApproachPlan, s: &Schedule, m: &Minimums, hand: bool) -> Vec<BriefPage> {
     let b = plan.briefing();
     let page = |id: PageId, key: &'static str, l: Lines| BriefPage { id, title: Msg::new(key), lines: l.0 };
     vec![
-        page(PageId::Procedure, "coach.page_procedure", procedure_page(plan, &b)),
+        page(PageId::Procedure, "coach.page_procedure", procedure_page(plan, &b, hand)),
         page(PageId::Navaid, "coach.page_navaid", navaid_page(plan, &b)),
         page(PageId::PlanView, "coach.page_plan_view", plan_view_page(plan, &b)),
         page(PageId::Final, "coach.page_final", final_page(plan, &b, s, m)),
@@ -680,7 +682,7 @@ pub fn briefing_pages(plan: &ApproachPlan, s: &Schedule, m: &Minimums) -> Vec<Br
     ]
 }
 
-fn procedure_page(plan: &ApproachPlan, b: &Briefing) -> Lines {
+fn procedure_page(plan: &ApproachPlan, b: &Briefing, hand: bool) -> Lines {
     let mut l = Lines(Vec::new());
     let apt = if b.airport_name.is_empty() { b.airport.clone() } else { format!("{} ({})", b.airport_name, b.airport) };
     l.item(Msg::new("coach.title").arg("title", Arg::Text(b.title.clone())).arg("airport", Arg::Text(apt)));
@@ -698,7 +700,7 @@ fn procedure_page(plan: &ApproachPlan, b: &Briefing) -> Lines {
     }
     l.warn(Msg::new("coach.not_for_navigation"));
     l.warn(Msg::new("coach.no_atc"));
-    l.note(Msg::new("coach.autopilot_flies"));
+    l.note(Msg::new(if hand { "coach.pilot_flies" } else { "coach.autopilot_flies" }));
     l
 }
 
@@ -1033,6 +1035,13 @@ pub enum Id {
     Stopped,
     Handover,
     Deviation(DevKind),
+    /// The pilot flying: descend, slow down and configure, turn.
+    Prompt,
+    Turn,
+    /// The pilot flying: below the minimums, climbing after the go-around, the hold's entry as flown.
+    BelowMinimums,
+    Climbing,
+    EntryFlown,
 }
 
 /// One thing to show and say.
@@ -1162,6 +1171,8 @@ pub enum DevKind {
     Fast,
     Slow,
     NotConfigured,
+    /// Off the altitude being held (the missed approach's, the hold's): feet, + above.
+    OffAltitude,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1180,7 +1191,7 @@ const DOT_LOC_DEG: f64 = 1.25;
 const DOT_VOR_DEG: f64 = 5.0;
 const DOT_RNAV_NM: f64 = 0.15;
 
-fn lateral_dots(plan: &ApproachPlan, p: &Progress) -> Option<f64> {
+pub(crate) fn lateral_dots(plan: &ApproachPlan, p: &Progress) -> Option<f64> {
     let to = plan.to_threshold(p.along_nm)?.max(0.1);
     let x = p.cross_nm.abs();
     if plan.final_app.localizer.is_some() {
@@ -1193,7 +1204,7 @@ fn lateral_dots(plan: &ApproachPlan, p: &Progress) -> Option<f64> {
 }
 
 /// Feet above (+) the path, and that in dots.
-fn vertical_dots(plan: &ApproachPlan, p: &Progress, ac: &Aircraft) -> Option<(f64, f64)> {
+pub(crate) fn vertical_dots(plan: &ApproachPlan, p: &Progress, ac: &Aircraft) -> Option<(f64, f64)> {
     let path = p.path_ft?;
     let to = plan.to_threshold(p.along_nm)?.max(0.1);
     let dev = ac.alt_ft - path;
@@ -1201,46 +1212,67 @@ fn vertical_dots(plan: &ApproachPlan, p: &Progress, ac: &Aircraft) -> Option<(f6
 }
 
 /// What is off with the flight now, by the trainer's thresholds: more than
-/// a dot off the final course (1 nm before it), 100 ft under a segment's
-/// floor, a dot off the glidepath, 15 kt fast or 10 kt slow (or under VREF
-/// on the final), not in landing configuration below 1000 ft over the
-/// runway. For the hand-flown mode to coach and score.
-pub fn deviations(plan: &ApproachPlan, s: &Schedule, p: &Progress, ac: &Aircraft) -> Vec<Deviation> {
+/// a dot off the final course (half a mile before it, on the missed approach
+/// and in the hold), 30 ft under a segment's floor, a dot off the glidepath,
+/// 15 kt fast or 10 kt slow of the speed being flown (or under VREF on the
+/// final), not in landing configuration below 1000 ft over the runway, and,
+/// in the hold, 100 ft off its altitude. These are the coach's early calls,
+/// inside the debrief's tolerances (approachdebrief.rs), so there is time to
+/// correct. Every threshold is times `scale`: 1, or under 1 for the relaxed
+/// ones a deviation must come back inside to be over (hysteresis).
+pub fn deviations(plan: &ApproachPlan, s: &Schedule, p: &Progress, ac: &Aircraft, scale: f64) -> Vec<Deviation> {
     let mut out = Vec::new();
-    if !matches!(p.phase, Phase::Inbound | Phase::Final) || ac.on_ground {
+    let flying = matches!(p.phase, Phase::Inbound | Phase::Final | Phase::Missed | Phase::Holding);
+    if !flying || ac.on_ground {
         return out;
     }
-    let final_seg = p.segment == Segment::Final;
+    let approach = matches!(p.phase, Phase::Inbound | Phase::Final);
+    let final_seg = p.segment == Segment::Final && approach;
     let thr = plan.final_app.runway.as_ref().map(|r| r.elev_ft);
-    if p.segment != Segment::Hold {
-        let off = if final_seg { lateral_dots(plan, p).map(|d| d > 1.0) } else { Some(p.cross_nm.abs() > 1.0) };
-        if off == Some(true) {
-            out.push(Deviation { kind: DevKind::OffCourse, by: p.cross_nm });
-        }
+    let off = if final_seg { lateral_dots(plan, p).map(|d| d > 1.0 * scale) } else { Some(p.cross_nm.abs() > 0.5 * scale) };
+    if off == Some(true) {
+        out.push(Deviation { kind: DevKind::OffCourse, by: p.cross_nm });
     }
-    if let Some(f) = p.window.floor_ft {
-        if ac.alt_ft < f - 100.0 {
+    if let Some(f) = p.window.floor_ft.filter(|_| approach && !p.window.missed) {
+        if ac.alt_ft < f - 30.0 * scale {
             out.push(Deviation { kind: DevKind::BelowFloor, by: f - ac.alt_ft });
         }
     }
     if final_seg && ac.alt_ft > p.minimums.ft {
         if let Some((dev, dots)) = vertical_dots(plan, p, ac) {
-            if dots > 1.0 {
+            if dots > 1.0 * scale {
                 out.push(Deviation { kind: DevKind::AbovePath, by: dev });
-            } else if dots < -1.0 {
+            } else if dots < -1.0 * scale {
                 out.push(Deviation { kind: DevKind::BelowPath, by: -dev });
             }
         }
     }
-    if ac.ias_kt > p.target_kt + 15.0 {
-        out.push(Deviation { kind: DevKind::Fast, by: ac.ias_kt - p.target_kt });
-    } else if ac.ias_kt < p.target_kt - 10.0 || final_seg && ac.ias_kt < s.vref_kt - 5.0 {
-        out.push(Deviation { kind: DevKind::Slow, by: p.target_kt.min(s.vref_kt) - ac.ias_kt });
+    if p.phase == Phase::Holding && (ac.alt_ft - p.target_ft).abs() > 100.0 * scale {
+        out.push(Deviation { kind: DevKind::OffAltitude, by: ac.alt_ft - p.target_ft });
+    }
+    let kt = p.speed_kt;
+    if ac.ias_kt > kt + 15.0 * scale {
+        out.push(Deviation { kind: DevKind::Fast, by: ac.ias_kt - kt });
+    } else if ac.ias_kt < kt - 10.0 * scale || final_seg && ac.ias_kt < s.vref_kt - 5.0 * scale {
+        out.push(Deviation { kind: DevKind::Slow, by: kt.min(s.vref_kt) - ac.ias_kt });
     }
     if final_seg && thr.is_some_and(|t| ac.alt_ft - t < 1000.0) && (ac.flaps < s.landing_flaps || s.retractable_gear && !ac.gear_down) {
         out.push(Deviation { kind: DevKind::NotConfigured, by: 0.0 });
     }
     out
+}
+
+/// What makes an approach not stabilized, as the coach says it.
+fn unstable_msg(u: &Unstable) -> Msg {
+    match *u {
+        Unstable::High(f) => Msg::new("coach.unst_high").arg("ft", ft(f)),
+        Unstable::Low(f) => Msg::new("coach.unst_low").arg("ft", ft(f)),
+        Unstable::Course(nm) => Msg::new("coach.unst_course").arg("nm", Arg::Nm(nm)),
+        Unstable::Fast(kt, max) => Msg::new("coach.unst_fast").arg("kt", Arg::Kt(kt)).arg("max", Arg::Kt(max)),
+        Unstable::Slow(kt, vref) => Msg::new("coach.unst_slow").arg("kt", Arg::Kt(kt)).arg("vref", Arg::Kt(vref)),
+        Unstable::Config => Msg::new("coach.unst_config"),
+        Unstable::Sink(fpm) => Msg::new("coach.unst_sink").arg("fpm", Arg::Fpm(fpm)),
+    }
 }
 
 fn deviation_msg(d: &Deviation) -> Msg {
@@ -1250,8 +1282,9 @@ fn deviation_msg(d: &Deviation) -> Msg {
         DevKind::AbovePath => Msg::new("coach.dev_above_path").arg("ft", ft(d.by)),
         DevKind::BelowPath => Msg::new("coach.dev_below_path").arg("ft", ft(d.by)),
         DevKind::Fast => Msg::new("coach.dev_fast").arg("kt", Arg::Kt(d.by)),
-        DevKind::Slow => Msg::new("coach.dev_slow").arg("kt", Arg::Kt(d.by)),
+        DevKind::Slow => Msg::new("coach.dev_slow").arg("kt", Arg::Kt(d.by.abs())),
         DevKind::NotConfigured => Msg::new("coach.dev_not_configured"),
+        DevKind::OffAltitude => Msg::new(if d.by > 0.0 { "coach.dev_high" } else { "coach.dev_low" }).arg("ft", ft(d.by.abs())),
     }
 }
 
@@ -1277,13 +1310,19 @@ pub struct Coach {
     chapters: Vec<Chapter>,
     done: Vec<Id>,
     went_around: bool,
-    handed_over: bool,
     last_leg: Option<usize>,
     last_alt: Option<f64>,
     t: f64,
-    /// coach the deviations too (the hand-flown mode, step 5)
+    /// the pilot flies: the prompts and the deviations too
     pub hand_flown: bool,
-    dev_said: Vec<(DevKind, f64)>,
+    devs: DevCalls,
+    /// what the pilot was last prompted: an altitude, a speed, the flaps and gear, a track
+    said_alt: Option<f64>,
+    said_kt: Option<f64>,
+    said_cfg: (Option<u8>, Option<bool>),
+    said_trk: Option<(f64, f64)>,
+    /// the last gate's reasons, for the go-around it calls
+    gate_bad: Option<(u32, Vec<Unstable>)>,
 }
 
 impl Coach {
@@ -1302,13 +1341,23 @@ impl Coach {
             chapters: Vec::new(),
             done: Vec::new(),
             went_around: false,
-            handed_over: false,
             last_leg: None,
             last_alt: None,
             t: 0.0,
             hand_flown: false,
-            dev_said: Vec::new(),
+            devs: DevCalls::default(),
+            said_alt: None,
+            said_kt: None,
+            said_cfg: (None, None),
+            said_trk: None,
+            gate_bad: None,
         }
+    }
+
+    /// For the pilot flying from the start.
+    pub fn hand(mut self) -> Coach {
+        self.hand_flown = true;
+        self
     }
 
     // (the picker and the profile strip, the debrief and the video: steps 4-6)
@@ -1324,7 +1373,7 @@ impl Coach {
 
     /// The briefing for this flight, with its minimums as they are now.
     pub fn briefing(&self) -> Vec<BriefPage> {
-        briefing_pages(&self.plan, &self.schedule, &self.minimums)
+        briefing_pages(&self.plan, &self.schedule, &self.minimums, self.hand_flown)
     }
 
     /// The callout on screen now, and how long it has been up (s).
@@ -1369,9 +1418,6 @@ impl Coach {
     }
 
     fn raise(&mut self, c: Callout) {
-        if self.handed_over && c.id != Id::Handover {
-            return;
-        }
         self.queue.retain(|q| q.id != c.id);
         self.queue.push(c);
         while self.queue.len() > QUEUE_MAX {
@@ -1382,7 +1428,7 @@ impl Coach {
     }
 
     fn stale(&self, c: &Callout, leg: usize) -> bool {
-        self.t > c.stale_at || c.until_leg.is_some_and(|l| leg > l) || c.before_ga && self.went_around || self.handed_over && c.id != Id::Handover
+        self.t > c.stale_at || c.until_leg.is_some_and(|l| leg > l) || c.before_ga && self.went_around
     }
 
     /// One look at the flight: what is new is queued, what no longer applies dropped, and the next shown.
@@ -1392,9 +1438,7 @@ impl Coach {
         let new: Vec<Logged> = k.events.get(self.seen..).unwrap_or(&[]).to_vec();
         self.seen = k.events.len();
         self.on_events(&new, k);
-        if !self.handed_over {
-            self.on_progress(k);
-        }
+        self.on_progress(k);
         self.last_leg = Some(p.leg);
         self.last_alt = Some(k.ac.alt_ft);
 
@@ -1441,7 +1485,7 @@ impl Coach {
                 Event::Started => {
                     self.chapter(t, "coach.ch_start");
                     let c = Callout::new(Id::Start, Msg::new("coach.start").arg("title", Arg::Text(self.plan.title.clone())).arg("airport", ident(&self.plan.airport)), Priority::Normal, t, 20.0)
-                        .why(Msg::new("coach.start_why"))
+                        .why(Msg::new(if self.hand_flown { "coach.start_why_hand" } else { "coach.start_why" }))
                         .why_opt(default_note(&self.minimums, self.plan.generated))
                         .show(5.0);
                     self.raise(c);
@@ -1485,6 +1529,7 @@ impl Coach {
                     }
                     self.raise(c);
                 }
+                Event::Flaps { .. } | Event::Gear { .. } | Event::Speedbrake { .. } if self.hand_flown => {}
                 Event::Flaps { notch, .. } => config.push(flaps_msg(&s, *notch)),
                 Event::Gear { down } => config.push(Msg::new(if *down { "coach.gear_down" } else { "coach.gear_up" })),
                 Event::Speedbrake { out } => config.push(Msg::new(if *out { "coach.speedbrake_out" } else { "coach.speedbrake_in" })),
@@ -1507,15 +1552,22 @@ impl Coach {
                 Event::GoAround { at, .. } => {
                     self.went_around = true;
                     self.chapter(t, "coach.ch_go_around");
-                    let why = Msg::new(match at {
-                        GoAroundAt::Minimums => "coach.ga_why_minimums",
-                        GoAroundAt::MissedApproachPoint => "coach.ga_why_map",
-                        GoAroundAt::NoLanding => "coach.ga_why_no_landing",
-                    });
+                    let why = match at {
+                        GoAroundAt::Minimums => Msg::new("coach.ga_why_minimums"),
+                        GoAroundAt::MissedApproachPoint => Msg::new("coach.ga_why_map"),
+                        GoAroundAt::NoLanding => Msg::new("coach.ga_why_no_landing"),
+                        GoAroundAt::NotInSight => Msg::new("coach.ga_why_not_in_sight"),
+                        GoAroundAt::Instructor => Msg::new("coach.ga_why_instructor"),
+                        GoAroundAt::Pilot => Msg::new("coach.ga_why_pilot"),
+                        GoAroundAt::Unstable => {
+                            let (h, bad) = self.gate_bad.clone().unwrap_or((1000, Vec::new()));
+                            Msg::new("coach.ga_why_unstable").arg("h", Arg::Ft(h as f64)).arg("what", Arg::Sentence(bad.iter().map(unstable_msg).collect()))
+                        }
+                    };
                     // (with the missed approach's first step: it can be over before this card is)
                     let first = self.plan.missed_start.and_then(|m| self.plan.briefing().missed.first().map(|st| (m, missed_step_msg(st))));
                     // at the DA in the same moment: one card, minimums and go around, not one hiding the other.
-                    let with_mins = matches!(at, GoAroundAt::Minimums) && self.queue.iter().any(|c| c.id == Id::Minimums);
+                    let with_mins = matches!(at, GoAroundAt::Minimums | GoAroundAt::NotInSight) && self.queue.iter().any(|c| c.id == Id::Minimums);
                     if with_mins {
                         self.queue.retain(|c| c.id != Id::Minimums);
                     }
@@ -1558,11 +1610,49 @@ impl Coach {
                 }
                 Event::Stopped { .. } => self.raise(Callout::new(Id::Stopped, Msg::new("coach.stopped"), Priority::Normal, t, 30.0)),
                 Event::HandedOver(_) => {
-                    self.handed_over = true;
+                    // from here the pilot flies: the coaching carries on for the pilot flying.
+                    self.hand_flown = true;
                     self.chapter(t, "coach.ch_handover");
                     self.queue.clear();
                     self.shown = None;
                     self.raise(Callout::new(Id::Handover, Msg::new("coach.handover"), Priority::Urgent, t, 15.0).why(Msg::new("coach.handover_why")));
+                }
+                Event::Gate { height_ft, ias_kt, vs_fpm, unstable } => {
+                    if !unstable.is_empty() {
+                        self.gate_bad = Some((*height_ft, unstable.clone()));
+                    }
+                    // the pilot flying and not stabilized: the go-around that follows says why.
+                    if self.hand_flown && !unstable.is_empty() {
+                        continue;
+                    }
+                    if self.once(Id::Gate(*height_ft)) {
+                        let c = self.gate(*height_ft, *ias_kt, *vs_fpm, unstable, t);
+                        self.raise(c);
+                    }
+                }
+                Event::BelowMinimums { .. } => {
+                    let c = if p.phase == Phase::Final {
+                        Msg::new("coach.below_mda").arg("ft", ft(self.minimums.ft))
+                    } else {
+                        Msg::new("coach.below_minimums_ga")
+                    };
+                    self.raise(Callout::new(Id::BelowMinimums, c, Priority::Urgent, t, 10.0).show(3.0));
+                }
+                Event::PositiveRate { .. } => {
+                    let mut what = Vec::new();
+                    if s.retractable_gear {
+                        what.push(Msg::new("coach.gear_up"));
+                    }
+                    what.push(flaps_msg(&s, s.approach_flaps.min(k.ac.flaps)));
+                    self.raise(Callout::new(Id::Climbing, Msg::new("coach.climbing").arg("what", Arg::Clauses(what)), Priority::High, t, 12.0).show(3.0));
+                }
+                Event::HoldEntryFlown { expected, flown, .. } => {
+                    let m = match flown {
+                        Some(f) if f == expected => Msg::new("coach.entry_flown_ok").with("entry", entry_name(*f)),
+                        Some(f) => Msg::new("coach.entry_flown_other").with("flown", entry_name(*f)).with("entry", entry_name(*expected)),
+                        None => Msg::new("coach.entry_flown_unknown"),
+                    };
+                    self.raise(Callout::new(Id::EntryFlown, m, Priority::Info, t, 20.0));
                 }
             }
         }
@@ -1619,6 +1709,9 @@ impl Coach {
             let target = n.rule.target();
             if target < k.ac.alt_ft - 150.0 {
                 now.push(Msg::new("coach.now_descend").with("alt", alt_msg(n.rule)).arg("fix", ident(&n.fix)));
+                if self.hand_flown {
+                    self.said_alt = Some(k.progress.target_ft);
+                }
             } else {
                 now.push(Msg::new("coach.now_maintain").arg("alt", ft(k.ac.alt_ft.max(target).round_to(100.0))));
             }
@@ -1727,18 +1820,8 @@ impl Coach {
             }
         }
 
-        // the stabilized approach gates, 100 above and the minimums.
-        if let (Some(thr), Some(last)) = (self.thr_ft, self.last_alt) {
-            let (h, was) = (ac.alt_ft - thr, last - thr);
-            if matches!(p.phase, Phase::Final | Phase::Landing) && !self.went_around {
-                for gate in [1000u32, 500] {
-                    let g = gate as f64;
-                    if was > g && h <= g && self.once(Id::Gate(gate)) {
-                        let c = self.gate(gate, k);
-                        self.raise(c);
-                    }
-                }
-            }
+        // 100 above the minimums (the stabilized approach gates come as events: approachhand.rs).
+        if let (Some(_), Some(last)) = (self.thr_ft, self.last_alt) {
             if p.phase == Phase::Final && !self.went_around {
                 let m = self.minimums;
                 let at = m.ft + 100.0;
@@ -1750,46 +1833,95 @@ impl Coach {
         }
 
         if self.hand_flown {
-            for d in deviations(&self.plan, &self.schedule, p, &ac) {
-                let recent = self.dev_said.iter().any(|(k, at)| *k == d.kind && t - at < 20.0);
-                if !recent {
-                    self.dev_said.retain(|(k, _)| *k != d.kind);
-                    self.dev_said.push((d.kind, t));
-                    self.raise(Callout::new(Id::Deviation(d.kind), deviation_msg(&d), Priority::High, t, 6.0).show(2.0));
+            self.prompts(k);
+            let on = deviations(&self.plan, &self.schedule, p, &ac, 1.0);
+            let still = deviations(&self.plan, &self.schedule, p, &ac, DEV_CLEAR);
+            if let Some((d, _again)) = self.devs.update(t, &on, &still) {
+                let urgent = matches!(d.kind, DevKind::BelowFloor | DevKind::BelowPath);
+                let pr = if urgent { Priority::Urgent } else { Priority::High };
+                self.raise(Callout::new(Id::Deviation(d.kind), deviation_msg(&d), pr, t, 8.0).show(2.5));
+            }
+        }
+    }
+
+    /// The pilot flying: what to do next, as the flight comes to it: down to
+    /// the next altitude, slower and configured as the schedule asks, the turns
+    /// on the missed approach and round the hold.
+    fn prompts(&mut self, k: &Tick) {
+        let (p, ac, t) = (k.progress, k.ac, k.t);
+        let s = self.schedule.clone();
+        let approach = matches!(p.phase, Phase::Inbound | Phase::Final);
+        let mut now: Vec<Msg> = Vec::new();
+        // down: the target dropped (said once per altitude).
+        if approach && p.target_ft < ac.alt_ft - 200.0 && self.said_alt.is_none_or(|a| (a - p.target_ft).abs() > 50.0) {
+            self.said_alt = Some(p.target_ft);
+            let fix = p.window.next.as_ref().map(|n| n.fix.clone());
+            now.push(match (fix, p.window.next.as_ref()) {
+                (Some(f), Some(n)) if (n.rule.target() - p.target_ft).abs() < 1.0 => Msg::new("coach.now_descend").with("alt", alt_msg(n.rule)).arg("fix", ident(&f)),
+                _ => Msg::new("coach.cl_descend").arg("alt", ft(p.target_ft)),
+            });
+        }
+        if approach && (p.target_ft - ac.alt_ft).abs() < 100.0 {
+            self.said_alt = Some(p.target_ft);
+        }
+        // slower: the speed to fly dropped by 10 kt or more since last said.
+        let went = matches!(p.phase, Phase::GoAround | Phase::Missed | Phase::Holding);
+        if p.phase != Phase::GoAround {
+            match self.said_kt {
+                Some(kt) if p.target_kt < kt - 9.0 && ac.ias_kt > p.target_kt + 5.0 => {
+                    self.said_kt = Some(p.target_kt);
+                    now.push(Msg::new("coach.cl_slow").arg("kt", Arg::Kt(p.target_kt)));
+                }
+                Some(kt) if p.target_kt > kt + 9.0 => self.said_kt = Some(p.target_kt),
+                None => self.said_kt = Some(p.target_kt),
+                _ => {}
+            }
+        }
+        // the flaps and gear the schedule wants, once each change (after the go-around: the climb card first).
+        if !(went && p.phase == Phase::GoAround) {
+            if p.want_flaps != ac.flaps && self.said_cfg.0 != Some(p.want_flaps) {
+                self.said_cfg.0 = Some(p.want_flaps);
+                now.push(flaps_msg(&s, p.want_flaps));
+            }
+            if s.retractable_gear && p.want_gear != ac.gear_down && self.said_cfg.1 != Some(p.want_gear) {
+                self.said_cfg.1 = Some(p.want_gear);
+                now.push(Msg::new(if p.want_gear { "coach.gear_down" } else { "coach.gear_up" }));
+            }
+        }
+        if p.want_flaps == ac.flaps {
+            self.said_cfg.0 = Some(ac.flaps);
+        }
+        if p.want_gear == ac.gear_down {
+            self.said_cfg.1 = Some(ac.gear_down);
+        }
+        if !now.is_empty() {
+            self.raise(Callout::new(Id::Prompt, Msg::new("coach.clauses").arg("what", Arg::Sentence(now)), Priority::High, t, 12.0).show(3.0));
+        }
+        // the turns on the missed approach and round the hold, where no fix card says them.
+        if went && p.phase != Phase::GoAround {
+            if let Some(want) = p.want_trk {
+                let off = (want - ac.trk_deg + 540.0).rem_euclid(360.0) - 180.0;
+                let new_turn = self.said_trk.is_none_or(|(w, at)| ((want - w + 540.0).rem_euclid(360.0) - 180.0).abs() > 45.0 && t - at > 15.0);
+                if off.abs() > 30.0 && new_turn {
+                    self.said_trk = Some((want, t));
+                    let turn = p.turn.filter(|t| *t != Turn::Either).unwrap_or(if off > 0.0 { Turn::Right } else { Turn::Left });
+                    let crs = self.plan.var.map(|v| (want - v).rem_euclid(360.0)).unwrap_or(want);
+                    let what = vec![Msg::new("coach.cl_turn").with("dir", dir(turn)), Msg::new("coach.cl_heading").arg("crs", Arg::Course(crs.round()))];
+                    self.raise(Callout::new(Id::Turn, Msg::new("coach.clauses").arg("what", Arg::Sentence(what)), Priority::High, t, 10.0).show(2.5));
                 }
             }
         }
     }
 
-    /// A stabilized approach gate (FSF ALAR Briefing Note 7.1).
-    fn gate(&self, gate: u32, k: &Tick) -> Callout {
-        let (p, ac, s) = (k.progress, k.ac, &self.schedule);
-        let mut bad: Vec<Msg> = Vec::new();
-        if let Some((dev, dots)) = vertical_dots(&self.plan, p, &ac) {
-            if dots.abs() > 1.0 {
-                bad.push(Msg::new(if dev > 0.0 { "coach.unst_high" } else { "coach.unst_low" }).arg("ft", ft(dev.abs())));
-            }
-        }
-        if lateral_dots(&self.plan, p).is_some_and(|d| d > 1.0) {
-            bad.push(Msg::new("coach.unst_course").arg("nm", Arg::Nm(p.cross_nm.abs())));
-        }
-        if ac.ias_kt > s.vref_kt + 20.0 {
-            bad.push(Msg::new("coach.unst_fast").arg("kt", Arg::Kt(ac.ias_kt)).arg("max", Arg::Kt(s.vref_kt + 20.0)));
-        } else if ac.ias_kt < s.vref_kt {
-            bad.push(Msg::new("coach.unst_slow").arg("kt", Arg::Kt(ac.ias_kt)).arg("vref", Arg::Kt(s.vref_kt)));
-        }
-        if ac.flaps < s.landing_flaps || s.retractable_gear && !ac.gear_down {
-            bad.push(Msg::new("coach.unst_config"));
-        }
-        if ac.vs_fpm < -1000.0 {
-            bad.push(Msg::new("coach.unst_sink").arg("fpm", Arg::Fpm(-ac.vs_fpm)));
-        }
+    /// A stabilized approach gate (FSF ALAR Briefing Note 7.1): what the instructor found there.
+    fn gate(&self, gate: u32, ias_kt: f64, vs_fpm: f64, unstable: &[Unstable], t: f64) -> Callout {
+        let bad: Vec<Msg> = unstable.iter().map(unstable_msg).collect();
         let h = Arg::Ft(gate as f64);
         let c = if bad.is_empty() {
-            let ok = vec![Msg::new("coach.st_path"), Msg::new("coach.st_speed").arg("kt", Arg::Kt(ac.ias_kt)), Msg::new("coach.st_config"), Msg::new("coach.st_sink").arg("fpm", Arg::Fpm((-ac.vs_fpm).max(0.0)))];
-            Callout::new(Id::Gate(gate), Msg::new("coach.gate_ok").arg("h", h).arg("what", Arg::Sentence(ok)), Priority::High, k.t, 12.0)
+            let ok = vec![Msg::new("coach.st_path"), Msg::new("coach.st_speed").arg("kt", Arg::Kt(ias_kt)), Msg::new("coach.st_config"), Msg::new("coach.st_sink").arg("fpm", Arg::Fpm((-vs_fpm).max(0.0)))];
+            Callout::new(Id::Gate(gate), Msg::new("coach.gate_ok").arg("h", h).arg("what", Arg::Sentence(ok)), Priority::High, t, 12.0)
         } else {
-            Callout::new(Id::Gate(gate), Msg::new("coach.gate_bad").arg("h", h).arg("what", Arg::Sentence(bad)), Priority::High, k.t, 12.0).why(Msg::new("coach.gate_bad_why"))
+            Callout::new(Id::Gate(gate), Msg::new("coach.gate_bad").arg("h", h).arg("what", Arg::Sentence(bad)), Priority::High, t, 12.0).why(Msg::new("coach.gate_bad_why"))
         };
         c.why(Msg::new(if gate == 1000 { "coach.gate_why_1000" } else { "coach.gate_why_500" })).approach().show(4.0)
     }
@@ -1998,7 +2130,7 @@ mod tests {
     /// The briefing as text, a line per line, pages headed.
     fn brief_text(p: &ApproachPlan, s: &Schedule, entered: Option<f64>) -> (Vec<BriefPage>, String) {
         let m = fly::minimums_for(p, entered);
-        let pages = briefing_pages(p, s, &m);
+        let pages = briefing_pages(p, s, &m, false);
         let mut out = String::new();
         for pg in &pages {
             out += &format!("== {}\n", pg.title.text());
@@ -2392,6 +2524,75 @@ mod tests {
         check_coach(&c);
         check_missed(&c);
         assert!(c.coach.log().iter().all(|s| s.callout.why.iter().all(|w| w.key != "coach.default_note")));
+    }
+
+    /// The deviations at their thresholds, the relaxed ones (hysteresis) inside them, and nothing off the approach.
+    #[test]
+    fn deviation_thresholds() {
+        let s = schedule("c172");
+        let plan = plan("KSFO", "I28R", Some("ARCHI"), &s);
+        let faf = plan.final_app.faf.unwrap();
+        let thr = plan.final_app.runway.as_ref().unwrap().elev_ft;
+        let kt = s.approach_kt;
+        let at = |leg: usize, along: f64, phase: Phase| Progress { phase, leg, segment: plan.legs[leg].segment, fix: None, to_fix_nm: None, along_nm: along, cross_nm: 0.0, window: plan.window(along), target_ft: 3000.0, target_kt: kt, path_ft: None, minimums: fly::minimums_for(&plan, None), hold_circuits: 0, want_trk: None, turn: None, want_flaps: 0, want_gear: false, speed_kt: kt, hand: true };
+        let kinds = |p: &Progress, ac: &Aircraft, scale: f64| deviations(&plan, &s, p, ac, scale).iter().map(|d| d.kind).collect::<Vec<_>>();
+        // an intermediate leg with a published floor.
+        let mid = (0..faf).rev().find(|&i| plan.legs[i].segment == Segment::Intermediate && plan.window(plan.legs[i].along_end_nm - 0.3).floor_ft.is_some()).unwrap();
+        let mut p = at(mid, plan.legs[mid].along_end_nm - 0.3, Phase::Inbound);
+        let floor = p.window.floor_ft.unwrap();
+        let ok = Aircraft { alt_ft: floor + 200.0, ias_kt: kt, gs_kt: kt, vs_fpm: 0.0, trk_deg: 0.0, flaps: 0, gear_down: true, on_ground: false };
+        assert!(kinds(&p, &ok, 1.0).is_empty());
+        // off the course: half a mile.
+        p.cross_nm = -0.6;
+        let d = deviations(&plan, &s, &p, &ok, 1.0);
+        assert_eq!((d.len(), d[0].kind, d[0].by), (1, DevKind::OffCourse, -0.6));
+        p.cross_nm = 0.4;
+        assert!(kinds(&p, &ok, 1.0).is_empty());
+        assert_eq!(kinds(&p, &ok, DEV_CLEAR), [DevKind::OffCourse]);
+        p.cross_nm = 0.0;
+        // under the floor: 30 ft.
+        let low = |by: f64| Aircraft { alt_ft: floor - by, ..ok };
+        assert_eq!(kinds(&p, &low(40.0), 1.0), [DevKind::BelowFloor]);
+        assert!(deviations(&plan, &s, &p, &low(40.0), 1.0)[0].by > 39.0);
+        assert!(kinds(&p, &low(20.0), 1.0).is_empty());
+        assert_eq!(kinds(&p, &low(20.0), DEV_CLEAR), [DevKind::BelowFloor]);
+        // the speed being flown: 15 kt fast, 10 kt slow.
+        let at_kt = |k: f64| Aircraft { ias_kt: k, ..ok };
+        assert_eq!(kinds(&p, &at_kt(kt + 16.0), 1.0), [DevKind::Fast]);
+        assert!(kinds(&p, &at_kt(kt + 12.0), 1.0).is_empty());
+        assert_eq!(kinds(&p, &at_kt(kt + 12.0), DEV_CLEAR), [DevKind::Fast]);
+        assert_eq!(kinds(&p, &at_kt(kt - 11.0), 1.0), [DevKind::Slow]);
+        // the final: by the dots, the path, the configuration.
+        let gp = plan.final_app.glidepath.unwrap();
+        let along = plan.legs[faf].along_end_nm + 1.0;
+        let mut f = at(faf + 1, along, Phase::Final);
+        assert_eq!(f.segment, Segment::Final);
+        let path = gp.alt_at(along);
+        f.path_ft = Some(path);
+        let on = Aircraft { alt_ft: path, flaps: s.landing_flaps, gear_down: true, ias_kt: kt, ..ok };
+        assert!(kinds(&f, &on, 1.0).is_empty());
+        assert_eq!(kinds(&f, &Aircraft { alt_ft: path + 400.0, ..on }, 1.0), [DevKind::AbovePath]);
+        assert_eq!(kinds(&f, &Aircraft { alt_ft: path - 400.0, ..on }, 1.0), [DevKind::BelowPath]);
+        f.cross_nm = 0.5;
+        assert_eq!(kinds(&f, &on, 1.0), [DevKind::OffCourse]);
+        f.cross_nm = 0.05;
+        assert!(kinds(&f, &on, 1.0).is_empty());
+        f.cross_nm = 0.0;
+        let low_final = Aircraft { alt_ft: thr + 900.0, flaps: 0, ..on };
+        f.path_ft = Some(thr + 900.0);
+        assert!(kinds(&f, &low_final, 1.0).contains(&DevKind::NotConfigured));
+        assert!(!kinds(&f, &Aircraft { flaps: s.landing_flaps, ..low_final }, 1.0).contains(&DevKind::NotConfigured));
+        // the hold: off its altitude by 100 ft.
+        let hl = missed_hold_leg(&plan).unwrap().0;
+        let mut h = at(hl, plan.legs[hl].along_start_nm, Phase::Holding);
+        h.target_ft = 3000.0;
+        let d = deviations(&plan, &s, &h, &Aircraft { alt_ft: 3150.0, ..ok }, 1.0);
+        assert!(d.iter().any(|d| d.kind == DevKind::OffAltitude && d.by > 149.0), "{d:?}");
+        assert!(!kinds(&h, &Aircraft { alt_ft: 3050.0, ..ok }, 1.0).contains(&DevKind::OffAltitude));
+        // landing, on the ground, going around: nothing.
+        assert!(kinds(&at(faf + 1, along, Phase::Landing), &Aircraft { alt_ft: path + 900.0, ..on }, 1.0).is_empty());
+        assert!(kinds(&f, &Aircraft { on_ground: true, ias_kt: 0.0, ..on }, 1.0).is_empty());
+        assert!(kinds(&at(faf + 1, along, Phase::GoAround), &Aircraft { ias_kt: 20.0, ..on }, 1.0).is_empty());
     }
 
     #[test]

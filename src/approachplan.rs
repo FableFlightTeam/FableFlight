@@ -186,7 +186,7 @@ pub enum Role {
 }
 
 /// Which part of the approach a leg is in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Segment {
     /// From the initial approach fix: the chosen transition, course reversals included.
     Initial,

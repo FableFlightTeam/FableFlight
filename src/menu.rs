@@ -864,6 +864,8 @@ pub enum Page {
     Logbook,
     /// the approach trainer's briefing (approachcoach.rs), while there is a trainer flight
     Briefing,
+    /// the approach trainer's debrief (approachdebrief.rs)
+    Debrief,
 }
 
 impl Page {
@@ -887,6 +889,7 @@ impl Page {
             Page::Ground => "Ground",
             Page::Logbook => "Logbook",
             Page::Briefing => "Briefing",
+            Page::Debrief => "Debrief",
         }
     }
 
@@ -895,6 +898,9 @@ impl Page {
     pub fn label(self) -> &'static str {
         if self == Page::Briefing {
             return crate::i18n::tr("coach.ui_briefing");
+        }
+        if self == Page::Debrief {
+            return crate::i18n::tr("debrief.title");
         }
         crate::i18n::tr_en(self.name())
     }
@@ -916,6 +922,7 @@ impl Page {
             "pause" | "menu" => return Some(Page::Game),
             "airports" | "places" => return Some(Page::Places),
             "briefing" => return Some(Page::Briefing),
+            "debrief" => return Some(Page::Debrief),
             _ => {}
         }
         Page::INFO.into_iter().chain(Page::PAUSE).find(|p| p.name().to_lowercase().starts_with(&s))

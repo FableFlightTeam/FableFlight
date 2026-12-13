@@ -59,6 +59,8 @@ mod approachfly;
 mod approachcoach;
 mod approachpick;
 mod approachview;
+mod approachhand;
+mod approachdebrief;
 mod plates;
 mod plateview;
 mod fluid;
