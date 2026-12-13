@@ -416,6 +416,26 @@ pub struct Mark {
     pub title: String,
 }
 
+/// A time on the coach's clock as a time in the video, from the coach's clock
+/// at each kept frame (`clock[i]` at frame `i`), between frames in proportion,
+/// before the first or after the last at the same rate as the clock. (The
+/// trainer's clock runs on its autopilot's steps, which need not keep pace
+/// with the frames' fixed steps: the video's own frames are what it is timed by.)
+pub fn clock_to_video(clock: &[f64], fps: u32, t: f64) -> f64 {
+    let f = fps.max(1) as f64;
+    let (Some(&first), Some(&last)) = (clock.first(), clock.last()) else { return 0.0 };
+    if t <= first {
+        return t - first;
+    }
+    if t >= last {
+        return (clock.len() - 1) as f64 / f + (t - last);
+    }
+    let i = clock.partition_point(|c| *c < t).max(1);
+    let (a, b) = (clock[i - 1], clock[i]);
+    let k = if b > a { (t - a) / (b - a) } else { 1.0 };
+    (i as f64 - 1.0 + k) / f
+}
+
 /// The cues of the coach's log: each card from when it was shown (on the
 /// coach's clock, `t0` at the video's first frame) until the next one, or
 /// until it would have gone (`linger` s), within the video's `len`.
@@ -1033,7 +1053,8 @@ pub(crate) struct Recorder {
     ffmpeg: Option<PathBuf>,
     encoder: Option<Encoder>,
     /// the coach's clock at the first frame
-    t0: Option<f64>,
+    /// the coach's clock at each kept frame
+    clock: Vec<f64>,
     started: std::time::Instant,
     last_kept: Option<std::time::Instant>,
     /// wall-clock seconds spent on the kept frames since the first
@@ -1055,7 +1076,7 @@ pub(crate) struct Recorder {
 impl Recorder {
     pub fn new(opts: Opts) -> Recorder {
         let parts = parts_dir(&opts.out);
-        Recorder { gate: TileGate::new(opts.tile_timeout_s), opts, stage: Stage::Waiting, frame: 0, hold: false, grab: false, parts, sink: None, wav: None, ffmpeg: None, encoder: None, t0: None, started: std::time::Instant::now(), last_kept: None, kept_s: 0.0, last_progress: std::time::Instant::now(), said: Vec::new(), busy_until: 0.0, voice_note: None, ended_at: None, missing: Vec::new(), look: 0.0, shot: View::Cockpit, error: None }
+        Recorder { gate: TileGate::new(opts.tile_timeout_s), opts, stage: Stage::Waiting, frame: 0, hold: false, grab: false, parts, sink: None, wav: None, ffmpeg: None, encoder: None, clock: Vec::new(), started: std::time::Instant::now(), last_kept: None, kept_s: 0.0, last_progress: std::time::Instant::now(), said: Vec::new(), busy_until: 0.0, voice_note: None, ended_at: None, missing: Vec::new(), look: 0.0, shot: View::Cockpit, error: None }
     }
 
     /// Seconds of video so far.
@@ -1201,8 +1222,7 @@ impl crate::Game {
     fn video_camera(&mut self, dt: f64) {
         let Some(v) = self.video.as_ref() else { return };
         let t = v.video_t();
-        let t0 = v.t0.unwrap_or(0.0);
-        let starts: Vec<f64> = self.trainer.as_ref().map(|s| s.coach.chapters().iter().map(|c| c.t - t0).collect()).unwrap_or_default();
+        let starts: Vec<f64> = self.trainer.as_ref().map(|s| s.coach.chapters().iter().map(|c| clock_to_video(&v.clock, v.opts.fps, c.t)).collect()).unwrap_or_default();
         let shot = shot_at(v.opts.view, t, &starts);
         let sway = v.opts.head_motion;
         let was = v.shot;
@@ -1249,7 +1269,6 @@ impl crate::Game {
         let pending = self.video_pending();
         let ready = self.trainer.is_some() && self.loading.is_none() && self.r.aircraft_prep().is_none() && !self.pause_open;
         let failed_start = self.trainer.is_none() && self.pending_trainer.is_none();
-        let clock = self.coach_clock();
         let Some(v) = self.video.as_mut() else { return false };
         v.grab = false;
         let now = v.started.elapsed().as_secs_f64();
@@ -1280,7 +1299,6 @@ impl crate::Game {
                             v.stage = Stage::Done;
                             return false;
                         }
-                        v.t0 = clock;
                         v.stage = Stage::Rolling;
                         v.grab = true;
                         true
@@ -1303,6 +1321,7 @@ impl crate::Game {
         let grabbed = self.r.grabbed.take();
         let ended = self.crashed || self.trainer.as_ref().is_none_or(|s| s.ended);
         let phase = self.trainer.as_ref().map(|s| format!("{:?}", s.flyer.phase())).unwrap_or_default();
+        let clock = self.coach_clock();
         let Some(v) = self.video.as_mut() else { return };
         if v.stage == Stage::Done {
             self.video_finish();
@@ -1341,6 +1360,7 @@ impl crate::Game {
                 }
             }
         }
+        v.clock.push(clock.unwrap_or_else(|| v.clock.last().map_or(0.0, |c| c + v.opts.dt())));
         let now = std::time::Instant::now();
         if let Some(l) = v.last_kept {
             v.kept_s += (now - l).as_secs_f64();
@@ -1407,7 +1427,10 @@ impl crate::Game {
             }
             None => (String::new(), None, Vec::new(), Vec::new()),
         };
-        let t0 = v.t0.unwrap_or(0.0);
+        // (on the video's own time: see clock_to_video)
+        let at = |t: f64| clock_to_video(&v.clock, v.opts.fps, t);
+        let shown: Vec<(f64, f64, String)> = shown.into_iter().map(|(t, linger, text)| (at(t), at(t + linger) - at(t), text)).collect();
+        let chapters: Vec<(f64, String)> = chapters.into_iter().map(|(t, title)| (at(t), title)).collect();
         let mut sum = Summary { width: v.opts.width, height: v.opts.height, fps: v.opts.fps, frames: v.frame, duration_s: len, title: title.clone(), cifp_cycle: plan_cycle.as_ref().map(|c| c.ident.clone()), wall_s: v.started.elapsed().as_secs_f64(), sec_per_frame: if v.frame > 1 { v.kept_s / (v.frame - 1) as f64 } else { 0.0 }, ..Default::default() };
         sum.tiles = Tiles { held_frames: v.gate.held, timed_out_frames: v.gate.timeouts, max_missing: v.gate.max_missing, waited_s: v.gate.waited_s };
         if v.gate.timeouts > 0 {
@@ -1437,8 +1460,8 @@ impl crate::Game {
                 v.missing.push(n.clone());
             }
             // the subtitles, the chapters.
-            let c = cues(&shown, t0, len);
-            let m = marks(&chapters, t0, len);
+            let c = cues(&shown, 0.0, len);
+            let m = marks(&chapters, 0.0, len);
             let stem = v.opts.out.file_stem().map_or("video".into(), |s| s.to_string_lossy().into_owned());
             let side = |ext: &str| v.opts.out.with_file_name(format!("{stem}.{ext}"));
             let srt_p = side("srt");
@@ -1939,6 +1962,20 @@ mod tests {
         assert_eq!(free_path(Path::new("/v"), "A.mp4", taken), Path::new("/v/A (3).mp4"));
         assert_eq!(free_path(Path::new("/v"), "B.mp4", taken), Path::new("/v/B.mp4"));
         assert!(default_dir().ends_with("Fable Flight"));
+    }
+
+    /// The coach's clock running half as fast again as the frames (as the
+    /// trainer's can): its times put on the video's frames, not its own seconds.
+    #[test]
+    fn the_coach_clock_on_the_video_frames() {
+        let clock: Vec<f64> = (0..300).map(|i| 1130.0 + i as f64 * 0.05).collect();
+        let v = |t: f64| clock_to_video(&clock, 30, t);
+        assert!(v(1130.0).abs() < 1e-9);
+        assert!((v(1130.15) - 0.1).abs() < 1e-9);
+        assert!((v(1130.175) - 3.5 / 30.0).abs() < 1e-9);
+        assert!((v(1129.0) + 1.0).abs() < 1e-9);
+        assert!((v(1130.0 + 299.0 * 0.05 + 2.0) - (299.0 / 30.0 + 2.0)).abs() < 1e-9);
+        assert_eq!(clock_to_video(&[], 30, 5.0), 0.0);
     }
 
     #[test]
