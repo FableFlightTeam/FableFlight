@@ -2435,7 +2435,7 @@ fn cabin_box(L: vec3f) -> f32 {
   // A380: the flight deck envelope (a380::dims DECK_*, skin380.wgsl), in its
   // specialised shader only (the generic one draws the A380 only until that is
   // built or as another player's: no cabin light then).
-  if (KIND == 15u) { return step(abs(L.x), A380_DECK.x) * step(A380_DECK.z, L.z) * step(L.z, A380_DECK.w) * step(A380_DECK.y, L.y); }
+  if (KIND == 15u) { return step(abs(L.x), A380_DECK.x) * step(A380_DECK.z - 0.02, L.z) * step(L.z, A380_DECK.w + 0.02) * step(A380_DECK.y - 0.02, L.y); }
   switch kind() {
     case 1u: { return step(abs(L.x), 2.2) * step(-29.0, L.z) * step(L.z, -22.4) * step(1.9, L.y); }
     // The Hornet's cockpit tub, under its canopy.

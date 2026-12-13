@@ -1673,11 +1673,11 @@ fn kccu(m: &mut Mesh, f: &Face, sx: f32) {
     }
     // The palm rest with the track ball and its click key.
     m.rbox(&mt(mat::PLASTIC, 0.05, 0.055, 0.065), g.at_h(cu, -0.120, 0.006), Vec3::new(0.090, 0.075, 0.008), 0.02, f.rot());
-    let tb = g.at_h(cu + sx * 0.020, -0.105, 0.010);
+    let tb = g.at_h(cu + sx * 0.020, -0.105, 0.012);
     m.lathe(&MASK, tb, f.n(), &[[0.020, 0.0], [0.020, 0.004], [0.0, 0.004]], 18, false);
     m.dome(&mt(mat::PLASTIC, 0.02, 0.022, 0.03), tb + f.n() * 0.003, f.n(), 0.016, 0.012, 16, 0.0);
-    m.rbox(&KEY, g.at_h(cu - sx * 0.045, -0.105, 0.010), Vec3::new(0.016, 0.022, 0.004), 0.003, f.rot());
-    word_on(m, &g, cu, -0.180, 0.0040, "KCCU", Vec3::new(0.05, 0.055, 0.065));
+    m.rbox(&KEY, g.at_h(cu - sx * 0.045, -0.105, 0.013), Vec3::new(0.016, 0.022, 0.004), 0.003, f.rot());
+    word_on(m, &g.sub(0.0, 0.0, 0.014), cu, -0.180, 0.0040, "KCCU", Vec3::new(0.05, 0.055, 0.065));
 }
 
 // ---------------------------------------------------------------- overhead
@@ -1947,7 +1947,7 @@ fn seats(m: &mut Mesh) {
 }
 
 fn aft_deck(m: &mut Mesh) {
-    let zb = DECK_AFT_Z;
+    let zb = DECK_AFT_Z - 0.004;
     let yc = deck_ceiling(zb);
     // The aft bulkhead (the envelope's section) and the cockpit door in it.
     let ring: Vec<Vec3> = (0..=24).map(|k| wall(zb, FLOOR + (yc - FLOOR) * k as f32 / 24.0, 1.0)).chain((0..=24).map(|k| wall(zb, yc - (yc - FLOOR) * k as f32 / 24.0, -1.0))).collect();
