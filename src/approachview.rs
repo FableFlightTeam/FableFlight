@@ -178,6 +178,19 @@ pub struct StripView {
     pub aircraft: Option<Pos2>,
     /// distance marks along the foot: x and nm to the threshold
     pub ticks: Vec<(f32, f64)>,
+    /// the strip's scale: along nm from and to, feet from and to, and the box
+    pub frame: [f64; 6],
+    /// points marked on it (the debrief's busts): where, and serious or not
+    pub marks: Vec<(Pos2, bool)>,
+}
+
+impl StripView {
+    /// Where a point (along nm, ft) sits on the strip.
+    pub fn at(&self, along: f64, ft: f64) -> Pos2 {
+        let [a0, a1, lo, hi, w, h] = self.frame;
+        let (top, foot, left, right) = (16.0, 18.0, 6.0, 6.0);
+        pos2((left + (along.clamp(a0, a1) - a0) / (a1 - a0) * (w - left - right)) as f32, (top + (hi - ft.clamp(lo, hi)) / (hi - lo) * (h - top - foot)) as f32)
+    }
 }
 
 /// The plate's profile view of a plan: fixes along the distance (the threshold
@@ -203,6 +216,7 @@ pub fn strip(plan: &ApproachPlan, now: Option<(f64, f64)>, trail: &[(f64, f64)],
     let hi = hi_data + (hi_data - lo) * 0.25;
     // room for the names along the foot and the numbers over the top.
     let (top, foot, left, right) = (16.0f32, 18.0f32, 6.0f32, 6.0f32);
+    v.frame = [a0, a1, lo, hi, w as f64, h as f64];
     let x = |a: f64| left + ((a.clamp(a0, a1) - a0) / (a1 - a0)) as f32 * (w - left - right);
     let y = |ft: f64| top + ((hi - ft.clamp(lo, hi)) / (hi - lo)) as f32 * (h - top - foot);
     // the published altitudes: level at each segment's altitude to its fix (the plate's steps).
@@ -408,6 +422,10 @@ pub fn draw_strip(p: &egui::Painter, r: Rect, v: &StripView) {
             }
         }
     }
+    for (q, serious) in &v.marks {
+        let c = if *serious { menu::BAD } else { menu::ACCENT };
+        p.circle_stroke(at(*q), 5.0, Stroke::new(2.0, c));
+    }
     // the ground line and the runway.
     if let Some(t) = v.threshold {
         let t = at(t);
@@ -546,7 +564,7 @@ mod tests {
 
     fn prog(plan: &ApproachPlan, leg: usize, phase: Phase) -> Progress {
         let along = plan.legs[leg].along_start_nm;
-        Progress { phase, leg, segment: plan.legs[leg].segment, fix: plan.legs[leg].fix.clone(), to_fix_nm: None, along_nm: along, cross_nm: 0.0, window: Window::default(), target_ft: 0.0, target_kt: 0.0, path_ft: None, minimums: minimums_for(plan, None), hold_circuits: 0 }
+        Progress { phase, leg, segment: plan.legs[leg].segment, fix: plan.legs[leg].fix.clone(), to_fix_nm: None, along_nm: along, cross_nm: 0.0, window: Window::default(), target_ft: 0.0, target_kt: 0.0, path_ft: None, minimums: minimums_for(plan, None), hold_circuits: 0, want_trk: None, turn: None, want_flaps: 0, want_gear: false, speed_kt: 0.0, hand: false }
     }
 
     fn leg_of(plan: &ApproachPlan, fix: &str) -> usize {

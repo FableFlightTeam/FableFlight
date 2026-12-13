@@ -367,6 +367,7 @@ impl Game {
                 _ => 0,
             };
         }
+        g.trainer_ui.bare = args.trainer_bare;
         if let Some((g_, p_, pl)) = args.trainer_overlays {
             g.trainer_ui.prefs.gates = g_;
             g.trainer_ui.prefs.profile = p_;

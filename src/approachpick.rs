@@ -11,7 +11,7 @@
 //! approach with the same defaults the screen picks, or the choices when the
 //! words fit several airports: for the headless command and the AI copilot.
 
-use crate::approachfly::{Ending, Setup};
+use crate::approachfly::{Ending, Mode, Setup};
 use crate::approachplan::{self, ApproachPlan, RunwayGroup, Segment, Shape, Summary, VerticalGuidance};
 use crate::i18n::{t, tr};
 use crate::menu::{self, ACCENT, DIM, FAINT, TEXT};
@@ -35,6 +35,10 @@ pub struct Prefs {
     pub transition: Option<String>,
     pub aircraft: Option<String>,
     pub missed: bool,
+    /// "maybe": the trainer decides whether there is a go-around
+    pub maybe: bool,
+    /// the pilot flies (else the autopilot, and the pilot watches)
+    pub hand: bool,
     /// the local hour
     pub hour: f64,
     pub weather: String,
@@ -47,7 +51,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { airport: None, approach: None, transition: None, aircraft: None, missed: false, hour: 12.0, weather: "Clear".into(), minimums: Vec::new(), gates: true, profile: true }
+        Prefs { airport: None, approach: None, transition: None, aircraft: None, missed: false, maybe: false, hand: false, hour: 12.0, weather: "Clear".into(), minimums: Vec::new(), gates: true, profile: true }
     }
 }
 
@@ -69,6 +73,8 @@ impl Prefs {
             transition: s("transition"),
             aircraft: j["aircraft"].as_str().map(|s| s.chars().take(64).collect()),
             missed: j["missed"].as_bool().unwrap_or(d.missed),
+            maybe: j["maybe"].as_bool().unwrap_or(d.maybe),
+            hand: j["hand"].as_bool().unwrap_or(d.hand),
             hour: j["hour"].as_f64().filter(|h| (0.0..24.0).contains(h)).unwrap_or(d.hour),
             weather: j["weather"].as_str().and_then(|w| WEATHER.iter().find(|p| p.eq_ignore_ascii_case(w))).map_or(d.weather, |w| w.to_string()),
             minimums,
@@ -81,7 +87,7 @@ impl Prefs {
         let m: serde_json::Map<String, serde_json::Value> = self.minimums.iter().map(|(k, v)| (k.clone(), serde_json::json!(v))).collect();
         serde_json::json!({
             "airport": self.airport, "approach": self.approach, "transition": self.transition, "aircraft": self.aircraft,
-            "missed": self.missed, "hour": self.hour, "weather": self.weather, "minimums": m, "gates": self.gates, "profile": self.profile,
+            "missed": self.missed, "maybe": self.maybe, "hand": self.hand, "hour": self.hour, "weather": self.weather, "minimums": m, "gates": self.gates, "profile": self.profile,
         })
     }
 
@@ -98,6 +104,8 @@ impl Prefs {
         self.transition = s.transition.clone();
         self.aircraft = Some(aircraft.to_string());
         self.missed = s.ending == Ending::Missed;
+        self.maybe = s.surprise.is_some();
+        self.hand = s.mode == Mode::Hand;
         self.hour = s.hour.unwrap_or(self.hour);
         self.weather = weather.to_string();
         let k = min_key(&s.airport, &s.approach);
@@ -294,6 +302,8 @@ pub struct TrainerUi {
     pub strip: crate::approachview::Trail,
     /// the plate panel opens once there is an approach to show (`--trainer-overlays plate`)
     pub open_plate: bool,
+    /// every overlay hidden, the coach's card too: a clean picture for video (`--trainer-overlays bare`, step 6)
+    pub bare: bool,
 }
 
 /// The choices on the screen.
@@ -306,6 +316,9 @@ pub struct Picker {
     pub transition: Option<String>,
     pub aircraft: String,
     pub ending: Ending,
+    /// "maybe" chosen in place of an ending
+    pub maybe: bool,
+    pub mode: Mode,
     pub minimums: String,
     pub hour: f64,
     pub weather: &'static str,
@@ -318,7 +331,7 @@ pub struct Picker {
 
 impl Default for Picker {
     fn default() -> Self {
-        Picker { query: String::new(), airport: None, runway: None, approach: None, transition: None, aircraft: String::new(), ending: Ending::Land, minimums: String::new(), hour: 12.0, weather: "Clear", groups: None, preview: None, seeded: false }
+        Picker { query: String::new(), airport: None, runway: None, approach: None, transition: None, aircraft: String::new(), ending: Ending::Land, maybe: false, mode: Mode::Watch, minimums: String::new(), hour: 12.0, weather: "Clear", groups: None, preview: None, seeded: false }
     }
 }
 
@@ -387,13 +400,16 @@ impl Picker {
             airport: self.airport.clone()?,
             approach: self.approach.clone()?,
             transition: self.transition.clone(),
-            ending: self.ending,
+            ending: if self.maybe { Ending::Land } else { self.ending },
             minimums_ft,
             skip_secs: 0.0,
             hour: Some(self.hour),
             weather_given: true,
             brief: true,
             brief_page: 0,
+            mode: self.mode,
+            surprise: self.maybe.then(crate::approachhand::clock_seed),
+            student: None,
         })
     }
 }
@@ -588,6 +604,8 @@ impl Game {
         let prefs = ui.prefs.clone();
         ui.pick.aircraft = prefs.aircraft.clone().filter(|k| crate::aircraft::by_key(k).is_some()).unwrap_or_else(|| self.spec.keys.first().unwrap_or(&"c172").to_string());
         ui.pick.ending = if prefs.missed { Ending::Missed } else { Ending::Land };
+        ui.pick.maybe = prefs.maybe;
+        ui.pick.mode = if prefs.hand { Mode::Hand } else { Mode::Watch };
         ui.pick.hour = prefs.hour;
         ui.pick.weather = WEATHER.iter().find(|w| **w == prefs.weather).copied().unwrap_or("Clear");
         if db.find(&apt).is_some() {
@@ -767,10 +785,26 @@ impl Game {
         });
 
         // how it ends.
-        menu::heading(ui, tr("trainer.ending"));
-        let items = [(tr("trainer.end_land"), pk.ending == Ending::Land), (tr("trainer.end_missed"), pk.ending == Ending::Missed)];
+        // who flies.
+        menu::heading(ui, tr("trainer.who_flies"));
+        let items = [(tr("trainer.mode_watch"), pk.mode == Mode::Watch), (tr("trainer.mode_hand"), pk.mode == Mode::Hand)];
         if let Some(k) = menu::choice_grid(ui, 2, &items) {
-            pk.ending = [Ending::Land, Ending::Missed][k];
+            pk.mode = [Mode::Watch, Mode::Hand][k];
+        }
+        let note = if pk.mode == Mode::Hand { tr("trainer.mode_hand_note") } else { tr("trainer.mode_watch_note") };
+        ui.add(egui::Label::new(egui::RichText::new(note).font(menu::caption()).color(DIM)).wrap());
+
+        // how it ends: or the trainer decides, and does not say.
+        menu::heading(ui, tr("trainer.ending"));
+        let items = [(tr("trainer.end_land"), pk.ending == Ending::Land && !pk.maybe), (tr("trainer.end_missed"), pk.ending == Ending::Missed && !pk.maybe), (tr("trainer.end_maybe"), pk.maybe)];
+        if let Some(k) = menu::choice_grid(ui, 3, &items) {
+            pk.maybe = k == 2;
+            if k < 2 {
+                pk.ending = [Ending::Land, Ending::Missed][k];
+            }
+        }
+        if pk.maybe {
+            ui.add(egui::Label::new(egui::RichText::new(tr("trainer.end_maybe_note")).font(menu::caption()).color(DIM)).wrap());
         }
 
         // the minimums, from the plate.
@@ -931,6 +965,12 @@ mod tests {
         let s = p.setup().unwrap();
         assert_eq!((s.airport.as_str(), s.approach.as_str(), s.transition.as_deref(), s.minimums_ft, s.ending), ("KMRY", "R28LY", Some("SNS"), Some(455.0), Ending::Land));
         assert!(s.brief && s.weather_given && s.hour == Some(12.0) && s.skip_secs == 0.0);
+        assert!(s.mode == Mode::Watch && s.surprise.is_none() && s.student.is_none());
+        // flown by hand, "maybe": the trainer's seed, landing unless it decides otherwise.
+        (p.mode, p.maybe, p.ending) = (Mode::Hand, true, Ending::Missed);
+        let s = p.setup().unwrap();
+        assert!(s.mode == Mode::Hand && s.surprise.is_some() && s.ending == Ending::Land);
+        (p.mode, p.maybe, p.ending) = (Mode::Watch, false, Ending::Land);
         // a plan for the preview, with its facts.
         let plan = p.plan().unwrap().clone();
         assert_eq!(plan.title, "RNAV (GPS) Y RWY 28L");
@@ -962,7 +1002,7 @@ mod tests {
 
     #[test]
     fn prefs_round_trip() {
-        let mut p = Prefs { airport: Some("KSFO".into()), approach: Some("I28R".into()), transition: None, aircraft: Some("b747".into()), missed: true, hour: 18.5, weather: "Overcast".into(), minimums: vec![("KSFO I28R".into(), 213.0)], gates: false, profile: true };
+        let mut p = Prefs { airport: Some("KSFO".into()), approach: Some("I28R".into()), transition: None, aircraft: Some("b747".into()), missed: true, maybe: true, hand: true, hour: 18.5, weather: "Overcast".into(), minimums: vec![("KSFO I28R".into(), 213.0)], gates: false, profile: true };
         assert_eq!(Prefs::from_json(&p.to_json()), p);
         assert_eq!(Prefs::from_json(&serde_json::json!({})), Prefs::default());
         let odd = Prefs::from_json(&serde_json::json!({"hour": 99.0, "weather": "Tornado", "minimums": {"X": "high", "Y": 1e9}}));

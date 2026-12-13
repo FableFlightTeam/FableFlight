@@ -28,9 +28,18 @@
 //! ([`Event`]), for the coach, the profile strip and video chapters.
 //!
 //! Hands off: a firm stick input, any autopilot disconnect or a throttle
-//! key ends it ([`Stop`]) and the pilot has the aircraft.
+//! key ends it ([`Stop`]) and the pilot has the aircraft. From then on, or
+//! from the start when the pilot chose to fly it ([`Mode::Hand`]), it does not
+//! fly: it follows the pilot along the procedure all the same (the legs
+//! sequenced, the phases, the minimums, the go-around and the hold, from
+//! where the aircraft is), works out what the pilot should be flying (the
+//! track, altitude, speed, flaps and gear: [`Progress`]) and logs the same
+//! events, so the coach can prompt and the debrief can score
+//! (approachhand.rs, approachdebrief.rs).
 
 use crate::aircraft::Spec;
+use crate::approachdebrief::Recorder;
+use crate::approachhand::{Faults, Instructor, Order, Student, Surprise, Unstable};
 use crate::approachplan::{self, AltRule, ApproachPlan, Hold, HoldKind, Segment, Shape, Turn, VerticalGuidance, Window};
 use crate::autopilot::{self, Autopilot, Lat, Off, State, Vert};
 use crate::geo;
@@ -288,7 +297,7 @@ impl Schedule {
 // ---------------------------------------------------------------- what it reports
 
 /// How the flight ends.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Ending {
     /// To a full stop on the runway.
     Land,
@@ -296,7 +305,7 @@ pub enum Ending {
     Missed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MinimumsSource {
     /// The pilot's, from the plate.
     Entered,
@@ -304,7 +313,7 @@ pub enum MinimumsSource {
     TrainerDefault,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MinimumsKind {
     /// A decision altitude: on a glidepath, decided on the way down.
     Decision,
@@ -313,7 +322,7 @@ pub enum MinimumsKind {
 }
 
 /// The minimums flown to, feet MSL.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Minimums {
     pub ft: f64,
     pub kind: MinimumsKind,
@@ -321,7 +330,7 @@ pub struct Minimums {
 }
 
 /// What the flight is doing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub enum Phase {
     /// The transition, the initial and intermediate segments, up to the final approach fix.
     Inbound,
@@ -342,7 +351,7 @@ pub enum Phase {
 }
 
 /// How a hold was entered.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Entry {
     Direct,
     Teardrop,
@@ -350,12 +359,20 @@ pub enum Entry {
 }
 
 /// Where the go-around started.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GoAroundAt {
     Minimums,
     MissedApproachPoint,
     /// A landing the trainer does not fly (circling, or no runway to land on).
     NoLanding,
+    /// The surprise: the runway not in sight at the minimums (or the missed approach point).
+    NotInSight,
+    /// The surprise: the coach calls it on the final, above the minimums.
+    Instructor,
+    /// Not stabilized at a gate, the pilot flying (FSF ALAR Briefing Note 7.1).
+    Unstable,
+    /// The pilot went around on their own.
+    Pilot,
 }
 
 /// Why procedure flight stopped before its end.
@@ -397,6 +414,14 @@ pub enum Event {
     Touchdown { sink_fpm: f64, ias_kt: f64, from_threshold_m: f64, off_centreline_m: f64 },
     Stopped { from_threshold_m: f64 },
     HandedOver(Stop),
+    /// A stabilized approach gate, feet above the threshold, and what was not stabilized there.
+    Gate { height_ft: u32, ias_kt: f64, vs_fpm: f64, unstable: Vec<Unstable> },
+    /// The pilot flying: under the MDA before the missed approach point, or sinking well under the minimums after a go-around.
+    BelowMinimums { alt_ft: f64 },
+    /// The pilot flying: climbing after the go-around.
+    PositiveRate { alt_ft: f64 },
+    /// The pilot flying: the hold's entry as flown (none: not recognised), and the one the arrival called for.
+    HoldEntryFlown { fix: String, expected: Entry, flown: Option<Entry> },
 }
 
 /// An event and when it happened: seconds since the start.
@@ -427,6 +452,26 @@ pub struct Progress {
     pub path_ft: Option<f64>,
     pub minimums: Minimums,
     pub hold_circuits: u32,
+    /// The track the procedure wants now, degrees true, and a coded turn direction to keep to it.
+    pub want_trk: Option<f64>,
+    pub turn: Option<Turn>,
+    /// The flaps and gear the schedule wants here.
+    pub want_flaps: u8,
+    pub want_gear: bool,
+    /// The speed to be flying now (kt): the target, slowed to at about a knot a second.
+    pub speed_kt: f64,
+    /// The pilot flies; the trainer follows.
+    pub hand: bool,
+}
+
+/// Who flies a trainer flight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Mode {
+    /// The autopilot flies and the coach explains: the pilot may take over.
+    #[default]
+    Watch,
+    /// The pilot flies from the start; the trainer never touches the controls.
+    Hand,
 }
 
 // ---------------------------------------------------------------- the flat plane
@@ -594,6 +639,12 @@ struct HoldRun {
     stage: HoldStage,
     circuits: u32,
     name: String,
+    /// the pilot flying: when it began (the flight's s), where the aircraft went until
+    /// back over the fix, the last look along the inbound course, the entry done
+    since: f64,
+    trace: Vec<(DVec2, f64)>,
+    prev_a: Option<f64>,
+    entry_done: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -710,6 +761,21 @@ pub struct Flyer {
     stopped: bool,
     /// where it was at the last step (the flat frame, m)
     at: Option<DVec2>,
+    /// the pilot flies: it only follows
+    hand: bool,
+    /// the gates, the surprise, and what it calls when the pilot flies (approachhand.rs)
+    ins: Instructor,
+    /// the flight as flown, for the debrief (approachdebrief.rs)
+    rec: Recorder,
+    want_trk: Option<f64>,
+    want_flaps: u8,
+    want_gear: bool,
+    /// the surprise: the runway will not be in sight at the minimums
+    not_in_sight: bool,
+    /// where the active leg was taken up (for the distance off a course or direct leg)
+    leg_origin: DVec2,
+    /// the flaps and gear last seen, for the pilot's changes
+    cfg_seen: Option<(u8, bool)>,
 }
 
 /// Where and how a flight starts: some way before the first fix, on course to it.
@@ -793,7 +859,67 @@ impl Flyer {
             along_nm: 0.0,
             stopped: false,
             at: None,
+            hand: false,
+            ins: Instructor::default(),
+            rec: Recorder::default(),
+            want_trk: None,
+            want_flaps: 0,
+            want_gear: false,
+            not_in_sight: false,
+            leg_origin: start_xy,
+            cfg_seen: None,
         }
+    }
+
+    /// The pilot flies it from the start: the trainer only follows.
+    pub fn hand_flown(mut self) -> Flyer {
+        self.hand = true;
+        self
+    }
+
+    /// The surprise go-around, decided beforehand and kept from the pilot.
+    pub fn with_surprise(mut self, s: Option<Surprise>) -> Flyer {
+        self.ins.surprise = s;
+        self
+    }
+
+    /// Whether the pilot flies (from the start, or since taking over).
+    pub fn is_hand(&self) -> bool {
+        self.hand
+    }
+
+    /// The surprise, if there is one (for the debrief, once the flight is over).
+    pub fn surprise(&self) -> Option<Surprise> {
+        self.ins.surprise
+    }
+
+    /// The flight as recorded, for the debrief.
+    pub fn recorder(&self) -> &Recorder {
+        &self.rec
+    }
+
+    /// The pilot has the aircraft: from here it only follows. (The autopilot is the pilot's.)
+    pub fn take_over(&mut self, why: Stop) {
+        if !self.hand {
+            self.hand = true;
+            self.flare = false;
+            self.log(Event::HandedOver(why));
+        }
+    }
+
+    /// The pilot flies from here, with nothing logged: after a skip flown by the autopilot.
+    pub fn hand_from_here(&mut self) {
+        self.hand = true;
+        self.flare = false;
+    }
+
+    /// Engaged for the pilot to fly: nothing of the autopilot's touched, the flight started.
+    pub fn start_hand(&mut self, p: &Plane) {
+        self.hand = true;
+        let s = State::of(p);
+        self.log(Event::Started);
+        let pos = self.pos(p);
+        self.activate(0, &s, pos);
     }
 
     /// Where to start a plan's flight: on course to its first fix, `secs`
@@ -880,13 +1006,40 @@ impl Flyer {
             fix: leg.fix.clone(),
             to_fix_nm: to_fix,
             along_nm: self.along_nm,
-            cross_nm: self.follow.as_ref().map_or(0.0, |f| f.cross / NM),
+            cross_nm: self.cross_nm(),
             window: self.plan.window(self.along_nm),
             target_ft: self.target_ft,
             target_kt: self.target_kt,
             path_ft: self.path_ft,
             minimums: self.minimums,
             hold_circuits: self.hold.as_ref().map_or(0, |h| h.circuits),
+            want_trk: self.want_trk,
+            turn: self.commit,
+            want_flaps: self.want_flaps,
+            want_gear: self.want_gear,
+            speed_kt: self.spd_cmd,
+            hand: self.hand,
+        }
+    }
+
+    /// Across the active leg (right +), nm: the drawn path, the course or the
+    /// line direct to the fix from where the leg was taken up, the racetrack.
+    fn cross_nm(&self) -> f64 {
+        let Some(at) = self.at else { return 0.0 };
+        if let Some(f) = &self.follow {
+            return f.cross / NM;
+        }
+        match &self.tracks[self.leg].steer {
+            Steer::Course(c) => (at - self.leg_origin).perp_dot(dir(*c)) / NM,
+            Steer::Direct(fx) => {
+                let d = (*fx - self.leg_origin).normalize_or_zero();
+                (at - self.leg_origin).perp_dot(d) / NM
+            }
+            Steer::Hold(_) => match self.hold.as_ref().map(|h| &h.stage) {
+                Some(HoldStage::Loop(f)) if self.hold.as_ref().is_some_and(|h| h.entry_done || !self.hand) => f.cross / NM,
+                _ => 0.0,
+            },
+            _ => 0.0,
         }
     }
 
@@ -926,6 +1079,10 @@ impl Flyer {
     /// what to fly; `ground_h` is the ground's height under the aircraft (m),
     /// if known. Err: it has stopped, the pilot has the aircraft.
     pub fn step(&mut self, p: &mut Plane, ap: &mut Autopilot, nav: Option<&autopilot::Nav>, ground_h: Option<f64>, c: &mut Controls, dt: f64) -> Result<(), Stop> {
+        if self.hand {
+            self.monitor(p, ground_h, dt);
+            return Ok(());
+        }
         self.t += dt;
         if c.throttle != 0.0 || c.brake {
             return self.stop(ap, Stop::Pilot);
@@ -945,6 +1102,7 @@ impl Flyer {
                 self.touchdown(p, ap, &s, pos);
             }
             self.rollout(p, &s, pos, c, dt);
+            self.record(p);
             return Ok(());
         }
 
@@ -954,6 +1112,7 @@ impl Flyer {
         }
         let trk = self.steer(&s, pos, dt);
         ap.gps_trk = Some(trk);
+        self.want_trk = Some(self.desired(&s, pos));
 
         // ---- the phase, the minimums
         let faf = self.plan.final_app.faf;
@@ -972,16 +1131,7 @@ impl Flyer {
                 self.decide(ap, &s, alt_ft, GoAroundAt::Minimums);
             }
         }
-        if self.phase == Phase::GoAround && (alt_ft > self.ga_alt + 400.0 || alt_ft > self.missed_ft - 50.0) {
-            self.phase = Phase::Missed;
-        }
-        if matches!(self.phase, Phase::GoAround | Phase::Missed | Phase::Holding) && !self.missed_reached && alt_ft > self.missed_ft - 60.0 {
-            self.missed_reached = true;
-            self.log(Event::MissedAltitude { alt_ft });
-        }
-        if matches!(self.phase, Phase::Missed) && matches!(self.tracks[self.leg].ends, Ends::Never) && matches!(self.tracks[self.leg].steer, Steer::Hold(_)) {
-            self.phase = Phase::Holding;
-        }
+        self.after_go_around(alt_ft);
 
         // ---- APR
         if self.apr_ok && !self.apr_armed && matches!(self.phase, Phase::Inbound | Phase::Final) {
@@ -1013,7 +1163,25 @@ impl Flyer {
         // ---- vertical, speed and configuration
         self.vertical(p, ap, &s, pos, alt_ft, ground);
         let (want_flaps, want_gear) = self.speed_and_config(p, ap, &s, alt_ft, dt);
+        (self.want_flaps, self.want_gear) = (want_flaps, want_gear);
         self.configure(p, &s, want_flaps, want_gear);
+
+        // ---- the gates and the surprise (approachhand.rs)
+        for o in self.instruct(p) {
+            match o {
+                Order::Log(e) => self.log(e),
+                Order::NotInSight => {
+                    self.ending = Ending::Missed;
+                    self.not_in_sight = true;
+                }
+                Order::GoAround(at) => {
+                    if matches!(self.phase, Phase::Inbound | Phase::Final | Phase::Landing) && !self.flare {
+                        self.ending = Ending::Missed;
+                        self.go_around(ap, &s, alt_ft, at);
+                    }
+                }
+            }
+        }
 
         // ---- the autopilot flies
         match ap.step(&s, p, nav, (c.pitch, c.roll), dt) {
@@ -1038,19 +1206,259 @@ impl Flyer {
             c.throttle_set = Some(self.flare_power.1);
         }
         self.last_vs = s.vs;
+        self.record(p);
         Ok(())
     }
 
     fn stop(&mut self, ap: &mut Autopilot, why: Stop) -> Result<(), Stop> {
         ap.disengage();
         self.log(Event::HandedOver(why));
+        // (from here on it follows the pilot)
+        self.hand = true;
+        self.flare = false;
         Err(why)
+    }
+
+    /// After a go-around: the missed approach once climbing, its altitude, the hold.
+    fn after_go_around(&mut self, alt_ft: f64) {
+        if self.phase == Phase::GoAround && (alt_ft > self.ga_alt + 400.0 || alt_ft > self.missed_ft - 50.0) {
+            self.phase = Phase::Missed;
+        }
+        if matches!(self.phase, Phase::GoAround | Phase::Missed | Phase::Holding) && !self.missed_reached && alt_ft > self.missed_ft - 60.0 {
+            self.missed_reached = true;
+            self.log(Event::MissedAltitude { alt_ft });
+        }
+        if matches!(self.phase, Phase::Missed) && matches!(self.tracks[self.leg].ends, Ends::Never) && matches!(self.tracks[self.leg].steer, Steer::Hold(_)) {
+            self.phase = Phase::Holding;
+        }
+    }
+
+    /// Why a go-around is flown, the surprise's "not in sight" in place of the minimums or the missed approach point.
+    fn ga_reason(&self, at: GoAroundAt) -> GoAroundAt {
+        if self.not_in_sight && matches!(at, GoAroundAt::Minimums | GoAroundAt::MissedApproachPoint) {
+            GoAroundAt::NotInSight
+        } else {
+            at
+        }
+    }
+
+    /// The instructor's look at the flight (approachhand.rs).
+    fn instruct(&mut self, p: &Plane) -> Vec<Order> {
+        let prog = self.progress();
+        let ac = crate::approachcoach::aircraft_of(p);
+        self.ins.step(&crate::approachhand::Look { plan: &self.plan, schedule: &self.schedule, progress: &prog, ac, hand: self.hand })
+    }
+
+    /// Notes the flight for the debrief, twice a second.
+    fn record(&mut self, p: &Plane) {
+        if self.rec.due(self.t) {
+            let prog = self.progress();
+            let ac = crate::approachcoach::aircraft_of(p);
+            self.rec.note(self.t, &self.plan, &prog, &ac);
+        }
+    }
+
+    // ---------------------------------------------------------------- the pilot flying
+
+    /// One step with the pilot flying: where the flight is on the procedure, what
+    /// it should be doing, and what happened; nothing of the aircraft's touched.
+    fn monitor(&mut self, p: &Plane, ground_h: Option<f64>, dt: f64) {
+        self.t += dt;
+        let s = State::of(p);
+        let pos = self.pos(p);
+        self.at = Some(pos);
+        let alt_ft = s.alt / FT;
+        let thr_ft = self.plan.final_app.runway.as_ref().map_or(0.0, |r| r.elev_ft);
+        let ground = ground_h.unwrap_or(thr_ft * FT);
+        // the pilot's flaps and gear.
+        let cfg = (p.flap_set, p.gear_down);
+        if let Some((f, g)) = self.cfg_seen {
+            if f != cfg.0 {
+                self.log(Event::Flaps { notch: cfg.0, deg: p.spec.flaps.get(cfg.0 as usize).copied().unwrap_or(0.0) });
+            }
+            if g != cfg.1 && self.schedule.retractable_gear {
+                self.log(Event::Gear { down: cfg.1 });
+            }
+        }
+        self.cfg_seen = Some(cfg);
+        if p.on_ground {
+            if !matches!(self.phase, Phase::Rollout | Phase::Done) {
+                self.phase = Phase::Rollout;
+                self.td = Some(self.t);
+                let (along, cross) = self.on_strip(pos);
+                let sink = -self.last_vs.min(s.vs) * 196.85;
+                self.log(Event::Touchdown { sink_fpm: sink, ias_kt: s.ias / KT, from_threshold_m: along, off_centreline_m: cross });
+            }
+            let since = self.td.map_or(10.0, |t| self.t - t);
+            if self.phase == Phase::Rollout && s.gs < 0.5 && since > 3.0 {
+                self.phase = Phase::Done;
+                let along = self.on_strip(pos).0;
+                self.log(Event::Stopped { from_threshold_m: along });
+            }
+            self.last_vs = s.vs;
+            self.record(p);
+            return;
+        }
+        if self.phase != Phase::Landing {
+            self.sequence(p, &s, pos, alt_ft);
+        }
+        let _ = self.steer(&s, pos, dt);
+        self.want_trk = Some(self.desired(&s, pos));
+        let faf = self.plan.final_app.faf;
+        if self.phase == Phase::Inbound && faf.is_some_and(|f| self.leg > f) {
+            self.phase = Phase::Final;
+        }
+        let at_minimums = alt_ft <= self.minimums.ft + 5.0 || (self.minimums.kind == MinimumsKind::Descent && alt_ft <= self.minimums.ft + 60.0 && s.vs.abs() < 1.0);
+        if self.phase == Phase::Final && at_minimums && !self.minimums_called {
+            self.minimums_called = true;
+            self.log(Event::MinimumsReached { alt_ft, minimums: self.minimums });
+            if self.minimums.kind == MinimumsKind::Decision || self.ending == Ending::Land {
+                if self.ending == Ending::Land && self.can_land() {
+                    self.phase = Phase::Landing;
+                    self.log(Event::Visual);
+                } else {
+                    let at = if self.ending == Ending::Land { GoAroundAt::NoLanding } else { GoAroundAt::Minimums };
+                    self.call_go_around(alt_ft, at);
+                }
+            }
+        }
+        self.after_go_around(alt_ft);
+        self.hand_targets(p, &s, pos, alt_ft, ground);
+        let (kt, flaps, gear) = self.plan_config(p, &s, alt_ft);
+        (self.target_kt, self.want_flaps, self.want_gear) = (kt, flaps, gear);
+        let decel = if p.spec.is_jet() { 1.0 } else { 0.7 };
+        self.spd_cmd = if matches!(self.phase, Phase::Inbound | Phase::Final | Phase::Landing) && kt < self.spd_cmd { (self.spd_cmd - decel * dt).max(kt) } else { kt };
+        for o in self.instruct(p) {
+            match o {
+                Order::Log(e) => self.log(e),
+                Order::NotInSight => {
+                    self.ending = Ending::Missed;
+                    self.not_in_sight = true;
+                }
+                Order::GoAround(at) => {
+                    if matches!(self.phase, Phase::Inbound | Phase::Final | Phase::Landing) {
+                        self.ending = Ending::Missed;
+                        self.call_go_around(alt_ft, at);
+                    }
+                }
+            }
+        }
+        self.last_vs = s.vs;
+        self.record(p);
+    }
+
+    /// The pilot flying: the go-around is called (and the missed approach coached from here).
+    fn call_go_around(&mut self, alt_ft: f64, at: GoAroundAt) {
+        self.phase = Phase::GoAround;
+        self.ga_alt = alt_ft;
+        let at = self.ga_reason(at);
+        self.log(Event::GoAround { alt_ft, at });
+    }
+
+    /// The pilot flying: the altitude to fly to and the path, as the autopilot would be given them.
+    fn hand_targets(&mut self, p: &Plane, s: &State, pos: DVec2, alt_ft: f64, ground: f64) {
+        self.path_ft = None;
+        match self.phase {
+            Phase::GoAround | Phase::Missed | Phase::Holding => {
+                self.target_ft = self.missed_ft.max(self.ga_alt);
+                return;
+            }
+            Phase::Landing => {
+                if let Some(st) = self.strip {
+                    let angle = self.plan.final_app.glidepath.map_or(3.0, |g| g.angle_deg).clamp(2.5, 4.0);
+                    let to_aim = (st.thr + st.u * st.aim - pos).dot(st.u);
+                    self.path_ft = Some((ground + to_aim.max(0.0) * angle.to_radians().tan() + p.wheel_height()) / FT);
+                }
+                self.target_ft = ground / FT;
+                return;
+            }
+            _ => {}
+        }
+        let floor_min = (self.phase == Phase::Final).then_some(self.minimums.ft);
+        let mut target = match self.next_rule() {
+            Some((_, AltRule::AtOrBelow(x))) if alt_ft <= x => alt_ft,
+            Some((_, r)) => r.target(),
+            None => floor_min.unwrap_or(alt_ft),
+        };
+        if let Some((f, ..)) = self.held_floor {
+            target = target.max(f);
+        }
+        let on_final = self.plan.final_app.faf.is_some_and(|f| self.leg > f) && self.phase == Phase::Final;
+        if let (Some(g), true) = (self.plan.final_app.glidepath, on_final) {
+            let path = g.alt_at(self.along_nm);
+            self.path_ft = Some(path);
+            if !self.path_on && (alt_ft - path).abs() < 60.0 {
+                self.path_on = true;
+                self.log(Event::GlidepathIntercepted);
+            }
+        }
+        if let Some(m) = floor_min {
+            target = target.max(m);
+        }
+        let _ = s;
+        self.target_ft = target;
+    }
+
+    /// The pilot flying a hold: the entry and the circuits counted each time the aircraft
+    /// comes back over the fix on the inbound course; true once the hold is to be left.
+    fn hand_hold_step(&mut self, s: &State, pos: DVec2, alt_ft: f64, ends: Ends) -> bool {
+        let leg_alt = self.plan.legs[self.leg].alt.map(|a| a.rule.target());
+        let t = self.t;
+        let Some(h) = self.hold.as_mut() else { return true };
+        // the guidance's own stages, as the autopilot would fly them: out, then back.
+        if let HoldStage::Out { from, .. } = &h.stage {
+            if (pos - *from).length() >= h.l {
+                let teardrop = h.entry == Entry::Teardrop;
+                h.stage = if teardrop { HoldStage::Return(Follow::new(Line::new(vec![h.fix - h.u * (h.l + 4.0 * h.r), h.fix]), pos, 2)) } else { HoldStage::Back };
+                let right = (h.side > 0.0) == teardrop;
+                self.commit = Some(if right { Turn::Right } else { Turn::Left });
+            }
+        }
+        let Some(h) = self.hold.as_mut() else { return true };
+        let rel = pos - h.fix;
+        if !h.entry_done && t - h.since >= h.trace.len() as f64 {
+            h.trace.push((rel, s.trk));
+        }
+        let a = rel.dot(h.u);
+        let x = rel.perp_dot(h.u);
+        let crossed = h.prev_a.is_some_and(|pa| pa < 0.0 && a >= 0.0) && dir(s.trk).dot(h.u) > 0.5 && x.abs() < 1.5 * NM && t - h.since > 45.0;
+        h.prev_a = Some(a);
+        if !crossed {
+            return false;
+        }
+        // back over the fix: round the racetrack from here.
+        let line = h.loop_line();
+        h.stage = HoldStage::Loop(Follow { line, seg: 0, s: 0.0, cross: 0.0 });
+        let mut log = Vec::new();
+        if !h.entry_done {
+            h.entry_done = true;
+            let turn = if h.side > 0.0 { Turn::Right } else { Turn::Left };
+            let flown = crate::approachhand::classify_entry(&h.trace, bearing(h.u), turn);
+            log.push(Event::HoldEntryFlown { fix: h.name.clone(), expected: h.entry, flown });
+            if flown.unwrap_or(h.entry) == Entry::Direct {
+                h.circuits = 1;
+                log.push(Event::HoldCircuit { fix: h.name.clone(), n: 1 });
+            }
+        } else {
+            h.circuits += 1;
+            log.push(Event::HoldCircuit { fix: h.name.clone(), n: h.circuits });
+        }
+        self.commit = None;
+        for e in log {
+            self.log(e);
+        }
+        match ends {
+            Ends::HoldOnce => true,
+            Ends::Altitude(ft) => alt_ft >= ft - 50.0 || leg_alt.is_some_and(|a| alt_ft >= a - 50.0),
+            _ => false,
+        }
     }
 
     // ---------------------------------------------------------------- lateral
 
     fn activate(&mut self, k: usize, s: &State, pos: DVec2) {
         self.leg = k;
+        self.leg_origin = pos;
         self.commit = None;
         self.follow = None;
         self.hold = None;
@@ -1068,7 +1476,7 @@ impl Flyer {
                 let u = dir(h.inbound_true);
                 let entry = hold_entry(s.trk, h.inbound_true, h.turn);
                 let sd = side(h.turn);
-                let mut run = HoldRun { fix: self.flat.xy(h.pos), u, side: sd, l, r, entry, stage: HoldStage::Back, circuits: 0, name: h.fix.clone() };
+                let mut run = HoldRun { fix: self.flat.xy(h.pos), u, side: sd, l, r, entry, stage: HoldStage::Back, circuits: 0, name: h.fix.clone(), since: self.t, trace: Vec::new(), prev_a: None, entry_done: false };
                 run.stage = match entry {
                     Entry::Direct => {
                         let line = run.loop_line();
@@ -1183,6 +1591,7 @@ impl Flyer {
                     Some(at) => {
                         self.phase = Phase::GoAround;
                         self.ga_alt = alt_ft;
+                        let at = self.ga_reason(at);
                         self.log(Event::GoAround { alt_ft, at });
                     }
                 }
@@ -1229,6 +1638,7 @@ impl Flyer {
                 let ahead = to.dot(dir(s.trk));
                 to.length() < lead.max(v * 2.0) || (ahead < 0.0 && to.length() < 3.0 * NM)
             }
+            (Steer::Hold(_), ends) if self.hand => self.hand_hold_step(s, pos, alt_ft, ends),
             (Steer::Hold(_), ends) => self.hold_step(pos, alt_ft, ends),
             _ => false,
         }
@@ -1521,6 +1931,7 @@ impl Flyer {
     fn go_around(&mut self, ap: &mut Autopilot, s: &State, alt_ft: f64, at: GoAroundAt) {
         self.phase = Phase::GoAround;
         self.ga_alt = alt_ft;
+        let at = self.ga_reason(at);
         self.log(Event::GoAround { alt_ft, at });
         if matches!(ap.lat, Lat::Apr | Lat::Nav) {
             ap.set_lat(Lat::Gps, s);
@@ -1535,6 +1946,39 @@ impl Flyer {
 
     /// The speed to fly and the flaps and gear wanted, by where it is.
     fn speed_and_config(&mut self, p: &mut Plane, ap: &mut Autopilot, s: &State, alt_ft: f64, dt: f64) -> (u8, bool) {
+        let (kt, flaps, gear) = self.plan_config(p, s, alt_ft);
+        self.target_kt = kt;
+        // slowing down a knot a second (a light aircraft's 0.7), not all at once: the
+        // power stays on, the nose does not come up into the slow side of the curve.
+        let decel = if p.spec.is_jet() { 1.0 } else { 0.7 };
+        self.spd_cmd = if matches!(self.phase, Phase::Inbound | Phase::Final | Phase::Landing) && kt < self.spd_cmd { (self.spd_cmd - decel * dt).max(kt) } else { kt };
+        match self.phase {
+            Phase::GoAround => ap.at = false,
+            Phase::Landing if self.flare => ap.at = false,
+            _ => {
+                ap.at = true;
+                ap.spd = self.spd_cmd * KT;
+            }
+        }
+        // the speedbrake to slow a fast jet coming down.
+        let has_sb = p.spec.spoiler_cd > 0.0 && p.spec.chute.is_none() && p.spec.is_jet();
+        if has_sb {
+            let over = s.ias / KT - self.spd_cmd;
+            let want = matches!(self.phase, Phase::Inbound | Phase::Final) && over > 12.0 && s.vs < -1.0 && alt_ft > self.minimums.ft + 1000.0;
+            let out = p.speedbrake > 0.0;
+            if want && !out {
+                p.speedbrake = 0.5;
+                self.log(Event::Speedbrake { out: true });
+            } else if out && (!want && over < 4.0 || !matches!(self.phase, Phase::Inbound | Phase::Final) || alt_ft < self.minimums.ft + 1000.0) {
+                p.speedbrake = 0.0;
+                self.log(Event::Speedbrake { out: false });
+            }
+        }
+        (flaps, gear)
+    }
+
+    /// The speed to fly and the flaps and gear the schedule wants, by where the flight is.
+    fn plan_config(&self, p: &Plane, s: &State, alt_ft: f64) -> (f64, u8, bool) {
         let sc = &self.schedule;
         let thr_along = self.plan.final_app.threshold_along_nm;
         let faf = self.plan.final_app.faf;
@@ -1577,34 +2021,7 @@ impl Flyer {
         if p.flap_set < flaps {
             kt = kt.min(vfe_kt(p.spec, p.flap_set + 1) - 10.0);
         }
-        self.target_kt = kt;
-        // slowing down a knot a second (a light aircraft's 0.7), not all at once: the
-        // power stays on, the nose does not come up into the slow side of the curve.
-        let decel = if p.spec.is_jet() { 1.0 } else { 0.7 };
-        self.spd_cmd = if matches!(self.phase, Phase::Inbound | Phase::Final | Phase::Landing) && kt < self.spd_cmd { (self.spd_cmd - decel * dt).max(kt) } else { kt };
-        match self.phase {
-            Phase::GoAround => ap.at = false,
-            Phase::Landing if self.flare => ap.at = false,
-            _ => {
-                ap.at = true;
-                ap.spd = self.spd_cmd * KT;
-            }
-        }
-        // the speedbrake to slow a fast jet coming down.
-        let has_sb = p.spec.spoiler_cd > 0.0 && p.spec.chute.is_none() && p.spec.is_jet();
-        if has_sb {
-            let over = s.ias / KT - self.spd_cmd;
-            let want = matches!(self.phase, Phase::Inbound | Phase::Final) && over > 12.0 && s.vs < -1.0 && alt_ft > self.minimums.ft + 1000.0;
-            let out = p.speedbrake > 0.0;
-            if want && !out {
-                p.speedbrake = 0.5;
-                self.log(Event::Speedbrake { out: true });
-            } else if out && (!want && over < 4.0 || !matches!(self.phase, Phase::Inbound | Phase::Final) || alt_ft < self.minimums.ft + 1000.0) {
-                p.speedbrake = 0.0;
-                self.log(Event::Speedbrake { out: false });
-            }
-        }
-        (flaps, gear)
+        (kt, flaps, gear)
     }
 
     /// Flaps a notch at a time inside their speeds, and the gear.
@@ -1771,6 +2188,12 @@ pub struct Setup {
     pub brief: bool,
     /// The briefing page it opens on (`--pause-menu briefing:N`, for scripted shots).
     pub brief_page: usize,
+    /// Who flies: the autopilot (watch) or the pilot.
+    pub mode: Mode,
+    /// "Maybe": the trainer decides from this seed whether there is a go-around, and does not say.
+    pub surprise: Option<u64>,
+    /// The pilot flying: a scripted student in the pilot's seat (`--approach-student`, for pictures and checks).
+    pub student: Option<Faults>,
 }
 
 impl Setup {
@@ -1791,6 +2214,9 @@ impl Setup {
             weather_given: false,
             brief: true,
             brief_page: 0,
+            mode: Mode::Watch,
+            surprise: None,
+            student: None,
         })
     }
 }
@@ -1812,6 +2238,17 @@ pub struct Session {
     pub stopped_at: Option<f64>,
     /// The coach's words on their way from the voice.
     pub(crate) speech: Option<crate::approachcoach::Speaking>,
+    /// How it was started, to fly it again.
+    pub setup: Setup,
+    /// The scripted student flying it (`--approach-student`), if any.
+    pub student: Option<Student>,
+    /// The debrief, once the flight has ended; and whether it opens by itself then.
+    pub debrief: Option<crate::approachdebrief::Debrief>,
+    pub debrief_auto: bool,
+    /// The flight has ended (landed and stopped, the missed approach's hold flown round, or left): its debrief is final.
+    pub ended: bool,
+    /// the pilot flying: when the flyer next follows (s of physics)
+    follow_due: f64,
 }
 
 impl Flyer {
@@ -1863,18 +2300,40 @@ impl crate::Game {
             let t = r.game_threshold.unwrap_or(r.threshold);
             (t.0.to_radians(), t.1.to_radians())
         });
-        let mut flyer = Flyer::new(plan, schedule, setup.ending, setup.minimums_ft, &start);
+        let mins = minimums_for(&plan, setup.minimums_ft).ft;
+        let surprise = setup.surprise.map(|seed| Surprise::decide(seed, &plan, mins));
+        let mut flyer = Flyer::new(plan, schedule, setup.ending, setup.minimums_ft, &start).with_surprise(surprise);
         let ils = flyer.plan.game_ils();
         flyer.use_ils(ils.as_ref());
         if let Some(st) = ils {
             self.radios.tune_nav(st, self.plane.pos);
         }
-        flyer.engage(&mut self.ap, &self.plane);
-        let coach = crate::approachcoach::Coach::new(&flyer.plan, &flyer.schedule, flyer.minimums);
+        let hand = setup.mode == Mode::Hand;
+        // the pilot flying, a skip with no student: the autopilot flies the skip, then hands over quietly.
+        let ap_skip = hand && setup.student.is_none() && setup.skip_secs > 0.0;
+        if hand && !ap_skip {
+            self.ap.disengage();
+            flyer = flyer.hand_flown();
+            flyer.start_hand(&self.plane);
+        } else {
+            flyer.engage(&mut self.ap, &self.plane);
+        }
+        let mut coach = crate::approachcoach::Coach::new(&flyer.plan, &flyer.schedule, flyer.minimums);
+        if hand {
+            coach = coach.hand();
+        }
         let min_edit = flyer.minimums.ft;
-        self.trainer = Some(Session { flyer, active: true, thr, coach, brief_page: setup.brief_page, brief_pending: setup.brief, min_edit, stopped_at: None, speech: None });
+        let student = setup.student.filter(|_| hand).map(Student::new);
+        let debrief_auto = setup.brief;
+        self.trainer = Some(Session { flyer, active: true, thr, coach, brief_page: setup.brief_page, brief_pending: setup.brief, min_edit, stopped_at: None, speech: None, setup: setup.clone(), student, debrief: None, debrief_auto, ended: false, follow_due: 0.0 });
         if setup.skip_secs > 0.0 {
             self.approach_skip(setup.skip_secs);
+        }
+        if ap_skip {
+            self.ap.disengage();
+            if let Some(ses) = self.trainer.as_mut() {
+                ses.flyer.hand_from_here();
+            }
         }
         self.loading = Some(crate::Loading::new(self.real));
     }
@@ -1893,8 +2352,11 @@ impl crate::Game {
         while ses.flyer.time() - t0 < secs && !matches!(ses.flyer.phase(), Phase::Landing | Phase::Rollout | Phase::Done) {
             let mut c = Controls::default();
             let nav = self.radios.nav.as_ref().map(|st| autopilot::Nav { st, reading: crate::nav::nav_reading(st, self.radios.obs, self.plane.pos), obs: self.radios.obs });
+            if let Some(st) = ses.student.as_mut().filter(|_| ses.flyer.is_hand()) {
+                let prog = ses.flyer.progress();
+                st.step(&prog, &ses.flyer.schedule, &mut self.plane, &mut self.ap, nav.as_ref(), &mut c, dt);
+            }
             if ses.flyer.step(&mut self.plane, &mut self.ap, nav.as_ref(), Some(elev), &mut c, dt).is_err() {
-                ses.active = false;
                 break;
             }
             if self.plane.step(dt, &c, &flat).is_some() {
@@ -1928,9 +2390,31 @@ impl crate::Game {
         at(la, lo)
     }
 
-    /// Whether the trainer is flying the aircraft.
+    /// Whether the trainer (or its scripted student) is flying the aircraft.
     pub(crate) fn trainer_flying(&self) -> bool {
-        self.trainer.as_ref().is_some_and(|s| s.active)
+        self.trainer.as_ref().is_some_and(|s| s.active && (!s.flyer.is_hand() || s.student.is_some()))
+    }
+
+    /// Whether the trainer follows the pilot flying.
+    pub(crate) fn trainer_following(&self) -> bool {
+        self.trainer.as_ref().is_some_and(|s| s.active && s.flyer.is_hand() && s.student.is_none())
+    }
+
+    /// The pilot flying: the trainer follows, every 60th of a second of the physics' `h` steps.
+    pub(crate) fn approach_follow(&mut self, h: f64) {
+        const DT: f64 = 1.0 / 60.0;
+        let Some(mut ses) = self.trainer.take() else { return };
+        ses.follow_due -= h;
+        if ses.follow_due <= 0.0 && ses.active {
+            ses.follow_due += DT;
+            let ground = self.approach_ground(&ses);
+            let mut c = Controls::default();
+            let _ = ses.flyer.step(&mut self.plane, &mut self.ap, None, ground, &mut c, DT);
+            if ses.flyer.phase() == Phase::Done {
+                ses.active = false;
+            }
+        }
+        self.trainer = Some(ses);
     }
 
     /// One step of the trainer's flying (in place of the autopilot's own).
@@ -1943,10 +2427,15 @@ impl crate::Game {
         let ground = self.approach_ground(&ses);
         let r = {
             let nav = self.radios.nav.as_ref().map(|st| autopilot::Nav { st, reading: crate::nav::nav_reading(st, self.radios.obs, self.plane.pos), obs: self.radios.obs });
+            if let Some(st) = ses.student.as_mut().filter(|_| ses.flyer.is_hand()) {
+                let prog = ses.flyer.progress();
+                st.step(&prog, &ses.flyer.schedule, &mut self.plane, &mut self.ap, nav.as_ref(), c, dt);
+            }
             ses.flyer.step(&mut self.plane, &mut self.ap, nav.as_ref(), ground, c, dt)
         };
         let phase = ses.flyer.phase();
-        if r.is_err() || phase == Phase::Done {
+        // (handed over: it carries on, following the pilot)
+        if phase == Phase::Done {
             ses.active = false;
         }
         self.trainer = Some(ses);
@@ -1959,11 +2448,12 @@ impl crate::Game {
         }
     }
 
-    /// The pilot has taken the aircraft (the autopilot disconnected, a mode changed): the trainer stops flying.
+    /// The pilot has taken the aircraft (the autopilot disconnected, a mode changed):
+    /// the trainer stops flying, and from here follows and coaches the pilot flying.
     pub(crate) fn approach_handover(&mut self) {
         let Some(ses) = self.trainer.as_mut().filter(|s| s.active) else { return };
-        ses.active = false;
-        ses.flyer.log(Event::HandedOver(Stop::Pilot));
+        ses.student = None;
+        ses.flyer.take_over(Stop::Pilot);
     }
 }
 
@@ -2027,7 +2517,13 @@ pub(crate) mod tests {
     }
 
     /// A flight, with a look at it every tenth of a second (for the coach).
-    pub(crate) fn fly_with(c: Case, secs: f64, mut each: impl FnMut(&Flyer, &Plane)) -> Run {
+    pub(crate) fn fly_with(c: Case, secs: f64, each: impl FnMut(&Flyer, &Plane)) -> Run {
+        fly_as(c, secs, None, None, each)
+    }
+
+    /// A flight flown by the autopilot, or (`student`) by the scripted student with
+    /// the trainer following; with the "maybe" surprise, if any.
+    pub(crate) fn fly_as(c: Case, secs: f64, student: Option<Faults>, surprise: Option<u64>, mut each: impl FnMut(&Flyer, &Plane)) -> Run {
         let spec = crate::aircraft::by_key(c.key).unwrap();
         let probe = Plane::spawn(spec, 0.6, -2.1, 1000.0, 0.0, spec.approach.0 * 1.6);
         let sched = Schedule::for_aircraft(&probe);
@@ -2042,18 +2538,30 @@ pub(crate) mod tests {
         }
         let elev = plan.final_app.runway.as_ref().map_or(0.0, |r| r.elev_ft) * FT;
         let name = format!("{} {}{} {}", c.apt, c.app, c.trans.map(|t| format!(" ({t})")).unwrap_or_default(), spec.name);
-        let mut fl = Flyer::new(plan, sched, c.ending, c.minimums, &start);
+        let mins = minimums_for(&plan, c.minimums).ft;
+        let surprise = surprise.map(|seed| Surprise::decide(seed, &plan, mins));
+        let mut fl = Flyer::new(plan, sched, c.ending, c.minimums, &start).with_surprise(surprise);
         let ils: Option<Station> = fl.plan.game_ils();
         fl.use_ils(ils.as_ref());
         let w = flat(elev);
         let mut ap = Autopilot::default();
-        fl.engage(&mut ap, &p);
+        let mut student = student.map(Student::new);
+        if student.is_some() {
+            fl = fl.hand_flown();
+            fl.start_hand(&p);
+        } else {
+            fl.engage(&mut ap, &p);
+        }
         let dt = 1.0 / 120.0;
         let mut samples = Vec::new();
         let mut done_t = None;
         for k in 0..(secs / dt) as usize {
             let mut ctl = Controls::default();
             let nav = ils.as_ref().map(|st| autopilot::Nav { st, reading: nav_reading(st, st.course, p.pos), obs: st.course });
+            if let Some(st) = student.as_mut() {
+                let prog = fl.progress();
+                st.step(&prog, &fl.schedule, &mut p, &mut ap, nav.as_ref(), &mut ctl, dt);
+            }
             if let Err(e) = fl.step(&mut p, &mut ap, nav.as_ref(), Some(elev), &mut ctl, dt) {
                 panic!("{name}: stopped ({e:?}) at {:.0} s in {:?}, leg {}", fl.t, fl.phase, fl.leg);
             }
@@ -2079,10 +2587,9 @@ pub(crate) mod tests {
                 let (la, lo, _) = geo::pos_to_lla(p.pos);
                 samples.push(Sample { t: fl.t, phase: fl.phase, leg: fl.leg, pos: (la.to_degrees(), lo.to_degrees()), alt_ft: s.alt / FT, along: fl.along_nm, ias_kt: s.ias / KT, trk: s.trk, ground: p.on_ground, looping: fl.hold.as_ref().is_some_and(|h| matches!(h.stage, HoldStage::Loop(_))) });
             }
-            let finished = match c.ending {
-                Ending::Land => fl.phase == Phase::Done,
-                Ending::Missed => fl.phase == Phase::Holding && fl.hold.as_ref().is_some_and(|h| h.circuits >= 2),
-            };
+            // landed and stopped, or round the missed approach's hold (twice, the autopilot; once, the student)
+            let rounds = if fl.hand { 1 } else { 2 };
+            let finished = fl.phase == Phase::Done || fl.phase == Phase::Holding && fl.hold.as_ref().is_some_and(|h| h.circuits >= rounds);
             if finished && done_t.is_none() {
                 done_t = Some(fl.t);
             }

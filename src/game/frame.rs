@@ -223,6 +223,7 @@ impl Game {
             self.career_step(dt);
             self.coach_frame();
             self.trainer_trail();
+            self.trainer_end_check();
             let (la, lo, _) = geo::pos_to_lla(self.plane.pos);
             self.ai.step(dt, (la.to_degrees(), lo.to_degrees()), &mut self.live);
             if !self.crashed {
@@ -377,8 +378,13 @@ impl Game {
             let (mut cs, mut ap_due) = (c, 0.0f64);
             // (the approach trainer flies this way at any rate: a slow frame does not make it a slow pilot)
             let stepped_ap = rate > 1.0 || self.trainer_flying();
+            // (the pilot flying a trainer flight: it follows along, the same way)
+            let following = self.trainer_following();
             while self.acc >= h && steps < max_substeps {
                 self.acc -= h;
+                if following {
+                    self.approach_follow(h);
+                }
                 let mut imp = if stepped_ap {
                     ap_due -= h;
                     if ap_due <= 0.0 {

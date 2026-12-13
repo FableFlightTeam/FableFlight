@@ -153,6 +153,12 @@ pub(crate) struct Args {
     trainer_skip: f64,
     /// `--pause-menu briefing:N`: the briefing page it opens on.
     trainer_brief_page: usize,
+    /// --hand: the pilot flies; --surprise SEED: "maybe", decided from the seed; --approach-student FAULTS: a scripted pilot
+    trainer_hand: bool,
+    trainer_surprise: Option<u64>,
+    trainer_student: Option<crate::approachhand::Faults>,
+    /// --trainer-overlays bare: no overlay at all, the coach's card included (for video)
+    pub(crate) trainer_bare: bool,
     /// the approach trainer's start screen on an approach found from words (`--pick-approach QUERY[,RUNWAY[,TRANSITION]]`)
     pub(crate) pick_approach: Option<(String, Option<String>, Option<String>)>,
     /// the trainer's overlays for this run (`--trainer-overlays gates,profile,plate` or `none`): (gates, profile, plate)
@@ -295,7 +301,7 @@ pub(crate) struct Args {
     pub(crate) mcp_port: u16,
 }
 
-pub(crate) const CLI_USAGE: &str = "fablegame [--version] [--menu | --no-menu] [--menu-screen main|fly|aircraft|settings] [--menu-view LAT,LON,ALT_M] [--hangar mine|download[:FOLDER]] [--place \"city or address\"] [--lat D --lon D] [--alt M | --agl M] [--heading DEG] [--speed KT] [--time HOURS] [--time-rate X] [--day 0..364] [--clouds 0..1] [--storms 0..1] [--alto 0..1] [--wind KT,FROM_DEG] [--haze 0.2..40] [--rain 0..1] [--rain-at KM,BEARING] [--wet 0..1] [--birds off|low|medium|high] [--balloons off|low|medium|high] [--balloons-at KM,BEARING[,N[,AGL_M]]] [--balloon-view YAW,PITCH,DIST,HEIGHT] [--turbines off|low|medium|high] [--boats off|low|medium|high] [--boat-view KIND,YAW,PITCH,DIST] [--trains off|low|medium|high] [--train-view KIND,YAW,PITCH,DIST] [--bird-view KIND,YAW,PITCH,DIST] [--airlife off|low|medium|high] [--airlife-view KIND,YAW,PITCH,DIST] [--ramp off|low|medium|high] [--ramp-view KIND,YAW,PITCH,DIST] [--heli-view KIND,YAW,PITCH,DIST] [--details off|low|medium|high] [--detail-view KIND,YAW,PITCH,DIST] [--power-lines off|low|medium|high] [--power-data DIR_OR_URL] [--flock gull|crow|starling|buzzard|goose,KM[,BEARING[,AGL_M]]] [--snow auto|off|always] [--weather [clear|fair|hazy|overcast|windy|storm]] [--storm-at KM,BEARING[,RADIUS_KM][,shower|thunder|severe|supercell]] [--squall-at KM,BEARING[,LENGTH_KM]] [--strike cg|ic,KM,BEARING@SECONDS] [--flight-menu SECONDS] [--pause-menu flight|places|radio|weather|game|settings[:SECTION]|controls|failures|logbook|briefing[:PAGE][@SECONDS]] [--settings general|graphics|sound|camera|vr|controls|map] [--airport CODE [--runway 28L] [--approach | --stand]] [--route \"KSFO OAK 37.9,-122.1 KSMF\"] [--simbrief USER_OR_ID] [--challenge first|crosswind|night|mountain|rain|short|jumbo|paro] [--fly-approach AIRPORT,APPROACH[,TRANSITION] [--missed] [--minimums FT] [--approach-skip SECS]] [--pick-approach QUERY[,RUNWAY[,TRANSITION]]] [--trainer-overlays gates,profile,plate|all|none] [--aircraft KEY] [--max-zoom 8..19] [--cockpit | --tail-view | --vr] [--fov DEG] [--windowed | --fullscreen] [--width PX --height PX] [--no-vsync] [--no-taa] [--graphics very-low|low|medium|high|ultra] [--storm-quality low|medium|high|ultra] [--contrails | --no-contrails] [--gusts | --no-gusts] [--dynamic FPS] [--render-scale 0.35..2] [--upscaler bilinear|fsr1|fsr3|fsr4] [--fsr4-install] [--atc-install] [--framegen-install] [--full-map] [--no-scenery] [--headless] [--minimap plan|satellite] [--minimap-up north|heading] [--fps-log] [--bench SECONDS] [--mute] [--lang CODE] [--fuel 0..1] [--cold] [--arcade] [--mcp | --no-mcp] [--mcp-port PORT] [--offline] [--imagery URL_TEMPLATE] [--google | --no-google] [--photoreal | --no-photoreal] [--photo-detail low|medium|high|ultra] [--no-pave] [--google-key KEY] [--hold SECONDS] [--livery N] [--still] [--boost-at SECONDS] [--stage-at SECONDS] [--engines GROUP] [--ship] [--damage ...]";
+pub(crate) const CLI_USAGE: &str = "fablegame [--version] [--menu | --no-menu] [--menu-screen main|fly|aircraft|settings] [--menu-view LAT,LON,ALT_M] [--hangar mine|download[:FOLDER]] [--place \"city or address\"] [--lat D --lon D] [--alt M | --agl M] [--heading DEG] [--speed KT] [--time HOURS] [--time-rate X] [--day 0..364] [--clouds 0..1] [--storms 0..1] [--alto 0..1] [--wind KT,FROM_DEG] [--haze 0.2..40] [--rain 0..1] [--rain-at KM,BEARING] [--wet 0..1] [--birds off|low|medium|high] [--balloons off|low|medium|high] [--balloons-at KM,BEARING[,N[,AGL_M]]] [--balloon-view YAW,PITCH,DIST,HEIGHT] [--turbines off|low|medium|high] [--boats off|low|medium|high] [--boat-view KIND,YAW,PITCH,DIST] [--trains off|low|medium|high] [--train-view KIND,YAW,PITCH,DIST] [--bird-view KIND,YAW,PITCH,DIST] [--airlife off|low|medium|high] [--airlife-view KIND,YAW,PITCH,DIST] [--ramp off|low|medium|high] [--ramp-view KIND,YAW,PITCH,DIST] [--heli-view KIND,YAW,PITCH,DIST] [--details off|low|medium|high] [--detail-view KIND,YAW,PITCH,DIST] [--power-lines off|low|medium|high] [--power-data DIR_OR_URL] [--flock gull|crow|starling|buzzard|goose,KM[,BEARING[,AGL_M]]] [--snow auto|off|always] [--weather [clear|fair|hazy|overcast|windy|storm]] [--storm-at KM,BEARING[,RADIUS_KM][,shower|thunder|severe|supercell]] [--squall-at KM,BEARING[,LENGTH_KM]] [--strike cg|ic,KM,BEARING@SECONDS] [--flight-menu SECONDS] [--pause-menu flight|places|radio|weather|game|settings[:SECTION]|controls|failures|logbook|briefing[:PAGE]|debrief[@SECONDS]] [--settings general|graphics|sound|camera|vr|controls|map] [--airport CODE [--runway 28L] [--approach | --stand]] [--route \"KSFO OAK 37.9,-122.1 KSMF\"] [--simbrief USER_OR_ID] [--challenge first|crosswind|night|mountain|rain|short|jumbo|paro] [--fly-approach AIRPORT,APPROACH[,TRANSITION] [--missed | --surprise SEED] [--hand] [--approach-student clean|low,drift,fast] [--minimums FT] [--approach-skip SECS]] [--pick-approach QUERY[,RUNWAY[,TRANSITION]]] [--trainer-overlays gates,profile,plate|all|none|bare] [--aircraft KEY] [--max-zoom 8..19] [--cockpit | --tail-view | --vr] [--fov DEG] [--windowed | --fullscreen] [--width PX --height PX] [--no-vsync] [--no-taa] [--graphics very-low|low|medium|high|ultra] [--storm-quality low|medium|high|ultra] [--contrails | --no-contrails] [--gusts | --no-gusts] [--dynamic FPS] [--render-scale 0.35..2] [--upscaler bilinear|fsr1|fsr3|fsr4] [--fsr4-install] [--atc-install] [--framegen-install] [--full-map] [--no-scenery] [--headless] [--minimap plan|satellite] [--minimap-up north|heading] [--fps-log] [--bench SECONDS] [--mute] [--lang CODE] [--fuel 0..1] [--cold] [--arcade] [--mcp | --no-mcp] [--mcp-port PORT] [--offline] [--imagery URL_TEMPLATE] [--google | --no-google] [--photoreal | --no-photoreal] [--photo-detail low|medium|high|ultra] [--no-pave] [--google-key KEY] [--hold SECONDS] [--livery N] [--still] [--boost-at SECONDS] [--stage-at SECONDS] [--engines GROUP] [--ship] [--damage ...]";
 
 pub(crate) fn parse_args() -> Args {
     let v: Vec<String> = std::env::args().skip(1).collect();
@@ -363,6 +369,10 @@ pub(crate) fn parse_args_from(v: &[String]) -> Result<Args, String> {
         trainer_minimums: None,
         trainer_skip: 0.0,
         trainer_brief_page: 0,
+        trainer_hand: false,
+        trainer_surprise: None,
+        trainer_student: None,
+        trainer_bare: false,
         pick_approach: None,
         trainer_overlays: None,
         live_weather: false,
@@ -732,6 +742,15 @@ pub(crate) fn parse_args_from(v: &[String]) -> Result<Args, String> {
             }
             "--minimums" => a.trainer_minimums = Some(req_num(flag, i)?),
             "--approach-skip" => a.trainer_skip = req_num(flag, i)?.max(0.0),
+            "--hand" => {
+                a.trainer_hand = true;
+                used = 1;
+            }
+            "--surprise" => {
+                let v = req(flag, i)?;
+                a.trainer_surprise = Some(v.parse::<u64>().map_err(|_| format!("{flag}: expected a whole number (the seed), got '{v}'"))?);
+            }
+            "--approach-student" => a.trainer_student = Some(crate::approachhand::Faults::parse(req(flag, i)?)?),
             "--pick-approach" => {
                 let v = req(flag, i)?;
                 let mut p = v.split(',').map(|x| x.trim().to_string());
@@ -747,8 +766,9 @@ pub(crate) fn parse_args_from(v: &[String]) -> Result<Args, String> {
                         "profile" => o.1 = true,
                         "plate" => o.2 = true,
                         "all" => o = (true, true, true),
+                        "bare" => a.trainer_bare = true,
                         "none" | "" => {}
-                        _ => return Err(format!("{flag}: expected gates, profile, plate, all or none, got '{w}'")),
+                        _ => return Err(format!("{flag}: expected gates, profile, plate, all, none or bare, got '{w}'")),
                     }
                 }
                 a.trainer_overlays = Some(o);
@@ -1118,8 +1138,14 @@ pub(crate) fn parse_args_from(v: &[String]) -> Result<Args, String> {
         s.minimums_ft = a.trainer_minimums;
         s.skip_secs = a.trainer_skip;
         s.brief_page = a.trainer_brief_page;
-    } else if a.trainer_missed || a.trainer_minimums.is_some() || a.trainer_skip > 0.0 {
-        return Err("--missed, --minimums and --approach-skip go with --fly-approach".into());
+        if a.trainer_surprise.is_some() && a.trainer_missed {
+            return Err("--surprise and --missed: one or the other (--surprise lets the trainer decide)".into());
+        }
+        s.surprise = a.trainer_surprise;
+        s.mode = if a.trainer_hand || a.trainer_student.is_some() { crate::approachfly::Mode::Hand } else { crate::approachfly::Mode::Watch };
+        s.student = a.trainer_student;
+    } else if a.trainer_missed || a.trainer_minimums.is_some() || a.trainer_skip > 0.0 || a.trainer_hand || a.trainer_surprise.is_some() || a.trainer_student.is_some() {
+        return Err("--missed, --minimums, --approach-skip, --hand, --surprise and --approach-student go with --fly-approach".into());
     }
     Ok(a)
 }
@@ -1196,6 +1222,19 @@ mod cli_tests {
         assert_eq!(parse_args_from(&s(&["--trainer-overlays", "none"])).unwrap().trainer_overlays, Some((false, false, false)));
         assert_eq!(parse_args_from(&s(&["--pick-approach", "KMRY,R28LY,SNS"])).unwrap().pick_approach.unwrap().2.as_deref(), Some("SNS"));
         assert!(parse_args_from(&s(&["--trainer-overlays", "hud"])).is_err());
+        assert!(parse_args_from(&s(&["--trainer-overlays", "bare"])).unwrap().trainer_bare);
+        // flown by hand, "maybe" from a seed, a scripted student; the debrief page.
+        use crate::approachfly::Mode;
+        let f = parse_args_from(&s(&["--fly-approach", "KSFO,I28R", "--hand", "--surprise", "42"])).unwrap().fly_approach.unwrap();
+        assert_eq!((f.mode, f.surprise, f.ending, f.student), (Mode::Hand, Some(42), Ending::Land, None));
+        assert_eq!(parse_args_from(&s(&["--fly-approach", "KSFO,I28R"])).unwrap().fly_approach.unwrap().mode, Mode::Watch);
+        let f = parse_args_from(&s(&["--fly-approach", "KSFO,I28R", "--missed", "--approach-student", "low,fast"])).unwrap().fly_approach.unwrap();
+        assert!(f.mode == Mode::Hand && f.student.is_some_and(|x| x.low.is_some() && x.fast_final_kt > 0.0));
+        assert!(parse_args_from(&s(&["--fly-approach", "KSFO,I28R", "--missed", "--surprise", "1"])).is_err());
+        assert!(parse_args_from(&s(&["--surprise", "1"])).is_err());
+        assert!(parse_args_from(&s(&["--fly-approach", "KSFO,I28R", "--surprise", "x"])).is_err());
+        assert!(parse_args_from(&s(&["--fly-approach", "KSFO,I28R", "--approach-student", "sleepy"])).is_err());
+        assert_eq!(parse_args_from(&s(&["--fly-approach", "KSFO,I28R", "--pause-menu", "debrief@40"])).unwrap().pause_menu.map(|p| (p.0, p.2)), Some((menu::Page::Debrief, 40.0)));
         assert!(parse_args_from(&s(&["--pick-approach", ",28R"])).is_err());
     }
 
