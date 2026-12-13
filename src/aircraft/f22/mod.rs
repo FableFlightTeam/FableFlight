@@ -29,7 +29,7 @@ use std::collections::HashMap;
 
 mod hotas;
 mod pit;
-mod seat;
+pub(crate) mod seat;
 
 const KT: f64 = 1.0 / 1.94384;
 

@@ -137,6 +137,9 @@ pub const ACTIONS: &[Action] = &[
     act("carb_heat", KeyCode::F7),
     act("pitot_heat", KeyCode::F8),
     act("anti_ice", KeyCode::Home),
+    act("panel_lights", KeyCode::F10),
+    act("dome_light", KeyCode::End),
+    act("show_controls", KeyCode::Delete),
     act("ap", KeyCode::F5),
     act("ap_hdg", KeyCode::Digit7),
     act("ap_nav", KeyCode::Digit8),
@@ -165,7 +168,7 @@ pub const ACTIONS: &[Action] = &[
     act("taa", KeyCode::F2),
     act("screenshot", KeyCode::F12),
     act("trainer_guides", KeyCode::F9),
-    act("plate", KeyCode::F10),
+    act("plate", KeyCode::Comma),
     Action { id: "pause_menu", key: KeyCode::Escape, keyboard: false },
     Action { id: "flight_panel", key: KeyCode::Tab, keyboard: false },
 ];

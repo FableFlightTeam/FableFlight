@@ -270,6 +270,10 @@ impl Game {
             self.plane.air = air;
             self.plane.auto_trim = self.auto_trim;
             self.plane.wind = self.wx.at(self.plane.pos, agl, self.time) + self.plane.pos.normalize() * air.draft + air.gust;
+            // The blast wind, the fireball's updraft and the afterwinds (nuke.rs).
+            if !self.nukes.is_empty() {
+                self.plane.wind += self.nukes.wind_at(self.plane.pos, self.time);
+            }
             // The ground under it: rain (above the freezing level it falls as
             // snow, which lies rather than wets) and lying snow, for the tyres.
             if gh.is_some() && agl < 300.0 {
@@ -410,9 +414,53 @@ impl Game {
                     }
                 }
                 let powered = self.plane.sys.powered();
+                // A bomber's bays: full in arcade mode, where its weapons work, else empty.
+                if self.weapons.has_bombs() && self.weapons.stocked != Some(self.arcade) {
+                    self.weapons.stock_bays(self.arcade);
+                }
+                if self.drop_at.is_some_and(|t| self.time >= t) {
+                    self.drop_at = None;
+                    if self.weapons.has_bombs() {
+                        self.arcade = true;
+                        self.weapons.stock_bays(true);
+                        self.plane.canopy_open = true;
+                        self.plane.canopy = 1.0;
+                        self.weapons.armed = true;
+                        self.weapons.request_fire();
+                    }
+                }
+                if self.bomb_cam_at.is_some_and(|t| self.time >= t) && !self.weapons.bombs.is_empty() {
+                    self.bomb_cam_at = None;
+                    if self.bomb_cam.is_none() {
+                        self.toggle_bomb_cam();
+                    }
+                }
+                if !self.nuke_at.is_empty() {
+                    let mut i = 0;
+                    while i < self.nuke_at.len() {
+                        if self.time >= self.nuke_at[i].0 {
+                            let (_, km, brg_deg) = self.nuke_at.remove(i);
+                            let (e, n, _) = geo::enu(self.plane.pos);
+                            let brg = brg_deg.to_radians();
+                            let horiz = e * brg.sin() + n * brg.cos();
+                            let at_p = self.plane.pos + horiz * (km * 1000.0);
+                            let (la, lo, _) = geo::pos_to_lla(at_p);
+                            let (gh, water) = self.world.ground(la, lo).map_or((0.0, true), |g| (g.h, g.water));
+                            let ground = geo::lla_to_pos(la, lo, gh);
+                            let burst = geo::lla_to_pos(la, lo, gh + 160.0);
+                            self.trigger_nuke(burst, ground, water, 1200.0, &mut femit);
+                        } else {
+                            i += 1;
+                        }
+                    }
+                }
                 for ev in self.weapons.step(h, &self.plane, &weapon_targets, &self.world, powered) {
                     self.weapon_event(ev, &mut femit);
                 }
+                // A bomber's launchers turn the model, its bombs weigh on it.
+                self.plane.launcher = self.weapons.launcher_angles();
+                self.plane.master_arm = self.weapons.armed;
+                (self.plane.stores, self.plane.stores_at) = self.weapons.stores();
                 self.gauges.update(h, &self.plane, self.time);
                 steps += 1;
                 scrape_n += self.plane.sparks.len();
@@ -857,6 +905,10 @@ impl Game {
         let (w, h) = (size.width.max(1) as f32, size.height.max(1) as f32);
         // the size the scene is drawn at (graphics settings: render resolution)
         let (rw, rh) = { let (a, b) = self.r.render_size(); (a as f32, b as f32) };
+        // The nuclear shock's rumble shakes the view for a few seconds after it passes.
+        if self.nukes.shake > 0.01 && !in_menu {
+            self.plane.dmg.vibe = self.plane.dmg.vibe.max(self.nukes.shake);
+        }
         let mut fov = 60f32.to_radians();
         let (mut cam, mut dir, mut upv);
         let mut xr_base: Option<vr::XrViewBase> = None;
@@ -899,7 +951,7 @@ impl Game {
             }
             self.menu_time_seen = (self.menu.hour, self.doy);
             self.cam_pos = cam;
-        } else if self.crashed {
+        } else if self.crashed && self.bomb_cam.is_none() {
             let cr = self.crash.as_ref().unwrap();
             // After an impact up the side of a building, the wreck ends up in the street below.
             // While the fire burns up at the hole (6 s, see `Crash::set_lift`),
@@ -1154,6 +1206,10 @@ impl Game {
             if let Some((c, d, u)) = self.ramp_view_target() {
                 (cam, dir, upv) = (c, d, u);
             }
+            // (C while a bomb falls: following it down, then watching it go off.)
+            if let Some((c, d, u)) = self.bomb_camera(dt_real) {
+                (cam, dir, upv) = (c, d, u);
+            }
             self.cam_pos = cam;
             self.cam_look = self.plane.pos;
         }
@@ -1342,6 +1398,46 @@ impl Game {
         let v4 = |v: DVec3, w: f64| [v.x as f32, v.y as f32, v.z as f32, w as f32];
         let cam_right = dir.cross(upv).normalize();
         let cam_up = cam_right.cross(dir);
+        if !in_menu && !self.nukes.is_empty() {
+            let out = self.nukes.step(dt, self.plane.pos, cam, dir, |p, agl| self.wx.steady(p, agl));
+            let live = !self.crashed && self.replay.is_none();
+            // The heat, while the pulse lasts: scorched paint at a few
+            // cal/cm², a burning airframe past ~40, and in the fireball or
+            // past ~75 the structure fails (nuke.rs HEAT_STAGES).
+            for h in out.plane_heat {
+                if live {
+                    self.plane.thermal_flash(h.stage, h.engulfed);
+                    log::info!("nuclear heat on the aircraft: {:.0} cal/cm2, stage {}{}", h.cal, h.stage, if h.engulfed { " (in the fireball)" } else { "" });
+                }
+            }
+            // The shock front: the jump in pressure hits the airframe now (the
+            // wind behind it is flown through, Nukes::wind_at).
+            for h in out.plane_shock {
+                if live {
+                    let sev = (h.severity as f64).min(2.5);
+                    let r_kick = DVec3::new(self.rng.range(-0.16, 0.16) as f64, self.rng.range(-0.10, 0.10) as f64, self.rng.range(-0.24, 0.24) as f64);
+                    self.plane.omega += r_kick * sev;
+                    self.plane.blast_wave(h.psi);
+                    self.plane.dmg.vibe = self.plane.dmg.vibe.max((h.severity * 1.9).min(3.0));
+                    log::info!("nuclear blast wave at the aircraft: {:.1} km, {:.2} psi", h.dist / 1000.0, h.psi);
+                    if h.psi >= 5.0 {
+                        self.flash.push(("AIRFRAME DESTROYED BY BLAST WAVE".into(), self.real));
+                    } else if h.psi >= 1.0 {
+                        self.flash.push((format!("BLAST WAVE  {:.1} psi", h.psi), self.real));
+                    }
+                }
+            }
+            for h in out.cam_shock {
+                if let Some(a) = &self.audio {
+                    a.event(audio::Event::Nuke { dist: h.dist as f32, yield_kt: h.yield_kt, pan: (-h.dir).dot(cam_right) as f32 });
+                    if h.severity > 0.35 {
+                        a.event(audio::Event::Bump((h.severity * 1.4).min(3.0)));
+                    }
+                }
+                self.nukes.shake = self.nukes.shake.max((h.severity * 1.6).min(3.0));
+            }
+        }
+        let exposure = exposure * self.nukes.exposure_mul();
         // Thunder from the lightning just set off, panned to where it struck.
         for th in self.lightning.thunder.drain(..) {
             if let Some(a) = &self.audio {
@@ -1351,11 +1447,21 @@ impl Game {
         // Shadow cascades: three nested boxes around the aircraft, each snapped
         // to its own texel grid so shadows do not shimmer as it moves.
         let shadow_on = mu > 0.04 && !in_menu && self.gfx_eff.shadows != graphics::Level::Off;
+        // The aircraft's own shadow is kept while the sun gives any light (from
+        // up high it still shines below the horizon), and from the seat even
+        // with shadows off: without it the sun shines through the cockpit's walls.
+        let seat_view = self.cam_mode == 1 && !in_menu && !self.crashed && !no_aircraft();
+        let own_shadow = mu > -0.12 && !in_menu && !self.crashed && (self.gfx_eff.shadows != graphics::Level::Off || seat_view);
+        // From the seat the cockpit takes a shadow map of its own, in the
+        // top-right quarter of the aircraft's layer (render.rs PIT_SLOT).
+        let pit_on = own_shadow && seat_view;
         let sres = self.r.shadow_res() as f32;
-        // (the aircraft's layer may use only part of it: Renderer::plane_shadow_res)
-        let pres = self.r.plane_shadow_res() as f32;
+        // (the aircraft's layer may use only part of it: Renderer::plane_shadow_res,
+        // half of its side when the cockpit's map shares it)
+        let pres = if pit_on { sres * 0.5 } else { self.r.plane_shadow_res() as f32 };
         const CASC: [f32; 3] = [260.0, 1500.0, 8500.0];
-        let mut casc_vp = [[[0f32; 4]; 4]; render::CASCADES + 4];
+        let mut casc_vp = [[[0f32; 4]; 4]; render::CASCADES + 5];
+        let mut pit = [0.0f32; 4];
         {
             let right = { let r = DVec3::Z.cross(sun); if r.length_squared() < 1e-6 { DVec3::X } else { r.normalize() } };
             let upl = sun.cross(right);
@@ -1373,6 +1479,25 @@ impl Game {
             let (pr, pb) = (self.plane.shadow_r(), PSHADOW_BACK * self.plane.shadow_r() / PSHADOW_R);
             let lview = look_to(centre + sun.as_vec3() * pb, -sun.as_vec3(), upl.as_vec3());
             casc_vp[3] = (ortho(-pr, pr, -pr, pr, 0.0, PSHADOW_DEPTH) * lview).to_cols_array_2d();
+            if pit_on {
+                // The cockpit's: a box round the cabin about the pilot's eye
+                // (an airliner's flight deck reaching further back), deep
+                // enough sunwards for the whole airframe to cast into it.
+                let big = self.spec.span > 30.0;
+                let r = if big { 3.6 } else { 1.8 };
+                let e = self.spec.eye;
+                let c = glam::Vec3::new(0.0, e.y - 0.1, e.z + r * 0.3);
+                let centre = (self.plane.model_pos() - cam).as_vec3() + self.plane.rot.as_quat() * c;
+                let back = self.plane.shadow_r() * 2.2;
+                let texel = 2.0 * r / pres;
+                let snap = |v: f32| (v / texel).floor() * texel - v;
+                let (rt, ut) = (right.as_vec3(), upl.as_vec3());
+                let centre = centre + rt * snap(centre.dot(rt)) + ut * snap(centre.dot(ut));
+                let lview = look_to(centre + sun.as_vec3() * back, -sun.as_vec3(), ut);
+                let depth = back + r * 2.0;
+                casc_vp[render::PIT_SLOT] = (ortho(-r, r, -r, r, 0.0, depth) * lview).to_cols_array_2d();
+                pit = [texel, 0.0015 / depth, 0.5, 1.0];
+            }
         }
         // The two outer cascades take turns: the one skipped keeps last
         // frame's map, its matrix moved by how far the camera has moved since.
@@ -1423,7 +1548,7 @@ impl Game {
             vol_e: [0.0; 4],
             vol_n: [0.0; 4],
             pshadow_vp: casc_vp[3],
-            pshadow: [self.plane.shadow_r() * 2.0 / pres, 0.0012 / PSHADOW_DEPTH, pres / sres, if shadow_on && !self.crashed { 1.0 } else { 0.0 }],
+            pshadow: [self.plane.shadow_r() * 2.0 / pres, 0.0012 / PSHADOW_DEPTH, pres / sres, if own_shadow { 1.0 } else { 0.0 }],
             taa: [jitter.x * 0.5, -jitter.y * 0.5, if self.gfx.taa { 1.0 } else { 0.0 }, 0.0],
             plane_inv: [[0.0; 4]; 4],
             plane_prev: [[0.0; 4]; 4],
@@ -1497,7 +1622,14 @@ impl Game {
             mist: [[0; 4]; morning::MIST_V4],
             ctr: [[0.0; 4]; 2 * contrails::MAX_SHADOWS],
             ctr_n: [0.0; 4],
+            pit_vp: casc_vp[render::PIT_SLOT],
+            pit,
+            nuke: [[0.0; 4]; nuke::G_ROWS * nuke::MAX_NUKES],
+            nuke_n: [0.0; 4],
         };
+        if !in_menu && !self.nukes.is_empty() {
+            g.nuke_n[0] = self.nukes.globals(cam, self.wx.cloud_off, &mut g.nuke) as f32;
+        }
         if self.gfx.contrails && !in_menu {
             // (Last frame's trails: they are stepped further on, with the world.)
             g.ctr_n[0] = self.contrails.shadow_globals(cam, &mut g.ctr) as f32;
@@ -1602,6 +1734,28 @@ impl Game {
                 }
             }
         }
+        if !in_menu && !self.nukes.is_empty() {
+            // Ground-zero thermal scorch on land, and huge expanding white-water churn on water.
+            let mut si = g.scorch.iter().position(|s| s[3] <= 0.0).unwrap_or(8);
+            let mut fi = (0..8).find(|&i| g.foam[2 * i][3] <= 0.0).unwrap_or(8);
+            for n in &self.nukes.active {
+                if !n.water && si < 8 {
+                    let sr = n.scorch_radius();
+                    if sr > 1.0 {
+                        g.scorch[si] = v4(n.ground - cam, sr as f64);
+                        si += 1;
+                    }
+                } else if n.water && fi < 8 {
+                    let fr = (n.skirt_radius() * 1.15).min(3_200.0);
+                    let k = (1.0 - (n.age as f32 / 140.0).clamp(0.0, 1.0)) * n.life_fade();
+                    if fr > 1.0 && k > 0.01 {
+                        g.foam[2 * fi] = v4(n.ground - cam, fr);
+                        g.foam[2 * fi + 1] = [k, n.age as f32, n.seed, 0.0];
+                        fi += 1;
+                    }
+                }
+            }
+        }
         let params = self.instruments(agl);
         let mut own_lights = Vec::new();
         if !self.crashed && !in_menu {
@@ -1646,6 +1800,7 @@ impl Game {
             // occluders first so hidden pixels are never shaded, the cockpit from the seat, the skin from outside.
             let seat = self.cam_mode == 1;
             let n = self.model.pieces.len();
+            let (cabin, dome, panel) = self.cabin_lights();
             let order: Vec<usize> = (0..n).filter(|&i| self.piece_inner[i] == seat).chain((0..n).filter(|&i| self.piece_inner[i] != seat)).collect();
             for (i, p) in order.into_iter().map(|i| (i, &self.model.pieces[i])) {
                 if (far_out && self.piece_inner[i]) || no_aircraft() {
@@ -1694,6 +1849,9 @@ impl Game {
                         airframe::G_RWING => bend[1],
                         _ => 0.0,
                     },
+                    cabin,
+                    dome,
+                    panel,
                     ..DrawObj::DEFAULT
                 });
             }
@@ -1734,6 +1892,43 @@ impl Game {
                 objs.push(DrawObj { mesh: self.piece_mesh[pi], model, tint: [0.0; 4], glow: [0.0, kind, 0.0, 0.0], params, cast: 0, ..DrawObj::DEFAULT });
             }
             self.own_lights(&base, &pose, params[5], &mut g, &mut own_lights);
+        }
+        // Bombs falling (still, after the bomber is gone): each its piece
+        // from the bay, and its parachute once that is out.
+        if !in_menu && !self.weapons.bombs.is_empty() {
+            let kind = self.spec.id as f32;
+            if self.chute_mesh.is_none() && self.weapons.bombs.iter().any(|b| b.chute.is_some()) {
+                let m = aircraft::b2::chute_mesh();
+                self.chute_mesh = Some(self.r.add_mesh(&m.v, &m.i));
+            }
+            for b in &self.weapons.bombs {
+                let pi = self.weapons.slots[b.slot].piece;
+                let local = self.weapons.slots[b.slot].rest;
+                let model = Mat4::from_rotation_translation(b.rot.as_quat(), (b.pos - cam).as_vec3()) * Mat4::from_translation((-local).as_vec3());
+                objs.push(DrawObj { mesh: self.piece_mesh[pi], model, tint: [0.0; 4], glow: [0.0, kind, 0.0, 0.0], params, cast: 0, ..DrawObj::DEFAULT });
+                if let (Some(t0), Some(mesh)) = (b.chute, self.chute_mesh) {
+                    // The lines run out behind it, then the canopy fills and
+                    // breathes, swinging a little as it hangs.
+                    let t = b.age - t0;
+                    let run = (t / (weapons::CHUTE_STRETCH + 0.15)).clamp(0.0, 1.0);
+                    let fill = b.chute_fill();
+                    let breathe = 1.0 + 0.035 * fill * (5.3 * t + b.slot as f64).sin();
+                    let rad = (0.07 + 0.93 * fill) * breathe;
+                    let len = 0.12 + 0.88 * run * run * (3.0 - 2.0 * run);
+                    let trail = if b.vel.length() > 1.0 { -b.vel.normalize() } else { b.pos.normalize() };
+                    let sway = (b.rot * DVec3::X) * (0.04 * (0.83 * b.age).sin()) + (b.rot * DVec3::Y) * (0.04 * (0.61 * b.age + 1.0).cos());
+                    let axis = (trail + sway * fill).normalize();
+                    let tail = b.pos + b.rot * DVec3::new(0.0, 0.0, 1.8);
+                    let model = Mat4::from_scale_rotation_translation(Vec3::new(rad as f32, rad as f32, len as f32), DQuat::from_rotation_arc(DVec3::Z, axis).as_quat(), (tail - cam).as_vec3());
+                    objs.push(DrawObj { mesh, model, tint: [0.0; 4], glow: [0.0, kind, 0.0, 0.0], params, cast: 0, ..DrawObj::DEFAULT });
+                }
+            }
+        }
+        if !in_menu && !self.nukes.is_empty() {
+            if let Some((lp, lc)) = self.nukes.world_light(cam, day) {
+                g.light_pos = lp;
+                g.light_col = lc;
+            }
         }
         if !in_menu {
             self.sheds.draw(cam, params, &mut objs);
@@ -2004,7 +2199,8 @@ impl Game {
         };
         let rain_drops = if in_menu || (self.cam_rain < 0.002 && self.cam_blow < 0.01) { 0 } else { render::RAIN_DROPS };
         crate::gputime::cpu("shore+fields+misc");
-        self.r.render(Frame { rain_drops, bolts, contrails: &self.contrail_draw, smoke: &self.smoke_draw, wake: if in_menu { None } else { self.boats.wake.frame() }, g, tiles, tess, details, photo, skins, skin_slots, fields, lights: air_lights, objs, insts, scenery, people, wires, fall, near, casc_vp, casc_skip, shore: sf.step, shore_c, shore_tiles, psim, sim_steps: dt > 0.0, fluid, ocean: self.world.water_in_view().then(|| self.world.ocean.uniform()), egui: Some(ui), shot, cover, glow: glow_px, snow: snow_px, snow_tracks: snow_tr_uploads, xr_base, vr_orbs, vr_overlay, vr_globe, vr_vignette });
+        let nuke_u = if in_menu { nuke::NukeUniform::default() } else { self.nukes.uniform(cam) };
+        self.r.render(Frame { rain_drops, bolts, contrails: &self.contrail_draw, smoke: &self.smoke_draw, nuke: nuke_u, wake: if in_menu { None } else { self.boats.wake.frame() }, g, tiles, tess, details, photo, skins, skin_slots, fields, lights: air_lights, objs, insts, scenery, people, wires, fall, near, casc_vp, casc_skip, shore: sf.step, shore_c, shore_tiles, psim, sim_steps: dt > 0.0, fluid, ocean: self.world.water_in_view().then(|| self.world.ocean.uniform()), egui: Some(ui), shot, cover, glow: glow_px, snow: snow_px, snow_tracks: snow_tr_uploads, xr_base, vr_orbs, vr_overlay, vr_globe, vr_vignette });
         self.finish_mcp_shots();
         if (had_shots && std::env::args().any(|a| a == "--shot") && self.record.is_none()) || rec_done {
             self.quit_why = "shots or recording done";

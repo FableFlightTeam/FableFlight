@@ -372,6 +372,8 @@ pub fn cruise_for(spec: &crate::aircraft::Spec, dep: (f64, f64), arr: (f64, f64)
         "a320" => 39_000.0,
         "b747" => 37_000.0,
         "f22" | "f4" | "fa18" => 40_000.0,
+        // (B-2A: 50,000 ft ceiling, USAF fact sheet; cruising lower when heavy)
+        "b2" => 41_000.0,
         _ if spec.is_jet() => 37_000.0,
         _ => 9_500.0,
     };

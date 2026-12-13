@@ -27,6 +27,14 @@ struct GOut { @location(0) c: vec4f, @location(1) n: vec4f, @location(2) amb: f3
   // coordinate is (very nearly) a linear function of position.
   let auv = vec2f(dot(pos, T.ax.xyz) + T.ax.w, dot(pos, T.ay.xyz) + T.ay.w);
   var clip = G.view_proj * vec4f(P, 1.0);
+  if (G.nuke_n.x > 0.5) {
+    let kind = u32(col.a * 255.0 / 50.0 + 0.5);
+    // Test batch-uniform T.offset.xyz + polygon-uniform (sty.w, kind, sty.x) so
+    // all 3 vertices of every triangle always agree — zero stretched triangles!
+    if (nuke_building_gone(T.offset.xyz, f32(sty.w), kind, f32(sty.x) / 255.0)) {
+      clip = vec4f(2.0, 2.0, 2.0, 1.0);
+    }
+  }
   // Detail beyond the distance its level is drawn to is dropped here, before
   // it costs fill (and far stand-ins short of theirs). The margin keeps every
   // corner of a triangle that is cut this way past the end of its dissolve.
@@ -51,7 +59,9 @@ const FAR1 = 1300.0;
   // Under the 3D tiles' mesh, which casts instead (decided for the whole
   // batch, so no triangle is cut in two).
   if (G.photo.z > 0.0 && photo_fade(T.offset.xyz) < 0.5) { return vec4f(2.0, 2.0, 2.0, 1.0); }
-  return CS.vp * vec4f(pos + T.offset.xyz, 1.0);
+  let P = pos + T.offset.xyz;
+  if (G.nuke_n.x > 0.5 && nuke_building_gone(T.offset.xyz, 10.0, 0u, 0.0)) { return vec4f(2.0, 2.0, 2.0, 1.0); }
+  return CS.vp * vec4f(P, 1.0);
 }
 
 // ---------------------------------------------------------------- roofs
@@ -300,7 +310,10 @@ fn shade_building(in: VOut) -> GOut {
   let dUy = dpdy(in.uv);
   let dist = length(in.P);
   let l = light_at(in.P);
-  let night = night_at(l.upn);
+  let nk_on = G.nuke_n.x > 0.5;
+  let nk_l = select(1.0, nuke_lights(in.P), nk_on);
+  let nk_dmg = select(vec3f(0.0), nuke_building_damage(in.P), nk_on);
+  let night = night_at(l.upn) * nk_l;
   var albedo: vec3f;
   var extra = vec3f(0.0);
   var Nout = N;
@@ -312,11 +325,11 @@ fn shade_building(in: VOut) -> GOut {
     Tw = select(G.east.xyz, Tw / max(length(Tw), 1e-4), length(Tw) > 1e-3);
     if (dot(dPx, Tw) * dUx.x + dot(dPy, Tw) * dUy.x < 0.0) { Tw = -Tw; }
     sh = shadow_at(in.P, N);
-    let fs = facade_shade(in.P, V, N, Tw, in.uv, fw, base, in.sty.y & 15u, seed, wealth, f32(in.sty.w), false, l, sh);
+    let fs = facade_shade(in.P, V, N, Tw, in.uv, fw, base, in.sty.y & 15u, seed, wealth, f32(in.sty.w), nk_dmg.y > 0.5, l, sh);
     albedo = fs.albedo;
     extra = fs.extra;
     Nout = fs.N;
-    mirror = fs.mirror;
+    mirror = fs.mirror * (1.0 - nk_dmg.y);
   } else if (kind == 1u || kind == 2u) {
     let img = textureSample(t_atlas, s_aniso, in.auv).rgb;
     var ro: RoofOut;
@@ -356,7 +369,8 @@ fn shade_building(in: VOut) -> GOut {
     albedo = ro.albedo * (1.0 - 0.75 * ro.metal);
     // Snow on the roof (snow.rs), sliding off the steep ones; it hides the
     // covering's glint and reflections.
-    let ks = snow_top(in.P, normalize(in.N), 0.55, 0.8);
+    var ks = snow_top(in.P, normalize(in.N), 0.55, 0.8);
+    if (nk_on) { ks *= nuke_snow_melt(in.P); }
     albedo = mix(albedo, SNOW_ALBEDO, ks);
     extra *= 1.0 - ks;
     // Hoar frost on a cold morning (morning.rs), lasting on the shady pitch.
@@ -441,6 +455,12 @@ fn shade_building(in: VOut) -> GOut {
       // Balcony: concrete slab, and a railing with glass or bars.
       albedo = base * (0.8 + 0.2 * n);
     }
+  }
+  if (nk_on && (nk_dmg.x > 0.005 || nk_dmg.z > 0.005)) {
+    let char_col = mix(vec3f(0.08, 0.072, 0.066), vec3f(0.018, 0.016, 0.015), nk_dmg.x);
+    albedo = mix(albedo, char_col * (0.65 + 0.85 * luma(albedo)), nk_dmg.x * 0.90);
+    extra *= 1.0 - nk_dmg.x * 0.85;
+    extra += vec3f(1.0, 0.34, 0.06) * nk_dmg.z;
   }
   if (sh < 0.0) { sh = shadow_at(in.P, N); }
   let c = shade_lit(in.P, N, albedo, l, sh) + extra;
