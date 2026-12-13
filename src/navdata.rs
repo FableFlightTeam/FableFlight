@@ -605,6 +605,18 @@ mod tests {
         assert!(hnl.iter().all(|n| !n.ends_with('W')), "{hnl:?}");
     }
 
+    /// The FAA's procedures outside the lower 48 are in the bundle (the CIFP's CAN, PAC, LAM and
+    /// SPA areas): Anchorage, Honolulu, San Juan, Guam and Pago Pago have their published ILS.
+    #[test]
+    fn procedures_beyond_the_lower_48() {
+        let db = Db::get();
+        for (apt, app) in [("PANC", "I15"), ("PHNL", "I04RY"), ("TJSJ", "I10"), ("PGUM", "I06L"), ("NSTU", "I05")] {
+            assert!(db.approach(apt, app).is_some(), "{apt} {app}: {:?}", db.names(apt, 'F'));
+            assert!(!db.names(apt, 'F').iter().any(|n| is_generated(n)), "{apt}");
+            assert!(db.runway_end(apt, &approach_runway(app)).is_some(), "{apt} {app}");
+        }
+    }
+
     /// assets/testdata/cifp_fixture.txt is a cut of the cycle 2612 FAACIFP18 (three approaches,
     /// a sid and the records they reference); cifp_fixture.tsv is what mkcifp.py makes of it.
     const FIXTURE: &str = include_str!("../assets/testdata/cifp_fixture.tsv");

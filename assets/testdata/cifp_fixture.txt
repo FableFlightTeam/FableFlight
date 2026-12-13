@@ -3,6 +3,7 @@ HDR02                                 FEDERAL AVIATION ADMINISTRATION
 HDR03                                 AERONAUTICAL INFORMATION SERVICES                                                             
 HDR04                                 CODED INSTRUMENT FLIGHT PROCEDURES VOLUME 2612  EFFECTIVE 26 NOV 2026                         
 HDR05                                 REPORT DATA ERRORS TO FAA                 TEL 800 638 8972                                    
+SPACEAENRT   LIBBO P 0    W     N36000000W121500000                       E0124     NAR           LIBBO                    203952605
 SUSAP KCCRK2ACCR     0     050YHN37592276W122032485E013000026         1800018000C    MNAR    BUCHANAN FLD                  459412014
 SUSAP KCCRK2FS19R  ACOLLI 010COLLIK2EA0E       IF                                             18000                 0 DS   460012202
 SUSAP KCCRK2FS19R  ACOLLI 020CCR  K2D 0V       TF                                 + 04000                           0 DS   460022202
