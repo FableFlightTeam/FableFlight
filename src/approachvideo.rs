@@ -1526,7 +1526,11 @@ impl crate::Game {
             }
         }
         if sum.error.is_none() && !sum.ok {
-            sum.error = Some(NO_FFMPEG.into());
+            // (no MP4, but the makings of one: where they are, said with the reason)
+            sum.error = Some(match &sum.path {
+                Some(p) => format!("{NO_FFMPEG} The frames, sound and subtitles are kept in {}, with make-video.txt giving the command that joins them.", p.display()),
+                None => NO_FFMPEG.into(),
+            });
         }
         sum.missing = v.missing;
         println!("{}", serde_json::to_string(&sum).unwrap_or_else(|_| "{}".into()));
