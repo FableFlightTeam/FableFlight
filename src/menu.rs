@@ -959,6 +959,8 @@ pub const CONTROLS: &[(&str, &[(&str, &str)])] = &[
         ("`", "hide / show the minimap"),
         ("J", "full-size map: drag to move, wheel to zoom"),
         ("F12", "screenshot"),
+        ("F9", "approach trainer: fix gates and profile on / off"),
+        ("F10", "approach trainer: the plate"),
         ("F11 / Alt+Enter", "full screen / window"),
     ]),
     ("WORLD", &[

@@ -222,6 +222,7 @@ impl Game {
             self.mission_step(dt);
             self.career_step(dt);
             self.coach_frame();
+            self.trainer_trail();
             let (la, lo, _) = geo::pos_to_lla(self.plane.pos);
             self.ai.step(dt, (la.to_degrees(), lo.to_degrees()), &mut self.live);
             if !self.crashed {

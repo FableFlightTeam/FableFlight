@@ -1052,6 +1052,8 @@ impl Game {
                 self.status_until = self.real + 3.0;
             }
             KeyCode::KeyJ => self.minimap.toggle_full(),
+            KeyCode::F9 if self.trainer.is_some() => self.trainer_guides_toggle(),
+            KeyCode::F10 if self.trainer.is_some() => self.plate_toggle(),
             KeyCode::Insert => {
                 self.plane.pair_off[1] = [false; 2];
                 let m = &mut self.plane.sys.elec.master;
