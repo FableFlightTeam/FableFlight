@@ -40,6 +40,7 @@ struct GOut { @location(0) c: vec4f, @location(1) n: vec4f, @location(2) amb: f3
     let s = G.scorch[i];
     if (s.w > 0.0) { albedo = mix(albedo, vec3f(0.012), smoothstep(1.0, 0.3, length(in.P - s.xyz) / s.w) * 0.9); }
   }
+  if (G.nuke_n.x > 0.5) { albedo = nuke_terrain_albedo(in.P, albedo); }
   // Dirt tracks and footpaths are not cleared: they disappear under the snow
   // like the ground around them (snow.rs; the terrain's own noise is left
   // out, so their edges stay a little softer than the fields' patches).
@@ -47,6 +48,7 @@ struct GOut { @location(0) c: vec4f, @location(1) n: vec4f, @location(2) amb: f3
   var snowy = 0.0;
   if ((rclass == 7u || rclass == 8u) && snow_on()) {
     snowy = snow_at(in.P, N, N, 0.0);
+    if (G.nuke_n.x > 0.5) { snowy *= nuke_snow_melt(in.P); }
     let ks_orig = snowy;
     var sc = SNOW_ALBEDO;
     if (snowy > 0.005) {
@@ -70,7 +72,10 @@ struct GOut { @location(0) c: vec4f, @location(1) n: vec4f, @location(2) amb: f3
   // Pools of light under the street lamps.
   var lamps = vec3f(0.0);
   let night = night_at(l.upn);
-  if (night > 0.0) { lamps = albedo * LAMP_COL * lamp_pool(in.q.x, in.q.y, in.q.z, in.kind) * night * 0.09 * G.sun_dir.w; }
+  if (night > 0.0) {
+    let nk_l = select(1.0, nuke_lights(in.P), G.nuke_n.x > 0.5);
+    lamps = albedo * LAMP_COL * lamp_pool(in.q.x, in.q.y, in.q.z, in.kind) * night * 0.09 * G.sun_dir.w * nk_l;
+  }
   return GOut(vec4f(shade(in.P, N, albedo) + l.sun * spec + lamps, a), vec4f(0.0), 0.0);
 }
 

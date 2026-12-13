@@ -940,6 +940,8 @@ pub const CONTROLS: &[(&str, &[(&str, &str)])] = &[
         ("[ / ]", "OBS course left / right"),
         ("X", "altimeter to the QNH"),
         (".", "parking brake"),
+        ("F10", "panel and instrument lights"),
+        ("End", "cockpit dome light"),
         ("Caps Lock", "push to talk to atc (hold)"),
     ]),
     ("VIEW", &[
@@ -947,6 +949,7 @@ pub const CONTROLS: &[(&str, &[(&str, &str)])] = &[
         ("F6 / ISO key", "toggle fixed rear view"),
         ("Mouse drag", "look around"),
         ("Click / wheel", "cockpit: work a switch, turn a knob (Cessna)"),
+        ("Del", "cockpit: show every control you can click"),
         ("Mouse wheel", "camera distance / cockpit zoom"),
         ("H", "hide / show the HUD"),
         ("`", "hide / show the minimap"),

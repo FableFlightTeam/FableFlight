@@ -14,6 +14,7 @@ const STEPS = 6;
 // and the cockpit all get contact shading at their own scale), within limits.
 const RADIUS_K = 0.04;
 const RADIUS_MIN = 0.35;
+const RADIUS_NEAR = 0.12;
 const RADIUS_MAX = 40.0;
 const MAX_PX = 110.0;
 const HALF_PI = 1.5707963;
@@ -55,7 +56,8 @@ fn bayer4(p: vec2i) -> f32 {
   // just far enough to face the camera.
   var N = aux.xyz / nl;
   N = normalize(N + V * max(0.05 - dot(N, V), 0.0));
-  let R = clamp(dist * RADIUS_K, RADIUS_MIN, RADIUS_MAX);
+  // (Within arm's reach, the cockpit's own scale: knobs, the glareshield's lip.)
+  let R = clamp(dist * RADIUS_K, mix(RADIUS_NEAR, RADIUS_MIN, smoothstep(1.2, 4.0, dist)), RADIUS_MAX);
   // Size of a pixel at this distance.
   let pix = length(pos_at(U, vec2f(px) + vec2f(1.0, 0.0), z) - P);
   let rpx = min(R / max(pix, 1e-6), MAX_PX);

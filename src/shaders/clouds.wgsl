@@ -62,7 +62,9 @@ fn alto_lens(p: vec3f, a: f32, far: f32) -> vec4f {
   let thr = 1.02 - a * 0.75;
   // Altostratus is not uniform either: thicker and thinner stretches, darker and
   // paler from below.
-  let d = smoothstep(thr, thr + mix(0.12, 0.35, st), v) * mix(1.0, 0.35 + 0.9 * smoothstep(0.45, 0.85, raft * 0.75 + cl * 0.35), st);
+  var d = smoothstep(thr, thr + mix(0.12, 0.35, st), v) * mix(1.0, 0.35 + 0.9 * smoothstep(0.45, 0.85, raft * 0.75 + cl * 0.35), st);
+  // (blown away round a nuclear detonation, common.wgsl nuke_cloud)
+  if (G.nuke_n.x > 0.5) { d *= clamp(nuke_cloud(p).w, 0.0, 1.0); }
   return vec4f(-ALTO_BOT * d * mix(0.5, 1.0, st), ALTO_TOP * d * mix(0.55, 1.0, st), mix(0.55, 0.3, st), st);
 }
 // Where a ray (from oc) is inside the layer's slab: x entry, y exit, x < 0 = never.
@@ -174,7 +176,15 @@ fn flash_cloud(P: vec3f) -> vec3f {
     let d = seg_dist(P, a.xyz, G.flash[2u * i + 1u].xyz);
     e += a.w * FLASH_C * (1.0 + 6.0 * exp(-d / 2500.0)) / (d * d + 1000.0 * 1000.0);
   }
-  return FLASH_COL * e;
+  var c = FLASH_COL * e;
+  // Nuclear fireball & ground firestorm illuminating weather clouds from below/within (rad > 100 m).
+  if (G.light_pos.w > 100.0) {
+    let dn = length(P - G.light_pos.xyz);
+    let r = G.light_pos.w;
+    let att = (r * r) / (r * r + dn * dn * 0.48);
+    c += G.light_col.rgb * att * (0.55 + 1.65 * exp(-dn / 11000.0)) * 0.42;
+  }
+  return c;
 }
 
 // ------------------------------------------------------------------ rainbows
@@ -1086,7 +1096,7 @@ fn ctr_cached(pl: vec3f, c: ptr<function, f32>) -> f32 {
         let scud = 1.0 - smoothstep(0.0, G.nimbo[3].z * 1.3, hl - G.nimbo[1].w + G.nimbo[3].z);
         S = max(S, nimbo_down(nimbo_top(G.up.xyz), hl) * (mix(0.75, 1.2, wx.cell) * mix(0.55, 1.0, powder) * mix(1.0, 0.5, scud) * nsw * d * SIGMA));
       }
-      if (G.stormfx.z > 0.0) { S += flash_cloud(pl - oc) * (0.1 * d * SIGMA); }
+      if (G.stormfx.z > 0.0 || G.light_pos.w > 100.0) { S += flash_cloud(pl - oc) * (0.1 * d * SIGMA); }
       let e = d * SIGMA;
       let st = exp(-e * dl);
       L += T * S * (1.0 - st) / e;
@@ -1363,7 +1373,7 @@ fn ctr_cached(pl: vec3f, c: ptr<function, f32>) -> f32 {
       let amb = (sky_amb * mix(0.32, 0.96, hn) * mix(0.18, 1.0, occ) + gnd_amb * mix(1.0, 0.25, hn) * mix(0.5, 1.0, occ) + cg * (mix(1.0, 0.25, hn) + (1.0 - hn) * 0.5)) * mix(0.5, 1.0, powder);
       let moonc = moon_light(upn, hl);
       var S = ((sunc + moonc) * ms * MS_GAIN * powder + amb) * d * SIGMA;
-      if (G.stormfx.z > 0.0) { S += flash_cloud(pl - oc) * (0.1 * d * SIGMA); }
+      if (G.stormfx.z > 0.0 || G.light_pos.w > 100.0) { S += flash_cloud(pl - oc) * (0.1 * d * SIGMA); }
       let e = d * SIGMA;
       let st = exp(-e * dl);
       L += T * S * (1.0 - st) / e;
@@ -1786,7 +1796,7 @@ fn ctr_cached(pl: vec3f, c: ptr<function, f32>) -> f32 {
     let amb = (sky_amb * mix(0.32, 0.96, hn) * mix(0.18, 1.0, occ) + gnd_amb * mix(1.0, 0.25, hn * (1.0 - 0.7 * anv)) * (1.0 - 0.75 * cb) * mix(0.5, 1.0, occ) + cg * (mix(1.0, 0.25, hn * (1.0 - 0.7 * anv)) + (1.0 - hn) * 0.5)) * mix(0.5, 1.0, powder);
     let moonc = moon_light(upn, hl);
     var S = ((sunc + moonc) * ms * MS_GAIN * powder + amb) * d * SIGMA;
-    if (G.stormfx.z > 0.0) { S += flash_cloud(pl - oc) * (0.1 * d * SIGMA); }
+    if (G.stormfx.z > 0.0 || G.light_pos.w > 100.0) { S += flash_cloud(pl - oc) * (0.1 * d * SIGMA); }
     let e = d * SIGMA;
     let st_e = exp(-e * dl);
     L += T * S * (1.0 - st_e) / e;
@@ -2046,7 +2056,7 @@ fn ctr_cached(pl: vec3f, c: ptr<function, f32>) -> f32 {
       let amb = (sky_amb * mix(0.32, 0.96, hn) * mix(0.18, 1.0, occ) + gnd_amb * mix(1.0, 0.25, hn) * mix(0.5, 1.0, occ) + cg * (mix(1.0, 0.25, hn) + (1.0 - hn) * 0.5)) * mix(0.5, 1.0, powder);
       let moonc = moon_light(upn, hl);
       var S = ((sunc + moonc) * ms * MS_GAIN * powder + amb) * d * SIGMA;
-      if (G.stormfx.z > 0.0) { S += flash_cloud(pl - oc) * (0.1 * d * SIGMA); }
+      if (G.stormfx.z > 0.0 || G.light_pos.w > 100.0) { S += flash_cloud(pl - oc) * (0.1 * d * SIGMA); }
       let e = d * SIGMA;
       let st_e = exp(-e * dl);
       L += T * S * (1.0 - st_e) / e;

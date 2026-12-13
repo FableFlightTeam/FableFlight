@@ -80,10 +80,11 @@ impl Graphics {
         if self.upscaler.temporal() { self.scale.min(1.0) } else { self.scale }
     }
 
-    /// Side of the sun's shadow map (texels; Off keeps a small unused one).
+    /// Side of the sun's shadow map (texels; Off keeps a small one, for the
+    /// aircraft's and its cockpit's own shadows seen from the seat).
     pub fn shadow_res(&self) -> u32 {
         match self.shadows {
-            Level::Off => 256,
+            Level::Off => 1024,
             Level::Low => 1024,
             Level::Medium => 2048,
             Level::High => 4096,

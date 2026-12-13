@@ -123,7 +123,7 @@ impl Game {
                 if hide || (!close && inner[i]) {
                     continue;
                 }
-                objs.push(DrawObj { mesh: mesh[i], model: base * pose[i], tint: [blur, 0.0, 0.0, 0.0], glow: [0.0, spec.id as f32, 0.0, 0.0], params, cast: 0b11, glass: p.glass, cut: cut[i], ..DrawObj::DEFAULT });
+                objs.push(DrawObj { mesh: mesh[i], model: base * pose[i], tint: [blur, 0.0, 0.0, 0.0], glow: [0.0, spec.id as f32, 0.0, 0.0], params, cast: 0b11, glass: p.glass, cut: cut[i], cabin: [1.0, 0.0, 0.0, 0.0], ..DrawObj::DEFAULT });
             }
             self.airlife_pose = pose;
             drawn.push(f.id);

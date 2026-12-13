@@ -138,6 +138,14 @@ impl Game {
                 let name = self.weapons.station(station).map_or("AIM-9", |s| s.spec.name);
                 self.flash.push((t!("game.missile_away", name), self.real));
             }
+            weapons::Event::Released => {
+                if let Some(a) = &self.audio {
+                    a.event(audio::Event::Clunk(0.8));
+                }
+                let left: usize = self.weapons.bombs_left().iter().sum();
+                let name = self.weapons.bay.map_or("", |b| b.name);
+                self.flash.push((t!("game.bomb_away", name, left), self.real));
+            }
             weapons::Event::Refused(why) => {
                 let msg = match why {
                     Refusal::NotArmed => t!("game.master_arm_off_2"),
@@ -146,6 +154,8 @@ impl Game {
                     Refusal::NoMissiles => t!("game.no_missiles"),
                     Refusal::NoWeapons => t!("game.no_weapons_on_this_aircraft"),
                     Refusal::NoTarget => t!("game.no_target"),
+                    Refusal::BayShut => t!("game.bay_doors_shut"),
+                    Refusal::NoBombs => t!("game.no_bombs"),
                 };
                 self.flash.push((msg.into(), self.real));
             }
@@ -186,6 +196,47 @@ impl Game {
                         self.flash.push((msg, self.real));
                     }
                 }
+            }
+            weapons::Event::Nuke { pos, ground, water, yield_kt } => {
+                self.trigger_nuke(pos, ground, water, yield_kt, femit);
+            }
+        }
+    }
+
+    /// Trigger a thermonuclear detonation: volumetric fireball & mushroom cloud,
+    /// terrain crater/scorch, ground-zero ejecta sparks, and delayed shockwave.
+    pub(crate) fn trigger_nuke(&mut self, pos: DVec3, ground: DVec3, water: bool, yield_kt: f32, femit: &mut Vec<(DVec3, render::Particle)>) {
+        let d = self.nukes.detonate(pos, ground, water, yield_kt);
+        let s = d.scale() as f32;
+        if !water {
+            self.world.add_crater(ground, (265.0 * s).clamp(90.0, 420.0));
+        }
+        let label = if yield_kt >= 1000.0 {
+            format!("NUCLEAR DETONATION  {:.1} Mt", yield_kt / 1000.0)
+        } else {
+            format!("NUCLEAR DETONATION  {:.0} kt", yield_kt)
+        };
+        self.flash.push((label, self.real));
+        log::info!("nuclear detonation: {:.0} kt ({})", yield_kt, if water { "water" } else { "land" });
+
+        // Supporting glowing ground-zero sparks/ejecta streaks when close enough to resolve.
+        if (self.cam_pos - ground).length() < 9_000.0 {
+            self.anchor_fx(ground);
+            let up = ground.normalize().as_vec3();
+            let r = &mut self.rng;
+            for _ in 0..90 {
+                let d_vec = (r.dir() + up * r.range(0.35, 1.4)).normalize_or_zero();
+                femit.push((pos, render::Particle {
+                    vel: (d_vec * r.range(90.0, 360.0) * s.sqrt()).into(),
+                    life: r.range(2.2, 6.5),
+                    size0: r.range(0.35, 0.95) * s,
+                    size1: 0.12,
+                    kind: crash::SPARK,
+                    drag: r.range(0.18, 0.55),
+                    seed: r.f(),
+                    alpha: r.range(0.8, 1.0),
+                    ..Default::default()
+                }));
             }
         }
     }
@@ -495,4 +546,131 @@ impl Game {
             self.wreck_dirty = false;
         }
     }
+
+    /// Switch to the bomb camera (one stop of the C cycle, after the cockpit,
+    /// while a bomb falls), following the newest one down, or off it, back to the
+    /// view before. False when there is no bomb camera to switch to or from.
+    pub(crate) fn toggle_bomb_cam(&mut self) -> bool {
+        if let Some(bc) = self.bomb_cam.take() {
+            (self.cam_mode, self.head.rear) = bc.back;
+            return true;
+        }
+        let Some(b) = self.weapons.bombs.last() else {
+            return false;
+        };
+        let u = b.pos.normalize();
+        let flat = b.vel - u * b.vel.dot(u);
+        let fwd = self.plane.forward();
+        let heading = flat.normalize_or((fwd - u * fwd.dot(u)).normalize_or(u.any_orthonormal_vector()));
+        self.bomb_cam = Some(BombCam {
+            back: (self.cam_mode, self.head.rear),
+            dir: b.vel.normalize_or(-u),
+            heading,
+            last: b.pos,
+            gone: None,
+            vantage: None,
+            look: None,
+        });
+        self.cam_mode = 0;
+        self.head.rear = false;
+        self.status = t!("game.bomb_view").into();
+        self.status_until = self.real + 2.0;
+        true
+    }
+
+    /// Where the bomb camera is, the way it looks and its up, or None when it
+    /// is off. It rides behind the newest bomb, a little above and to one
+    /// side, looking on down its path: level at first, then pitching over
+    /// with it; under its parachute it swings out to the side to take in the
+    /// canopy and the bomb hanging below it. Once the
+    /// bomb has gone off it cuts to a place far out to the side of the burst,
+    /// about 26 km off for the B83, and keeps the whole cloud in view as it
+    /// climbs, until C. The mouse swings it round (`cam_yaw`, `cam_pitch`).
+    pub(crate) fn bomb_camera(&mut self, dt: f64) -> Option<(DVec3, DVec3, DVec3)> {
+        let mut bc = self.bomb_cam.take()?;
+        let view = if let Some(b) = self.weapons.bombs.last() {
+            let u = b.pos.normalize();
+            let speed = b.vel.length();
+            let along = if speed > 1.0 { b.vel / speed } else { -u };
+            bc.dir = (bc.dir + (along - bc.dir) * (dt * 2.5).min(1.0)).normalize_or(along);
+            let flat = b.vel - u * b.vel.dot(u);
+            if flat.length() > 15.0 {
+                bc.heading = flat.normalize();
+            }
+            (bc.last, bc.gone, bc.vantage, bc.look) = (b.pos, None, None, None);
+            let right = bc.heading.cross(u).normalize_or(u.any_orthonormal_vector());
+            // (Under the bomber for its first moments, clear of the bay.)
+            let k = ((b.age - 1.0) / 2.0).clamp(0.0, 1.0);
+            let lift = -3.0 + 5.5 * k * k * (3.0 - 2.0 * k);
+            let mut off = -bc.dir * 11.0 + u * lift + right * 3.5;
+            let mut look = b.pos + bc.dir * 14.0;
+            // Under its parachute: out to the side, the canopy, the lines and
+            // the bomb hanging nose-down below them all in view.
+            if let Some(t0) = b.chute {
+                let c = ((b.age - t0 - 0.6) / 3.0).clamp(0.0, 1.0);
+                let c = c * c * (3.0 - 2.0 * c);
+                off = off * (1.0 - c) + (right * 28.0 - bc.heading * 7.0 + u * 4.0) * c;
+                look = look * (1.0 - c) + (b.pos + u * 8.0) * c;
+            }
+            let swing = DQuat::from_axis_angle(u, self.cam_yaw) * DQuat::from_axis_angle(right, self.cam_pitch);
+            let cam = b.pos + swing * off;
+            let dir = (b.pos + swing * (look - b.pos) - cam).normalize();
+            Some((cam, dir, upright(dir, u, bc.heading)))
+        } else {
+            let gone = *bc.gone.get_or_insert(self.real);
+            // Its burst: the newest detonation where it was last seen.
+            let burst = self.nukes.active.iter().filter(|n| (n.pos - bc.last).length() < 5_000.0).min_by(|a, b| a.age.total_cmp(&b.age));
+            match burst {
+                Some(n) => {
+                    let vantage = *bc.vantage.get_or_insert_with(|| {
+                        let d = 22.0 * n.fb_max();
+                        let side = bc.heading.cross(n.up).normalize_or(n.east);
+                        let flat = (side * 0.87 - bc.heading * 0.5).normalize_or(side);
+                        let (la, lo, _) = geo::pos_to_lla(n.ground + flat * d);
+                        let gz = geo::pos_to_lla(n.ground).2;
+                        let under = self.world.ground(la, lo).map_or(0.0, |g| g.h);
+                        geo::lla_to_pos(la, lo, under.max(gz) + (0.06 * d).max(1_500.0))
+                    });
+                    // (a slow drift round ground zero, and the mouse's)
+                    let turn = DQuat::from_axis_angle(n.up, n.age * 0.004 + self.cam_yaw);
+                    let cam = n.ground + turn * (vantage - n.ground);
+                    let want = n.ground + n.up * (0.5 * n.cap_height() + 0.3 * n.fb_max());
+                    let look = match bc.look {
+                        Some(l) => l + (want - l) * (dt * 1.5).min(1.0),
+                        None => want,
+                    };
+                    bc.look = Some(look);
+                    let dir = (look - cam).normalize();
+                    let up = cam.normalize();
+                    Some((cam, dir, upright(dir, up, bc.heading)))
+                }
+                // (A plain bomb, or one given up: where it ended, a few seconds, then back.)
+                None if self.real - gone < 4.0 => {
+                    let u = bc.last.normalize();
+                    let cam = bc.last - bc.heading * 80.0 + u * 40.0;
+                    let dir = (bc.last - cam).normalize();
+                    Some((cam, dir, upright(dir, u, bc.heading)))
+                }
+                None => None,
+            }
+        };
+        match view {
+            Some(v) => {
+                self.bomb_cam = Some(bc);
+                Some(v)
+            }
+            None => {
+                (self.cam_mode, self.head.rear) = bc.back;
+                None
+            }
+        }
+    }
+}
+
+/// A camera's up: the local vertical, or, looking nearly straight down (or
+/// up), the way ahead, so that the view never spins about the vertical.
+fn upright(dir: DVec3, up: DVec3, ahead: DVec3) -> DVec3 {
+    let k = dir.dot(up).abs().powi(6);
+    let want = up * (1.0 - k) + ahead * k * -dir.dot(up).signum();
+    (want - dir * want.dot(dir)).normalize_or(ahead)
 }

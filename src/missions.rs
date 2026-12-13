@@ -370,6 +370,11 @@ fn offset(lat: f64, lon: f64, nm: f64, bearing: f64) -> (f64, f64) {
     (p2.to_degrees(), l2.to_degrees())
 }
 
+/// the height (m) a `Start::Air` begins at: `ft` above the airport (whose elevation is in metres).
+fn air_start_alt(a: &airports::Apt, ft: f64) -> f64 {
+    a.elev as f64 + ft * 0.3048
+}
+
 impl Game {
     /// takes the aircraft there and starts watching.
     pub(crate) fn start_mission(&mut self, m: &'static Mission) {
@@ -402,7 +407,7 @@ impl Game {
                 if self.mode == crate::Mode::Menu {
                     self.mode = crate::Mode::Fly;
                 }
-                self.respawn_at(lat.to_radians(), lon.to_radians(), a.elev as f64 * 0.3048 + ft * 0.3048, heading, kt / 1.943_84);
+                self.respawn_at(lat.to_radians(), lon.to_radians(), air_start_alt(a, ft), heading, kt / 1.943_84);
                 // the ils for the runway, as the crew would have it.
                 if let Some(rw) = m.runway {
                     if let Some((s, _)) = nav::near(a.lat, a.lon, 30_000.0, nav::Kind::Ils).into_iter().find(|(s, _)| s.name == a.ident && airports::norm_ident(&s.ident) == airports::norm_ident(rw)) {
@@ -848,6 +853,16 @@ mod tests {
             }
             assert!(!m.steps.is_empty());
         }
+    }
+
+    #[test]
+    fn an_air_start_is_its_height_above_the_airport() {
+        // airports.rs keeps elevations in metres: Denver is 5431 ft (1655 m) up,
+        // so 3000 ft above it is 2570 m, not the 1419 m of a field taken as feet.
+        let db = Db::get();
+        let den = &db.apts[db.find("KDEN").unwrap() as usize];
+        let h = air_start_alt(den, 3000.0);
+        assert!((h - (1655.0 + 914.0)).abs() < 2.0, "{h:.0} m");
     }
 
     #[test]
