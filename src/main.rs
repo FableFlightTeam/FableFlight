@@ -63,6 +63,7 @@ mod approachview;
 mod approachhand;
 mod approachdebrief;
 mod approachvideo;
+mod approachmake;
 mod plates;
 mod plateview;
 mod fluid;
@@ -1306,6 +1307,10 @@ fn main() -> anyhow::Result<()> {
     // Downloaded JSBSim aircraft join the list before `--aircraft` is read.
     hangar::load_installed();
     custom::load_all();
+    // A training video from a city's name, with no window (approachmake.rs), and out.
+    if argv.iter().any(|a| a == "--make-approach-video") {
+        std::process::exit(approachmake::main(&argv[1..]));
+    }
     let mut args = parse_args();
     // A video from words (--approach-video with --pick-approach): the approach found first.
     if args.video_pick {
