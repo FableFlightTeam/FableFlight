@@ -924,6 +924,10 @@ pub struct Summary {
     /// Without ffmpeg: the command that makes the MP4 from what was written.
     pub ffmpeg_command: Option<String>,
     pub error: Option<String>,
+    /// The flight's debrief (approachdebrief.rs), when the video lasted to the
+    /// flight's end; of the trainer's own flying, as the video shows.
+    #[serde(default)]
+    pub debrief: Option<crate::approachdebrief::Debrief>,
 }
 
 /// One line of progress.
@@ -1135,7 +1139,7 @@ impl Recorder {
 }
 
 /// The folder of a video's parts while it is made (beside it, hidden).
-fn parts_dir(out: &Path) -> PathBuf {
+pub fn parts_dir(out: &Path) -> PathBuf {
     let stem = out.file_stem().map_or("video".into(), |s| s.to_string_lossy().into_owned());
     out.with_file_name(format!(".{stem}.parts"))
 }
@@ -1420,6 +1424,7 @@ impl crate::Game {
     fn video_finish(&mut self) {
         let Some(mut v) = self.video.take() else { return };
         let len = v.video_t();
+        let debrief = self.trainer.as_ref().and_then(|s| s.debrief.clone());
         let (title, plan_cycle, shown, chapters) = match self.trainer.as_ref() {
             Some(ses) => {
                 let p = &ses.flyer.plan;
@@ -1434,6 +1439,7 @@ impl crate::Game {
         let shown: Vec<(f64, f64, String)> = shown.into_iter().map(|(t, linger, text)| (at(t), at(t + linger) - at(t), text)).collect();
         let chapters: Vec<(f64, String)> = chapters.into_iter().map(|(t, title)| (at(t), title)).collect();
         let mut sum = Summary { width: v.opts.width, height: v.opts.height, fps: v.opts.fps, frames: v.frame, duration_s: len, title: title.clone(), cifp_cycle: plan_cycle.as_ref().map(|c| c.ident.clone()), wall_s: v.started.elapsed().as_secs_f64(), sec_per_frame: if v.frame > 1 { v.kept_s / (v.frame - 1) as f64 } else { 0.0 }, ..Default::default() };
+        sum.debrief = debrief;
         sum.tiles = Tiles { held_frames: v.gate.held, timed_out_frames: v.gate.timeouts, max_missing: v.gate.max_missing, waited_s: v.gate.waited_s };
         if v.gate.timeouts > 0 {
             v.missing.push(format!("{} frames were kept with scenery still loading after {:.0} s (at most {} tiles)", v.gate.timeouts, v.opts.tile_timeout_s, v.gate.max_missing));
