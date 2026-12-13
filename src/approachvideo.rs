@@ -1827,8 +1827,10 @@ impl crate::Game {
             if crate::approachvideo::find_ffmpeg(None).is_none() {
                 note(ui, tr("video.no_ffmpeg"));
             }
-            if let Some((j, _)) = &job {
-                note(ui, &t!("video.folder", j.video.out.display().to_string()));
+            // (the file being made, while it is; else the one the next would make)
+            let file = pnl.running.as_ref().map(|r| r.out.clone()).or_else(|| job.as_ref().map(|(j, _)| j.video.out.clone()));
+            if let Some(f) = &file {
+                note(ui, &t!("video.folder", f.display().to_string()));
             }
             ui.add_space(6.0);
             match (pnl.progress(), &pnl.last) {
@@ -1839,8 +1841,10 @@ impl crate::Game {
                         (None, k) => t!("video.rendering", n = k, secs = format!("{:.0}", p.video_s)),
                     };
                     ui.label(RichText::new(line).font(menu::label()).color(menu::TEXT));
-                    if let Some(r) = &pnl.running {
-                        note(ui, &r.out.display().to_string());
+                    if p.frame > 1 && p.sec_per_frame > 0.0 {
+                        let pace = t!("video.pace", secs = format!("{:.1}", p.sec_per_frame));
+                        let left = p.frames.map(|n| t!("video.left", mins = format!("{:.0}", (n.saturating_sub(p.frame) as f64 * p.sec_per_frame / 60.0).ceil())));
+                        note(ui, &left.map_or(pace.clone(), |l| format!("{pace} · {l}")));
                     }
                     if menu::button(ui, tr("video.cancel")).clicked() {
                         cancel = true;
