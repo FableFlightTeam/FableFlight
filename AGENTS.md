@@ -20,6 +20,14 @@ These instructions apply throughout this repository.
 
 Put a new `Game` method in the file of its subject, as `pub(crate) fn`; give a new subject its own file in `src/game/` rather than growing `main.rs`.
 
+## Working with others
+
+Several people and their agents work on this repository at the same time.
+
+- Before a large change (a new feature, a refactor, anything that moves code or touches many files), open an issue or comment on the existing one to say what you are taking on, and look through the open issues and pull requests for overlapping work. Moving code around (renaming, splitting files) makes every open branch conflict: say so first, so that others can land before it.
+- Keep each pull request to one subject, and follow the pull request template: what changed, what was tested and on what (OS, GPU, graphics API), and what could not be checked.
+- Link issues with "Refs #123". "Fixes", "Closes" and "Resolves" followed by an issue number close it when the pull request merges, even in "does not fix #123", so use them only for a real fix.
+
 ## Learn from the existing aircraft
 
 Read the closest existing aircraft before adding or substantially changing one. Reuse the project's integration patterns while verifying real-world accuracy independently; existing values are not authoritative aircraft specifications.
