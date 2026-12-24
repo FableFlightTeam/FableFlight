@@ -1,5 +1,11 @@
-//! Procedural sound, synthesised live in stereo (the one exception: the
-//! fighter's engines, which are recordings, see `Fighter`).
+//! Procedural sound, synthesised live in stereo, over recordings (generated
+//! with ElevenLabs, see assets/audio): the fighters' engines are recordings
+//! (`Fighter`); the light singles', the airliners' and the C-130's engines
+//! and cockpits, the rain on the windshield, the flap motor, the touchdown,
+//! the gear locking and the explosions are recordings under the synthesis,
+//! which keeps what has to follow the aircraft exactly (`Beds`); so are the
+//! thrust reversers, the spoilers' rumble, the cockpit's switches and the
+//! fighters' canopies, which have no synthesised sound at all.
 //!
 //! The aircraft: a four-cylinder engine (each cylinder's exhaust pulse rung
 //! through the pipe's resonances, so it lopes at idle and roars at full
@@ -108,6 +114,9 @@ pub struct Params {
     pub gear_moving: f32,
     pub flaps: f32,
     pub flaps_moving: f32,
+    /// thrust reversers deployed 0..1 (a jet's, on the ground), spoiler panels up 0..1
+    pub reverser: f32,
+    pub spoilers: f32,
     /// speed over the ground with the wheels on it, m/s; wheel brakes on
     pub rolling: f32,
     pub braking: f32,
@@ -174,6 +183,23 @@ pub enum Event {
     Clatter(f32),
     /// the crew alerting system: a new warning (true: the triple chime) or caution (a single one)
     Chime(bool),
+    /// a cockpit control worked by hand (see `Switch`)
+    Switch(Switch),
+    /// the canopy starting to open (true) or to shut
+    Canopy(bool),
+}
+
+/// What kind of cockpit control was worked: each has its own recorded click.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Switch {
+    /// a toggle or rocker switch
+    Toggle,
+    /// a knob or wheel turned a detent
+    Knob,
+    /// a push button
+    Button,
+    /// a lever into its detent: the gear handle, the speedbrake, the parking brake
+    Lever,
 }
 
 #[derive(Default)]
@@ -884,6 +910,370 @@ fn clips() -> &'static Clips {
         light: Clip::wav(include_bytes!("../assets/audio/fa18_afterburner_ignite.wav"), false),
         cabin: Clip::wav(include_bytes!("../assets/audio/fa18_cockpit_loop.wav"), true),
     })
+}
+
+/// One kind of engine's recordings (generated with ElevenLabs, see
+/// assets/audio): loops heard outside at a few settings, low to high, and
+/// one heard in the cockpit.
+struct Bed {
+    out: Vec<Clip>,
+    cabin: Clip,
+}
+
+/// The recordings under the synthesised sound of everything but the fighters
+/// (theirs are `Clips`), the helicopter and the rockets.
+struct Recordings {
+    piston: Bed,
+    fan: Bed,
+    tprop: Bed,
+    /// in the cockpit: rain drumming on the windshield, the flap motor running
+    rain: Clip,
+    flaps: Clip,
+    /// one-offs: the tyres touching down, the gear locking, an explosion
+    touch: Clip,
+    clunk: Clip,
+    boom: Clip,
+    /// a jet's thrust reversers roaring, outside; the spoilers' rumble
+    reverser: Clip,
+    spoilers: Clip,
+    /// the cockpit's controls (in `Switch` order), and the canopy opening and shutting
+    switches: [Clip; 4],
+    canopy: [Clip; 2],
+}
+
+static REC: OnceLock<Recordings> = OnceLock::new();
+
+/// The recordings, decoded on first use (`Synth::new` starts that off the
+/// audio thread; until they are ready the synthesis plays alone).
+fn recordings() -> &'static Recordings {
+    REC.get_or_init(|| {
+        let looped = |b: &[u8]| Clip::wav(b, true);
+        Recordings {
+            piston: Bed {
+                out: vec![
+                    looped(include_bytes!("../assets/audio/piston_idle_loop.wav")),
+                    looped(include_bytes!("../assets/audio/piston_cruise_loop.wav")),
+                    looped(include_bytes!("../assets/audio/piston_full_loop.wav")),
+                ],
+                cabin: looped(include_bytes!("../assets/audio/piston_cabin_loop.wav")),
+            },
+            fan: Bed {
+                out: vec![looped(include_bytes!("../assets/audio/turbofan_idle_loop.wav")), looped(include_bytes!("../assets/audio/turbofan_takeoff_loop.wav"))],
+                cabin: looped(include_bytes!("../assets/audio/turbofan_flightdeck_loop.wav")),
+            },
+            tprop: Bed {
+                out: vec![looped(include_bytes!("../assets/audio/turboprop_idle_loop.wav")), looped(include_bytes!("../assets/audio/turboprop_full_loop.wav"))],
+                cabin: looped(include_bytes!("../assets/audio/turboprop_cockpit_loop.wav")),
+            },
+            rain: looped(include_bytes!("../assets/audio/rain_windshield_loop.wav")),
+            flaps: looped(include_bytes!("../assets/audio/flap_motor_loop.wav")),
+            touch: Clip::wav(include_bytes!("../assets/audio/touchdown.wav"), false),
+            clunk: Clip::wav(include_bytes!("../assets/audio/gear_clunk.wav"), false),
+            boom: Clip::wav(include_bytes!("../assets/audio/explosion.wav"), false),
+            reverser: looped(include_bytes!("../assets/audio/reverser_loop.wav")),
+            spoilers: looped(include_bytes!("../assets/audio/spoilers_loop.wav")),
+            switches: [
+                Clip::wav(include_bytes!("../assets/audio/switch_toggle.wav"), false),
+                Clip::wav(include_bytes!("../assets/audio/switch_knob.wav"), false),
+                Clip::wav(include_bytes!("../assets/audio/switch_button.wav"), false),
+                Clip::wav(include_bytes!("../assets/audio/switch_lever.wav"), false),
+            ],
+            canopy: [Clip::wav(include_bytes!("../assets/audio/canopy_open.wav"), false), Clip::wav(include_bytes!("../assets/audio/canopy_close.wav"), false)],
+        }
+    })
+}
+
+/// Which recordings an aircraft's engines are heard through.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum BedKind {
+    None,
+    Piston,
+    Fan,
+    Turboprop,
+}
+
+/// Where a one-off recording is heard: like the synthesised voices on the
+/// same bus (`Mid` through the air, `Struct` through the airframe), or as
+/// part of the world (an explosion, heard the same inside and out).
+#[derive(Clone, Copy, PartialEq)]
+enum ShotBus {
+    Mid,
+    Struct,
+    World,
+}
+
+struct Shot {
+    clip: &'static Clip,
+    pos: f64,
+    rate: f64,
+    gain: [f32; 2],
+    bus: ShotBus,
+}
+
+/// The recorded engines, rain, flap motor and one-offs, laid under the
+/// synthesis: the recordings carry the body of the sound (a real engine's
+/// roar, a real cockpit), the synthesis what has to follow the aircraft
+/// exactly (the propeller's and the fan's tones, the misfires and pops of a
+/// damaged or throttled engine), turned down under them. Each engine loop
+/// follows the revs in pitch, and they cross-fade from idle to full power.
+struct Beds {
+    r: Option<&'static Recordings>,
+    kind: BedKind,
+    /// where each loop has got to: up to three outside, the cockpit's, the rain's, the flap motor's
+    pos: [f64; 6],
+    gain: [f32; 6],
+    pitch: [f64; 4],
+    /// how much of the synthesised engine stays under the recordings
+    synth: f32,
+    /// how much of the synthesised rain in the cockpit stays under the recording
+    rain_synth: f32,
+    /// the reversers' and the spoilers' loops: where each has got to, and their levels outside and in the cockpit
+    drag_pos: [f64; 2],
+    drag: [[f32; 2]; 2],
+    shots: Vec<Shot>,
+    /// (for tuning the levels in the tests: 1 the synthesis alone, 2 the recordings alone)
+    #[cfg(test)]
+    solo: u8,
+}
+
+/// The loops' levels against the synthesis (each loop is levelled to an RMS
+/// of 1; set by ear and by measuring them against the synthesised engines
+/// they sit under, see the tests).
+const BED_PISTON: [f32; 4] = [0.06, 0.15, 0.18, 0.17];
+const BED_FAN: [f32; 3] = [0.12, 0.85, 0.035];
+const BED_TPROP: [f32; 3] = [0.08, 0.24, 0.05];
+const BED_RAIN: f32 = 0.12;
+const BED_FLAPS: f32 = 0.03;
+/// How much of the synthesised engine is kept under the recordings, with the
+/// engine healthy (more of it as it fails: the misfires are synthesised); the
+/// C-130's more, its propellers' drone being what it sounds of.
+const BED_KEEP: f32 = 0.45;
+const BED_KEEP_TPROP: f32 = 0.75;
+/// The one-offs' levels (each levelled to a peak of 1).
+const SHOT_TOUCH: f32 = 0.8;
+const SHOT_CLUNK: f32 = 0.4;
+const SHOT_BOOM: f32 = 0.8;
+/// The reversers' loop outside and in the cockpit, at reverse thrust; the
+/// spoilers' rumble outside and in, fully up at speed.
+const BED_REVERSER: [f32; 2] = [0.65, 0.05];
+const BED_SPOILERS: [f32; 2] = [0.06, 0.07];
+/// The cockpit's controls (in `Switch` order) and the canopy, each levelled to a peak of 1.
+const SHOT_SWITCH: [f32; 4] = [0.22, 0.4, 0.14, 0.3];
+const SHOT_CANOPY: f32 = 0.35;
+
+impl Beds {
+    fn new() -> Self {
+        // (The loops start apart, so two of them never beat against each other from the same place.)
+        Self {
+            r: None,
+            kind: BedKind::None,
+            pos: [0.0, 41_000.0, 113_000.0, 7_000.0, 59_000.0, 0.0],
+            gain: [0.0; 6],
+            pitch: [1.0; 4],
+            synth: 1.0,
+            rain_synth: 1.0,
+            drag_pos: [23_000.0, 71_000.0],
+            drag: [[0.0; 2]; 2],
+            shots: Vec::new(),
+            #[cfg(test)]
+            solo: 0,
+        }
+    }
+    fn control(&mut self, p: &Params) {
+        self.kind = if p.heli.on || p.fighter > 0.5 || p.rocket > 0.0 {
+            BedKind::None
+        } else if p.turboprop > 0.5 {
+            BedKind::Turboprop
+        } else if p.jet > 0.5 {
+            BedKind::Fan
+        } else {
+            BedKind::Piston
+        };
+        #[cfg(test)]
+        if self.solo == 1 {
+            self.kind = BedKind::None;
+        }
+        if self.r.is_none() {
+            self.r = REC.get();
+        }
+        if self.r.is_none() {
+            self.kind = BedKind::None;
+        }
+        // A running engine's recordings, less of them as it fails; none at all
+        // when it has stopped (a windmilling engine is synthesised).
+        let health = p.health.clamp(0.0, 1.0);
+        let run = if p.health > 0.0 { (0.3 + 0.7 * health) * p.live } else { 0.0 };
+        let mut g = [0.0f32; 4];
+        let mut pitch = [1.0f64; 4];
+        let on = match self.kind {
+            BedKind::Piston => {
+                let (rpm, pw) = (p.rpm.max(0.0), p.power.clamp(0.0, 1.0));
+                let idle = 1.0 - smooth(900.0, 2000.0, rpm);
+                let full = smooth(0.65, 0.95, pw) * smooth(1800.0, 2300.0, rpm) * (1.0 - idle);
+                let cruise = (1.0 - idle - full).max(0.0);
+                let loud = smooth(150.0, 500.0, rpm) * run * (0.75 + 0.35 * pw);
+                for (k, w) in [idle, cruise, full].into_iter().enumerate() {
+                    g[k] = w.sqrt() * BED_PISTON[k] * loud;
+                }
+                // (In the cockpit the firewall lets the power through more than the revs.)
+                g[3] = BED_PISTON[3] * loud * (0.5 + 0.5 * smooth(700.0, 2400.0, rpm)) * (0.6 + 0.8 * pw * pw);
+                let f = rpm as f64;
+                pitch = [(f / 850.0).clamp(0.5, 1.6), (f / 2400.0).clamp(0.5, 1.4), (f / 2600.0).clamp(0.5, 1.3), (f / 2400.0).clamp(0.45, 1.4)];
+                smooth(150.0, 500.0, rpm) * run
+            }
+            BedKind::Fan => {
+                let n1 = p.n1.max(0.0);
+                let x = smooth(0.3, 0.85, n1);
+                let spool = smooth(0.03, 0.2, n1) * run;
+                // (Four engines: 3 dB more outside.)
+                let four = if p.four > 0.5 { 1.41 } else { 1.0 };
+                g[0] = (1.0 - x).sqrt() * BED_FAN[0] * spool * four;
+                g[1] = x.sqrt() * BED_FAN[1] * spool * four * (0.6 + 0.4 * p.power.clamp(0.0, 1.0));
+                g[3] = BED_FAN[2] * (0.6 + 0.4 * x) * spool;
+                let idle = (1.0 + 0.9 * (n1 as f64 - 0.25)).clamp(0.4, 1.5);
+                pitch = [idle, 0.86 + 0.14 * x as f64, 1.0, 0.9 + 0.15 * x as f64];
+                spool
+            }
+            BedKind::Turboprop => {
+                let rpm = p.rpm.max(0.0);
+                let x = smooth(0.1, 0.8, p.power.clamp(0.0, 1.2));
+                let spin = smooth(60.0, 700.0, rpm) * run;
+                g[0] = (1.0 - x).sqrt() * BED_TPROP[0] * spin;
+                g[1] = x.sqrt() * BED_TPROP[1] * spin;
+                g[3] = BED_TPROP[2] * (0.35 + 0.65 * x) * spin;
+                // (The idle loop is at low-speed ground idle, 72%; the rest at the governed 1,020 rpm.)
+                let f = rpm as f64;
+                pitch = [(f / 734.0).clamp(0.5, 1.45), (f / 1020.0).clamp(0.5, 1.25), 1.0, (f / 1020.0).clamp(0.6, 1.25)];
+                spin
+            }
+            BedKind::None => 0.0,
+        };
+        // (Inside, only the cockpit's loop; outside, only the engines'.)
+        let cab = p.cabin;
+        for k in 0..3 {
+            g[k] *= 1.0 - cab;
+        }
+        g[3] *= cab;
+        self.gain[..4].copy_from_slice(&g);
+        self.pitch = pitch;
+        // The synthesised engine under them: all of it without recordings, and as the engine fails.
+        let keep = if self.kind == BedKind::Turboprop { BED_KEEP_TPROP } else { BED_KEEP };
+        let keep = keep + (1.0 - keep) * (1.0 - health);
+        self.synth = 1.0 - (1.0 - keep) * on.clamp(0.0, 1.0);
+        // Rain on the glass, and the flap motor, in the cockpit.
+        let rain = p.rain.clamp(0.0, 1.0);
+        self.gain[4] = if p.live > 0.0 { BED_RAIN * rain.sqrt() * (0.7 + 0.3 * smooth(15.0, 90.0, p.airspeed)) * cab } else { 0.0 };
+        self.rain_synth = 1.0 - 0.5 * cab * smooth(0.0, 0.05, rain);
+        self.gain[5] = BED_FLAPS * p.flaps_moving * (0.15 + 0.85 * cab) * p.live;
+        // The reversers roar as the fans spool up behind them (a jet's only;
+        // a fighter has none); the spoilers rumble with the air over them.
+        let rev = if p.jet > 0.5 && !p.heli.on { p.reverser.clamp(0.0, 1.0) * smooth(0.15, 0.6, p.n1) * run } else { 0.0 };
+        let sp = p.spoilers.clamp(0.0, 1.0) * smooth(12.0, 60.0, p.airspeed) * p.live;
+        self.drag = [
+            [BED_REVERSER[0] * rev * (1.0 - cab), BED_REVERSER[1] * rev * cab],
+            [BED_SPOILERS[0] * sp * (1.0 - cab), BED_SPOILERS[1] * sp * cab],
+        ];
+        #[cfg(test)]
+        if self.solo == 1 {
+            self.gain = [0.0; 6];
+            self.drag = [[0.0; 2]; 2];
+            self.rain_synth = 1.0;
+        } else if self.solo == 2 {
+            self.synth = 0.0;
+            self.rain_synth = 0.0;
+        }
+    }
+    /// Start a one-off: `gain` its level, `pan` -1..1, `rate` its speed (1: as recorded).
+    fn shot(&mut self, clip: fn(&'static Recordings) -> &'static Clip, gain: f32, pan: f32, rate: f64, bus: ShotBus) {
+        #[cfg(test)]
+        if self.solo == 1 {
+            return;
+        }
+        let Some(r) = self.r else { return };
+        if self.shots.len() >= 8 {
+            self.shots.remove(0);
+        }
+        let pan = pan.clamp(-1.0, 1.0);
+        let gain = [gain * (1.0 - pan).min(1.0), gain * (1.0 + pan).min(1.0)];
+        self.shots.push(Shot { clip: clip(r), pos: 0.0, rate, gain, bus });
+    }
+    /// How much of a synthesised one-off is kept under its recording.
+    fn shot_keep(&self) -> f32 {
+        if self.r.is_none() {
+            return 1.0;
+        }
+        #[cfg(test)]
+        if self.solo == 1 {
+            return 1.0;
+        } else if self.solo == 2 {
+            return 0.0;
+        }
+        0.5
+    }
+    /// The engines outside, and in the cockpit (with the rain and the flap
+    /// motor); the one-offs on the air, the airframe and the world.
+    fn sample(&mut self) -> ([f32; 2], [f32; 2], [[f32; 2]; 3]) {
+        let mut shots = [[0.0f32; 2]; 3];
+        let Some(r) = self.r else { return ([0.0; 2], [0.0; 2], shots) };
+        let mut out = [0.0f32; 2];
+        let mut cab = [0.0f32; 2];
+        let bed = match self.kind {
+            BedKind::Piston => Some(&r.piston),
+            BedKind::Fan => Some(&r.fan),
+            BedKind::Turboprop => Some(&r.tprop),
+            BedKind::None => None,
+        };
+        if let Some(bed) = bed {
+            for (k, clip) in bed.out.iter().enumerate() {
+                self.pos[k] = (self.pos[k] + clip.step * self.pitch[k]) % clip.len().max(1.0);
+                let g = self.gain[k];
+                if g > 1e-5 {
+                    let (l, r) = clip.at(self.pos[k]);
+                    out[0] += l * g;
+                    out[1] += r * g;
+                }
+            }
+            self.pos[3] = (self.pos[3] + bed.cabin.step * self.pitch[3]) % bed.cabin.len().max(1.0);
+            if self.gain[3] > 1e-5 {
+                let (l, r) = bed.cabin.at(self.pos[3]);
+                cab = [l * self.gain[3], r * self.gain[3]];
+            }
+        }
+        for (k, clip) in [(4, &r.rain), (5, &r.flaps)] {
+            if self.gain[k] > 1e-5 {
+                self.pos[k] = (self.pos[k] + clip.step) % clip.len().max(1.0);
+                let (l, r) = clip.at(self.pos[k]);
+                cab[0] += l * self.gain[k];
+                cab[1] += r * self.gain[k];
+            }
+        }
+        for (k, clip) in [&r.reverser, &r.spoilers].into_iter().enumerate() {
+            let [go, gi] = self.drag[k];
+            if go > 1e-5 || gi > 1e-5 {
+                self.drag_pos[k] = (self.drag_pos[k] + clip.step) % clip.len().max(1.0);
+                let (l, r) = clip.at(self.drag_pos[k]);
+                out[0] += l * go;
+                out[1] += r * go;
+                cab[0] += l * gi;
+                cab[1] += r * gi;
+            }
+        }
+        let mut i = 0;
+        while i < self.shots.len() {
+            let s = &mut self.shots[i];
+            let (l, r) = s.clip.at(s.pos);
+            let o = &mut shots[s.bus as usize];
+            o[0] += l * s.gain[0];
+            o[1] += r * s.gain[1];
+            s.pos += s.clip.step * s.rate;
+            if s.pos >= s.clip.len() - 1.0 {
+                self.shots.swap_remove(i);
+            } else {
+                i += 1;
+            }
+        }
+        (out, cab, shots)
+    }
 }
 
 /// A fighter's pair of afterburning turbofans, from recordings: the whine at
@@ -1702,6 +2092,7 @@ struct Synth {
     tprop: Turboprop,
     rotor: rotor::Rotor,
     fighter: Fighter,
+    beds: Beds,
     rocket: Rocket,
     wind: Wind,
     body: Body,
@@ -1730,6 +2121,13 @@ struct Synth {
 
 impl Synth {
     fn new(s: Arc<Shared>) -> Self {
+        // (Decoding the recordings takes a moment: not on the audio thread.)
+        #[cfg(not(test))]
+        std::thread::spawn(|| {
+            recordings();
+        });
+        #[cfg(test)]
+        recordings();
         Self {
             s,
             n: 0,
@@ -1741,6 +2139,7 @@ impl Synth {
             tprop: Turboprop::new(),
             rotor: rotor::Rotor::new(),
             fighter: Fighter::new(),
+            beds: Beds::new(),
             rocket: Rocket::new(),
             wind: Wind::new(),
             body: Body::new(),
@@ -1777,7 +2176,13 @@ impl Synth {
     fn event(&mut self, e: Event) {
         let r = &mut self.rng;
         match e {
-            Event::Boom(p) => self.world.booms.push((0.0, p)),
+            Event::Boom(p) => {
+                // The recording's blast and fireball, over the synthesised thump and roar.
+                let keep = self.beds.shot_keep();
+                let rate = r.range(0.88, 1.05) as f64;
+                self.beds.shot(|r| &r.boom, SHOT_BOOM * p.min(2.0), 0.0, rate, ShotBus::World);
+                self.world.booms.push((0.0, p * keep));
+            }
             Event::Snap(s) => {
                 let s = s.min(2.0);
                 let pn = r.range(-0.6, 0.6);
@@ -1792,6 +2197,11 @@ impl Synth {
             }
             Event::Touch(s) => {
                 let s = (s / 2.5).clamp(0.15, 2.0);
+                // The recorded chirp and thump, a little different each time, over the synthesised squeal.
+                let rate = r.range(0.92, 1.08) as f64;
+                self.beds.shot(|r| &r.touch, SHOT_TOUCH * s.sqrt(), 0.0, rate, ShotBus::Mid);
+                let s = s * self.beds.shot_keep();
+                let r = &mut self.rng;
                 for (k, pn) in [(0.0, -0.4), (r.range(0.01, 0.06), 0.4)] {
                     let f0 = self.rng.range(2200.0, 2700.0);
                     let v = Voice::new(0.28, pn, Bus::Mid).delay(k).noise(f0, f0 * 0.6, 3.5, 2.5 * s, 0.08).tone(62.0, 42.0, 0.45 * s, 0.09);
@@ -1799,6 +2209,11 @@ impl Synth {
                 }
             }
             Event::Clunk(s) => {
+                let rate = r.range(0.95, 1.05) as f64;
+                let pn = r.range(-0.2, 0.2);
+                self.beds.shot(|r| &r.clunk, SHOT_CLUNK * s, pn, rate, ShotBus::Struct);
+                let s = s * self.beds.shot_keep();
+                let r = &mut self.rng;
                 let v = Voice::new(0.2, r.range(-0.2, 0.2), Bus::Struct).tone(88.0, 70.0, 0.4 * s, 0.05).noise(900.0, 700.0, 1.2, 1.0 * s, 0.012).strike(0.5 * s).res([r.range(600.0, 700.0), r.range(1350.0, 1500.0)], [10.0, 12.0], [0.08, 0.05]);
                 self.push(v);
             }
@@ -1875,6 +2290,22 @@ impl Synth {
                     let v = Voice::new(0.18, r.range(-0.8, 0.8), Bus::Mid).delay(r.range(0.1, 1.8) * s.sqrt()).strike(r.range(0.6, 1.5) * s).res(f, [16.0, 20.0], [0.3, 0.18]).noise(3000.0, 2000.0, 1.0, 0.8 * s, 0.03);
                     self.push(v);
                 }
+            }
+            Event::Switch(k) => {
+                // (the controls are by the pilot's hands: a little either side)
+                let (rate, pn) = (r.range(0.94, 1.06) as f64, r.range(-0.25, 0.25));
+                let clip: fn(&'static Recordings) -> &'static Clip = match k {
+                    Switch::Toggle => |r| &r.switches[0],
+                    Switch::Knob => |r| &r.switches[1],
+                    Switch::Button => |r| &r.switches[2],
+                    Switch::Lever => |r| &r.switches[3],
+                };
+                self.beds.shot(clip, SHOT_SWITCH[k as usize], pn, rate, ShotBus::Struct);
+            }
+            Event::Canopy(open) => {
+                let rate = r.range(0.97, 1.03) as f64;
+                let clip: fn(&'static Recordings) -> &'static Clip = if open { |r| &r.canopy[0] } else { |r| &r.canopy[1] };
+                self.beds.shot(clip, SHOT_CANOPY, 0.0, rate, ShotBus::Struct);
             }
             Event::Chime(warning) => {
                 // The crew alerting system: three gongs for a warning, one chime for a caution.
@@ -1964,6 +2395,7 @@ impl Synth {
         self.tprop.control(&p);
         self.rotor.control(&self.t.heli, p.cabin);
         self.fighter.control(&p, self.t.burner > 0.5);
+        self.beds.control(&p);
         self.rocket.control(&p);
         self.wind.control(&p);
         self.body.control(&p);
@@ -2026,6 +2458,10 @@ impl Iterator for Synth {
         } else {
             (0.0, 0.0, 0.0)
         };
+        // The recordings under it (see `Beds`).
+        let k = self.beds.synth;
+        let (ex, prop, mech) = (ex * k, prop * k, mech * k);
+        let (bx, bc, shots) = self.beds.sample();
         let (fx, fc) = if fighter && p.live > 0.001 { self.fighter.sample(if p.fighter > 1.5 { rng.f() } else { 0.0 }) } else { ([0.0; 2], [0.0; 2]) };
         // (Four of them rather than two: 3 dB more outside; and far behind the flight deck: much less of them aboard.)
         let (fx, fc, f_in) = if p.four > 0.5 { ([fx[0] * 1.41, fx[1] * 1.41], [fc[0] * 0.35, fc[1] * 0.35], 0.025) } else { (fx, fc, 0.10) };
@@ -2044,7 +2480,7 @@ impl Iterator for Synth {
             w = w.map(|x| x * k);
         }
         let b = self.body.sample(&p, rng);
-        let (mut sl, mut sr, mut ml, mut mr) = (b[0], b[1], b[2], b[3]);
+        let (mut sl, mut sr, mut ml, mut mr) = (b[0] + shots[1][0], b[1] + shots[1][1], b[2] + shots[0][0], b[3] + shots[0][1]);
         let mut i = 0;
         let mut chimes = 0.0;
         while i < self.voices.len() {
@@ -2076,8 +2512,8 @@ impl Iterator for Synth {
         let eng = (ex + prop * 1.1 + mech * 0.6) * if tp { 2.6 } else if jet { 3.2 } else { 1.0 };
         // (A helicopter's rotor: its thump carries further than the rest.)
         let hg = dg * (1.0 + 0.35 * (1.0 - dg).max(0.0));
-        let mut el = (eng + fx[0] + ml + sl * 0.3) * dg + hx * hg + w[0] * wg + rx[0] * rg;
-        let mut er = (eng + fx[1] + mr + sr * 0.3) * dg + hx * hg + w[1] * wg + rx[1] * rg;
+        let mut el = (eng + bx[0] + fx[0] + ml + sl * 0.3) * dg + hx * hg + w[0] * wg + rx[0] * rg;
+        let mut er = (eng + bx[1] + fx[1] + mr + sr * 0.3) * dg + hx * hg + w[1] * wg + rx[1] * rg;
         let k = c.abs_k;
         c.abs[0] += (el - c.abs[0]) * k;
         c.abs[1] += (c.abs[0] - c.abs[1]) * k;
@@ -2099,8 +2535,8 @@ impl Iterator for Synth {
             let ie = c.eng_boom.run(ie) * 0.75 + ex * 0.03;
             c.mid_lp[0] += (ml - c.mid_lp[0]) * c.mid_k;
             c.mid_lp[1] += (mr - c.mid_lp[1]) * c.mid_k;
-            il = ie + hi + w[2] + c.mid_lp[0] * 0.8 + sl + fc[0] + rc;
-            ir = ie + hi + w[3] + c.mid_lp[1] * 0.8 + sr + fc[1] + rc;
+            il = ie + hi + w[2] + c.mid_lp[0] * 0.8 + sl + fc[0] + bc[0] + rc;
+            ir = ie + hi + w[3] + c.mid_lp[1] * 0.8 + sr + fc[1] + bc[1] + rc;
             let m = (il + ir) * 0.5;
             c.buf[c.pos] = m;
             for (d, g, side) in TAPS {
@@ -2116,8 +2552,8 @@ impl Iterator for Synth {
 
         // The world, and the warnings (louder in the cockpit, where the speaker is).
         let world = self.world.sample(p.fire, rng);
-        l += world;
-        r += world;
+        l += world + shots[2][0];
+        r += world + shots[2][1];
         // Thunder: in the cockpit heard through the airframe, muffled.
         let (tl, tr) = self.world.thunder(rng);
         let kc = kf(700.0);
@@ -2127,7 +2563,7 @@ impl Iterator for Synth {
         r += tr * (1.0 - x) + self.thunder_lp[1] * x * 0.9;
         // Rain: all round outside; on the glass and roof inside.
         let (ro, ri) = self.rain.sample(&p, rng);
-        let rn = ro * (1.0 - x) + ri * x;
+        let rn = ro * (1.0 - x) + ri * x * self.beds.rain_synth;
         l += rn;
         r += rn * 0.9 + ro * 0.1 * (1.0 - x);
         // Under a voice on the radio the aircraft and the weather step back
@@ -2201,6 +2637,8 @@ mod tests {
         *shared.params.lock() = p;
         let mut s = Synth::new(shared.clone());
         s.p = p;
+        // (AUDIO_SOLO=1: the synthesis alone, to hear what the recordings add; 2: the recordings alone)
+        s.beds.solo = std::env::var("AUDIO_SOLO").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         for _ in 0..RATE * 2 {
             s.next();
         }
@@ -2213,6 +2651,19 @@ mod tests {
             println!("    {}", names.iter().zip(s.meter).map(|(k, m)| format!("{k} {:.3}", (m / n).sqrt())).collect::<Vec<_>>().join("  "));
         }
         x
+    }
+    /// As `render`, with the synthesis alone (`solo` 1) or the recordings alone (2).
+    fn render_solo(p: Params, events: &[Event], secs: f32, solo: u8) -> Vec<[f32; 2]> {
+        let shared = Arc::new(Shared::default());
+        *shared.params.lock() = p;
+        let mut s = Synth::new(shared.clone());
+        s.p = p;
+        s.beds.solo = solo;
+        for _ in 0..RATE * 2 {
+            s.next();
+        }
+        shared.events.lock().extend_from_slice(events);
+        (0..(secs * RATE as f32) as usize).map(|_| [s.next().unwrap(), s.next().unwrap()]).collect()
     }
     fn rms(x: &[[f32; 2]]) -> f32 {
         (x.iter().map(|s| s[0] * s[0] + s[1] * s[1]).sum::<f32>() / (2 * x.len()) as f32).sqrt()
@@ -2736,6 +3187,64 @@ mod tests {
 
     /// `AUDIO_DEMO=/path/demo.wav cargo test audio_demo -- --nocapture` writes a tour of the sounds
     /// (`AUDIO_SCENES=turbojets`: only the scenes with that in their name).
+    /// The recordings against the synthesis they sit under, setting by setting
+    /// (`cargo test --release bed_levels -- --nocapture`): each pair should be
+    /// within a few dB, the recordings a little louder.
+    #[test]
+    fn bed_levels() {
+        let piston = |rpm: f32, power: f32| Params { rpm, power, throttle: power, airspeed: 0.0, ..flying() };
+        let jet = |n1: f32, power: f32| Params { jet: 1.0, n1, rpm: n1 * 3600.0, power, throttle: power, airspeed: 0.0, dist: 85.0, vne: 85.0, ..flying() };
+        let tprop = |rpm: f32, power: f32| Params { jet: 1.0, turboprop: 1.0, four: 1.0, n1: rpm / 1020.0, rpm, power, throttle: power, airspeed: 0.0, dist: 30.0, vne: 120.0, ..flying() };
+        let cases = [
+            ("piston idle", piston(750.0, 0.05)),
+            ("piston cruise", piston(2400.0, 0.65)),
+            ("piston full", piston(2650.0, 1.0)),
+            ("fan idle", jet(0.25, 0.035)),
+            ("fan takeoff", jet(1.0, 1.0)),
+            ("tprop idle", tprop(734.4, 0.05)),
+            ("tprop full", tprop(1020.0, 1.0)),
+        ];
+        for (name, p) in cases {
+            for cabin in [0.0, 1.0] {
+                let p = Params { cabin, ..p };
+                let (syn, rec, both) = (rms(&render_solo(p, &[], 1.5, 1)), rms(&render_solo(p, &[], 1.5, 2)), rms(&render_solo(p, &[], 1.5, 0)));
+                println!("{name:14} {} synth {syn:.4}  rec {rec:.4} ({:+.1} dB)  both {both:.4}", if cabin > 0.5 { "in " } else { "out" }, db(rec, syn));
+                assert!(rec > 1e-4, "{name}: no recording");
+            }
+        }
+        for (name, e, p) in [("touch", Event::Touch(2.5), Params { live: 1.0, master: 1.0, health: 1.0, dist: 16.0, ..Default::default() }), ("clunk", Event::Clunk(1.0), Params { live: 1.0, master: 1.0, health: 1.0, dist: 16.0, cabin: 1.0, ..Default::default() }), ("boom", Event::Boom(1.0), Params { live: 1.0, master: 1.0, health: 1.0, dist: 16.0, ..Default::default() })] {
+            let pk = |x: Vec<[f32; 2]>| x.iter().fold(0.0f32, |m, s| m.max(s[0].abs()).max(s[1].abs()));
+            let (syn, rec) = (render_solo(p, &[e], 2.0, 1), render_solo(p, &[e], 2.0, 2));
+            println!("{name:14} synth rms {:.4} peak {:.3}  rec rms {:.4} peak {:.3}", rms(&syn), pk(syn.clone()), rms(&rec), pk(rec.clone()));
+        }
+        let rain = Params { rain: 1.0, cabin: 1.0, airspeed: 50.0, live: 1.0, master: 1.0, ..Default::default() };
+        println!("rain in        synth {:.4}  rec {:.4}", rms(&render_solo(rain, &[], 1.5, 1)), rms(&render_solo(rain, &[], 1.5, 2)));
+        let flaps = Params { flaps_moving: 1.0, cabin: 1.0, live: 1.0, master: 1.0, ..Default::default() };
+        println!("flaps in       synth {:.4}  rec {:.4}", rms(&render_solo(flaps, &[], 1.5, 1)), rms(&render_solo(flaps, &[], 1.5, 2)));
+        // The reversers and the spoilers have nothing synthesised under them:
+        // set against the engines they come with.
+        for cabin in [0.0, 1.0] {
+            let rolling = Params { airspeed: 25.0, rolling: 55.0, gear: 1.0, cabin, ..jet(0.7, 0.05) };
+            let (eng, rev) = (rms(&render_solo(rolling, &[], 1.5, 0)), rms(&render_solo(Params { reverser: 1.0, ..rolling }, &[], 1.5, 0)));
+            println!("reversers {}  engines alone {eng:.4}  with the reversers {rev:.4} ({:+.1} dB)", if cabin > 0.5 { "in " } else { "out" }, db(rev, eng));
+            assert!(rev > eng * 1.1, "the reversers add nothing");
+            let fast = Params { airspeed: 90.0, cabin, ..jet(0.4, 0.1) };
+            let (eng, sp) = (rms(&render_solo(fast, &[], 1.5, 0)), rms(&render_solo(Params { spoilers: 1.0, ..fast }, &[], 1.5, 0)));
+            println!("spoilers  {}  without {eng:.4}  with {sp:.4} ({:+.1} dB)", if cabin > 0.5 { "in " } else { "out" }, db(sp, eng));
+            // (outside, the wind over the airframe all but covers them)
+            assert!(cabin < 0.5 || sp > eng * 1.05, "the spoilers add nothing in the cockpit");
+        }
+        // The cockpit's controls and the canopy, each against the gear's clunk.
+        let cockpit = Params { live: 1.0, master: 1.0, health: 1.0, dist: 16.0, cabin: 1.0, ..Default::default() };
+        let pk = |x: Vec<[f32; 2]>| x.iter().fold(0.0f32, |m, s| m.max(s[0].abs()).max(s[1].abs()));
+        let clunk = pk(render_solo(cockpit, &[Event::Clunk(1.0)], 1.0, 2));
+        for (name, e) in [("toggle", Event::Switch(Switch::Toggle)), ("knob", Event::Switch(Switch::Knob)), ("button", Event::Switch(Switch::Button)), ("lever", Event::Switch(Switch::Lever)), ("canopy open", Event::Canopy(true)), ("canopy shut", Event::Canopy(false))] {
+            let x = pk(render_solo(cockpit, &[e], 3.0, 2));
+            println!("{name:14} peak {x:.3} ({:+.1} dB against the gear's clunk)", db(x, clunk));
+            assert!(x > 1e-3 && x < clunk * 2.0, "{name}: {x}");
+        }
+    }
+
     #[test]
     fn audio_demo() {
         let Ok(path) = std::env::var("AUDIO_DEMO") else { return };
@@ -2756,6 +3265,13 @@ mod tests {
             ("pull up", Params { warn: Warn { pull_up: true, ..Default::default() }, cabin: 1.0, ..f }, vec![], 2.0),
             ("too low", Params { warn: Warn { too_low: true, ..Default::default() }, cabin: 1.0, ..f }, vec![], 2.0),
             ("stall buffet + horn", Params { airspeed: 28.0, buffet: 0.8, rpm: 1500.0, power: 0.3, cabin: 1.0, warn: Warn { stall: 0.9, ..Default::default() }, ..f }, vec![], 3.0),
+            ("flaps running, cockpit", Params { flaps_moving: 1.0, cabin: 1.0, ..f }, vec![], 3.0),
+            ("cockpit switch: toggle", Params { cabin: 1.0, ..f }, vec![Event::Switch(Switch::Toggle)], 0.6),
+            ("cockpit switch: knob", Params { cabin: 1.0, ..f }, vec![Event::Switch(Switch::Knob)], 0.4),
+            ("cockpit switch: button", Params { cabin: 1.0, ..f }, vec![Event::Switch(Switch::Button)], 0.5),
+            ("cockpit switch: lever", Params { cabin: 1.0, ..f }, vec![Event::Switch(Switch::Lever)], 1.0),
+            ("cockpit canopy opening", Params { cabin: 1.0, ..f }, vec![Event::Canopy(true)], 3.2),
+            ("cockpit canopy shutting", Params { cabin: 1.0, ..f }, vec![Event::Canopy(false)], 3.2),
             ("gear down + clunk", Params { gear: 0.6, gear_moving: 1.0, cabin: 1.0, ..f }, vec![Event::Clunk(1.0)], 2.0),
             ("touchdown", Params { rpm: 900.0, power: 0.1, throttle: 0.0, airspeed: 30.0, rolling: 30.0, gear: 1.0, ..f }, vec![Event::Touch(2.0)], 2.5),
             ("structural failure", Params { cabin: 1.0, ..f }, vec![Event::Snap(1.0)], 2.0),
@@ -2774,6 +3290,13 @@ mod tests {
             ("turbojets at 80%, cockpit", Params { jet: 1.0, fighter: 2.0, n1: 0.8, rpm: 6000.0, power: 0.35, throttle: 0.5, airspeed: 30.0, cabin: 1.0, ..f }, vec![], 4.0),
             ("turbojets at military power", Params { jet: 1.0, fighter: 2.0, n1: 1.0, rpm: 7460.0, power: 1.0, throttle: 1.0, airspeed: 30.0, dist: 26.0, ..f }, vec![], 4.0),
             ("turbojets in afterburner", Params { jet: 1.0, fighter: 2.0, n1: 1.0, rpm: 7460.0, power: 1.8, throttle: 1.0, burner: 1.0, airspeed: 30.0, dist: 26.0, ..f }, vec![], 5.0),
+            ("airliner idling, outside", Params { jet: 1.0, four: 0.0, n1: 0.22, rpm: 790.0, power: 0.03, throttle: 0.0, airspeed: 0.0, dist: 60.0, vne: 85.0, ..f }, vec![], 4.0),
+            ("airliner take-off power, outside", Params { jet: 1.0, four: 0.0, n1: 0.95, rpm: 3420.0, power: 1.0, throttle: 1.0, airspeed: 20.0, dist: 60.0, vne: 85.0, ..f }, vec![], 5.0),
+            ("airliner climbing, flight deck", Params { jet: 1.0, four: 0.0, n1: 0.9, rpm: 3240.0, power: 0.85, throttle: 0.85, airspeed: 60.0, cabin: 1.0, vne: 85.0, ..f }, vec![], 5.0),
+            ("airliner reversers on the rollout, outside", Params { jet: 1.0, four: 0.0, n1: 0.7, rpm: 2520.0, power: 0.05, throttle: 0.0, airspeed: 25.0, rolling: 55.0, gear: 1.0, reverser: 1.0, dist: 60.0, vne: 85.0, ..f }, vec![], 4.0),
+            ("airliner reversers on the rollout, flight deck", Params { jet: 1.0, four: 0.0, n1: 0.7, rpm: 2520.0, power: 0.05, throttle: 0.0, airspeed: 25.0, rolling: 55.0, gear: 1.0, reverser: 1.0, cabin: 1.0, vne: 85.0, ..f }, vec![], 4.0),
+            ("airliner spoilers up, flight deck", Params { jet: 1.0, four: 0.0, n1: 0.4, rpm: 1440.0, power: 0.1, throttle: 0.1, airspeed: 90.0, spoilers: 1.0, cabin: 1.0, vne: 85.0, ..f }, vec![], 4.0),
+            ("airliner touchdown, flight deck", Params { jet: 1.0, four: 0.0, n1: 0.3, rpm: 1080.0, power: 0.05, throttle: 0.0, airspeed: 30.0, rolling: 60.0, gear: 1.0, cabin: 1.0, vne: 85.0, ..f }, vec![Event::Touch(1.5)], 3.0),
             ("turboprops at ground idle", Params { jet: 1.0, turboprop: 1.0, four: 1.0, n1: 0.72, rpm: 734.4, power: 0.05, throttle: 0.0, airspeed: 0.0, dist: 30.0, ..f }, vec![], 4.0),
             ("turboprops at take-off power", Params { jet: 1.0, turboprop: 1.0, four: 1.0, n1: 1.0, rpm: 1020.0, power: 1.0, throttle: 1.0, airspeed: 20.0, dist: 30.0, ..f }, vec![], 5.0),
             ("turboprops cruising, flight deck", Params { jet: 1.0, turboprop: 1.0, four: 1.0, n1: 1.0, rpm: 1020.0, power: 0.75, throttle: 0.75, airspeed: 60.0, cabin: 1.0, ..f }, vec![], 5.0),

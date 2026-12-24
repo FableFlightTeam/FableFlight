@@ -87,6 +87,7 @@ impl Game {
             let Some(i) = self.hotspot_under_mouse() else { return };
             let h = self.cockpit_controls[i].0;
             if h.hold.is_none() {
+                self.switch_sound(h.click);
                 if let Some(k) = h.click.and_then(Self::action_key) {
                     self.key(k);
                 } else if let Some(id) = h.click { self.cockpit_action(id); }
@@ -99,10 +100,32 @@ impl Game {
                     self.hot_keys.remove(&k);
                 }
             } else if h.hold.is_some() {
+                self.switch_sound(h.click);
                 if let Some(k) = h.click.and_then(Self::action_key) {
                     self.key(k);
                 }
             }
+        }
+    }
+
+    /// The click of the cockpit control a hotspot works (`audio::Switch`):
+    /// none for the continuous ones (throttles, mixture, trim, toe brakes,
+    /// the push to talk), whose levers slide rather than click.
+    fn switch_sound(&self, id: Option<&str>) {
+        use audio::Switch::*;
+        let Some(id) = id else { return };
+        let kind = match id {
+            _ if ["throttle", "mixture", "trim_up", "trim_down", "trim_left", "trim_right", "cowl", "eng1_", "eng2_", "brake_left", "brake_right", "atc_talk"].iter().any(|p| id.starts_with(p)) => return,
+            "gear" | "speedbrake" | "parking_brake" | "flaps_up" | "flaps_down" | "reversers" | "rotor_brake" | "fuel_control_l" | "fuel_control_r" | "canopy" => Lever,
+            "ap" | "ap_disc" | "ap_vs" | "ap_nav" | "ap_apr" | "ap_alt" | "ap_at" | "athr_disc" | "heading_sync" | "fire_missile" | "target_lock" | "stage" | "starter" | "trim_release" => Button,
+            // (the Archer's magnetos are rockers)
+            "mag_left" | "mag_right" => Toggle,
+            _ if id.ends_with("_up") || id.ends_with("_down") || id.ends_with("_left") || id.ends_with("_right") || id.ends_with("_next") || id.ends_with("_prev") => Knob,
+            "baro_qnh" | "eng_mode" | "ignition" => Knob,
+            _ => Toggle,
+        };
+        if let Some(a) = &self.audio {
+            a.event(audio::Event::Switch(kind));
         }
     }
 
@@ -114,6 +137,7 @@ impl Game {
         let steps = self.wheel_acc.steps(i, d);
         for _ in 0..steps.unsigned_abs() {
             let id = if steps > 0 { up } else { down };
+            self.switch_sound(Some(id));
             if let Some(k) = Self::action_key(id) {
                 if let Some(opposite) = Self::action_key(if steps > 0 { down } else { up }) {
                     self.hot_keys.remove(&opposite);
@@ -154,6 +178,7 @@ impl Game {
         if let Some((i, t0, false)) = self.hot_press {
             if let Some(k) = self.cockpit_controls.get(i).and_then(|e| e.0.hold).and_then(Self::action_key) {
                 if self.real - t0 > 0.35 {
+                    self.switch_sound(self.cockpit_controls[i].0.hold);
                     self.key(k);
                     self.hot_keys.insert(k);
                     self.hot_press = Some((i, t0, true));

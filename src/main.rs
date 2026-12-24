@@ -901,6 +901,8 @@ struct Game {
     prev_vs: f64,
     prev_gear: f64,
     prev_flaps: f64,
+    /// where the canopy was last frame (its sound starts as it starts moving)
+    prev_canopy: f64,
     quit: bool,
     /// why the game is quitting, for the log.
     quit_why: &'static str,
