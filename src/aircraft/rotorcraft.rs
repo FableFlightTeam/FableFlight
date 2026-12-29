@@ -312,6 +312,9 @@ pub struct Structure {
     /// the tail boom), as (z, y, half width) going aft (body frame): what a
     /// blade flapping down over the tail strikes
     pub boom: &'static [(f64, f64, f64)],
+    /// where the tail boom proper starts, aft of the cabin and cowlings (body z, m): aft
+    /// of it a strike takes the boom off, forward of it the cabin or the engines take it.
+    pub boom_from: f64,
     /// where the tail's mass is (body frame): what the fuselage loses with the boom
     pub tail_cg: glam::DVec3,
     /// each engine's air intake and exhaust (body frame)

@@ -973,7 +973,7 @@ impl Plane {
                 self.lose_fan(hs, rc, if water { "WATER" } else if bld.is_some() { "BUILDING" } else { "GROUND STRIKE" });
             }
         }
-        let boom_from = rc.structure.boom.iter().find(|b| b.2 < 0.3).map_or(f64::INFINITY, |b| b.0);
+        let boom_from = rc.structure.boom_from;
         // The skids: points along each tube's flat run, between its front and
         // rear legs, and up its toe, each a share of the cross tubes' spring.
         // What touches is the tube's underside (the leg's `at` is its centre).

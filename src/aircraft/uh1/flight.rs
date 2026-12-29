@@ -219,6 +219,7 @@ pub static ROTOR: Rotorcraft = Rotorcraft {
         seize: 72_000.0,
         // the cowlings' top, then the boom's, then the fin, going aft ([TM] figure 2-2).
         boom: &[(0.10, 1.08, 0.45), (1.80, 1.06, 0.45), (2.25, 0.98, 0.42), (2.60, 0.30, 0.38), (7.10, 0.47, 0.14)],
+        boom_from: 2.60,
         // est.: the boom, the fin, the elevator and the gearboxes.
         tail_cg: DVec3::new(0.0, 0.35, 5.6),
         intakes: &[DVec3::new(0.0, 0.90, 0.46)],

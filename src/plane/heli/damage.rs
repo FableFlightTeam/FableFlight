@@ -948,7 +948,7 @@ impl Plane {
                         hs.harm.emit(pw, v, Fx::Sparks);
                     }
                     // the boom (thin, aft of the cowlings) is cut through; over the cowlings the engines take it
-                    let boom_from = rc.structure.boom.iter().find(|b| b.2 < 0.3).map_or(2.6, |b| b.0);
+                    let boom_from = rc.structure.boom_from;
                     if z >= boom_from && (fast > 0.3 || hs.harm.rand() < 0.5) {
                         self.lose_boom(hs, rc, z, "BLADE STRIKE");
                     } else if z < boom_from {

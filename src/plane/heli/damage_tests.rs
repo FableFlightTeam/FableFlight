@@ -513,3 +513,17 @@ fn it_lands_on_a_roof() {
     assert!(p.on_ground && agl > 30.0 && agl < 32.5, "{agl:.2}");
     assert!(blades_left(&p).iter().all(|b| *b == 1.0) && p.dmg.hull == 0.0 && !p.dmg.tail.is_some());
 }
+
+/// The boom starts where the drawn one breaks off, so that a strike anywhere
+/// along it takes it off, and one on the cabin does not.
+#[test]
+fn the_boom_starts_where_it_breaks() {
+    for spec in [&h145::SPEC, &crate::aircraft::uh1::SPEC] {
+        let st = &spec.rotor.unwrap().structure;
+        let z = spec.tail.break_z[0] as f64;
+        assert!((st.boom_from - z).abs() < 0.3, "{}: {} against {z}", spec.name, st.boom_from);
+        assert!(st.boom.iter().any(|b| b.0 == st.boom_from), "{}: not a station of its outline", spec.name);
+        // (the mid-boom and tail points are the boom's)
+        assert!(spec.tail_pts.iter().any(|p| p[2] as f64 > st.boom_from), "{}", spec.name);
+    }
+}

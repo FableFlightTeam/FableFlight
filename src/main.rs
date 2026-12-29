@@ -1095,6 +1095,8 @@ struct Game {
     radios: nav::Radios,
     /// waiting on the ground for the terrain to load: where, and until when at most
     hold_spot: Option<(f64, f64, f64)>,
+    /// the height of the roof the held aircraft was saved on, if any (flightsave.rs)
+    hold_roof: Option<f64>,
     /// the AI copilot's tool calls, and the screenshots waiting for a frame
     mcp_calls: Option<crossbeam_channel::Receiver<mcp::rpc::Call>>,
     mcp_shots: Vec<copilot::PendingShot>,

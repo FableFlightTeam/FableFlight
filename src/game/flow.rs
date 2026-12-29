@@ -37,7 +37,7 @@ impl Game {
         self.ap.disengage();
         // (a trainer flight, if one was flying, is over; one starting sets itself up after)
         self.trainer = None;
-        self.hold_spot = None;
+        (self.hold_spot, self.hold_roof) = (None, None);
         self.plane.parking_brake = false;
         self.mcp_throttle = None;
         self.plane = Plane::spawn(self.spec, lat, lon, alt, heading, speed);

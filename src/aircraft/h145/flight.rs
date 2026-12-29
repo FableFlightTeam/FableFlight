@@ -243,6 +243,7 @@ pub static ROTOR: Rotorcraft = Rotorcraft {
         seize: 40_000.0,
         // [R]'s side and plan views: the cowlings' top, then the boom's, going aft.
         boom: &[(0.85, 1.40, 0.57), (1.50, 1.26, 0.52), (2.00, 1.14, 0.44), (2.40, 1.02, 0.32), (2.70, 0.88, 0.22), (4.00, 0.81, 0.18), (5.50, 0.72, 0.17)],
+        boom_from: 2.70,
         // est.: the boom, the Fenestron and the stabiliser's mass about 5.5 m aft.
         tail_cg: DVec3::new(0.0, 0.55, 5.50),
         // the intakes over the gearbox, the exhausts aft of them on each flank (exterior.rs)
