@@ -218,6 +218,10 @@ fn blade_nrm(n: vec3f, p: vec3f, uv: vec2f, mat: vec4f) -> vec3f {
     let pt = u32(in.mat.y + 0.5);
     if ((pt == P_FUSE || pt == P_COWL || pt == P_LINING) && window_pa28(in.L) < 0.0) { discard; }
   }
+  if (kind() == 19u) {
+    let pt = u32(in.mat.y + 0.5);
+    if ((pt == P_FUSE || pt == P_COWL || pt == P_LINING) && window_uh1(in.L) < 0.0) { discard; }
+  }
   if (cut_here(in.L, u32(in.mat.y + 0.5)) || u32(in.mat.x + 0.5) == M_GLASS || u32(in.mat.x + 0.5) == M_PROPDISC || u32(in.mat.x + 0.5) == M_PLUME || tear_d(in.L) > 0.0) { discard; }
 }
 
@@ -265,8 +269,12 @@ fn window(p: vec3f) -> f32 {
   if (kind() == 1u) { return window747(p); }
   // The H145: its glazing (window_h145, small enough for the generic shader too).
   if (kind() == 18u) { return window_h145(p); }
-  // The Huey's likewise (window_uh1, skinuh1.wgsl).
-  if (kind() == 19u) { return window_uh1(p); }
+  // The Huey's (window_uh1, skinuh1.wgsl), in its specialised shader only, as the
+  // Archer's below.
+  if (kind() == 19u) {
+    if (KIND == 19u) { return window_uh1(p); }
+    return 1.0;
+  }
   if (kind() == 10u) { return window_bonanza(p); }
   // The Archer's windows (window_pa28), in its specialised shader only, as the
   // A380's (see relief320): in the generic one, which draws it only until that is
@@ -2779,9 +2787,10 @@ fn surface(in: VOut) -> Shaded {
         // (Only the Hornet's: on a camouflage the tans and greens are not stains.)
         rough = 0.48 + 0.14 * ns.g - select(0.0, 0.12, kind() == 2u) * smoothstep(0.02, 0.10, paint.r - paint.b);
         // (The Hornet's own: its walkways, radome, chalked and rubbed panels; pit18.wgsl.)
-        if (kind() == 2u) { rough = rough18(L, in.Nl, paint.rgb, ns.g, px); }
+        // (These, and the two fighters' nozzles below, in their specialised shaders only.)
+        if (KIND == 2u) { rough = rough18(L, in.Nl, paint.rgb, ns.g, px); }
         // (The Phantom's satin camouflage and the bare titanium round and behind its jet pipes; pit18.wgsl.)
-        if (kind() == 3u) {
+        if (KIND == 3u) {
           let bare = metal4(L);
           rough = rough4(L, in.Nl, ns.g, bare);
           metal = 0.85 * bare;
@@ -3118,13 +3127,13 @@ fn surface(in: VOut) -> Shaded {
             rough = 0.45 + 0.2 * fine.g;
             metal = 0.8;
           }
-          if (kind() == 2u) {
+          if (KIND == 2u) {
             // (The Hornet's twelve flaps and their seals: pit18.wgsl.)
             let nf = nozzle18(L, vec2f(abs(L.x) - nzl.x, L.y - nzl.y), s, fine.r);
             albedo = nf.rgb;
             rough = nf.a;
           }
-          if (kind() == 3u) {
+          if (KIND == 3u) {
             let nf = nozzle4(L, vec2f(abs(L.x) - nzl.x, L.y - nzl.y), s, fine.r);
             albedo = nf.rgb;
             rough = nf.a;
@@ -3136,8 +3145,8 @@ fn surface(in: VOut) -> Shaded {
           metal = 0.2;
           albedo = vec3f(0.035, 0.032, 0.03) * (0.6 + 0.8 * fine.g);
           let deep = sat((nzl.z - L.z) / nl.y);
-          if (kind() == 2u) { albedo = inside18(vec2f(abs(L.x) - nzl.x, L.y - nzl.y), L.z, deep, fine.g); }
-          if (kind() == 3u) { albedo = inside4(vec2f(abs(L.x) - nzl.x, L.y - nzl.y), L.z, deep, fine.g); }
+          if (KIND == 2u) { albedo = inside18(vec2f(abs(L.x) - nzl.x, L.y - nzl.y), L.z, deep, fine.g); }
+          if (KIND == 3u) { albedo = inside4(vec2f(abs(L.x) - nzl.x, L.y - nzl.y), L.z, deep, fine.g); }
           let fl = 0.8 + 0.4 * nz(vec3f(L.xy * 4.0, G.time.x * 7.0)).r;
           let dry = dry_power();
           var heat = burner() * fl * mix(0.35, 1.3, deep) + dry * dry * 0.03 * deep;
@@ -4004,6 +4013,7 @@ fn uh1_roof(L: vec3f) -> bool { return kind() == 19u && L.y + UH_H0 > 2.07 && L.
   if (kind() == 15u) { d = window_a380(in.L) - 0.015; }
   // (The Archer's likewise: `window` gives them only in its specialised shader.)
   if (kind() == 17u) { d = window_pa28(in.L); }
+  if (kind() == 19u) { d = window_uh1(in.L); }
   let cov = 1.0 - smoothstep(-px, px, d);
   if (cov <= 0.0) { discard; }
   let ndv = max(dot(N, -V), 0.0);

@@ -219,8 +219,8 @@ fn legend(style: u32, s: u32, uv: vec2f, asp: f32, px: f32, seed: f32) -> Legend
       let d = abs(wrapa(ang - a0)) * rr;
       var a = (1.0 - smoothstep(0.035, 0.035 + aa * 2.0, d)) * step(0.44, rr) * step(rr, 0.58);
       let lp = vec2f(sin(a0), cos(a0)) * 0.78;
-      if (kind() == 1u) {
-        // The 747's: OFF, AUTO, ON, BOTH; a scale of more positions is marked at its ends.
+      if (KIND == 1u) {
+        // The 747's (in its specialised shader only, as the checklist below): OFF, AUTO, ON, BOTH; a scale of more positions is marked at its ends.
         let few = array<u32, 4>(S_OFF, S_AUTO, S_ON, S_BOTH);
         if (n < 4.5) { a = max(a, str_at(uv, lp, few[u32(k)], 0.13, aa, 0.0)); }
         else if (k == 0.0) { a = max(a, str_at(uv, lp, S_LO, 0.13, aa, 0.0)); }
@@ -245,7 +245,9 @@ fn legend(style: u32, s: u32, uv: vec2f, asp: f32, px: f32, seed: f32) -> Legend
       r.glow = ink * a;
     }
     case 7u: { // a printed card: black text lines on white
-      if (s > 0u && kind() == 1u) {
+      // (the 747's checklist, in its specialised shader only: the generic one is as
+      // large as the Windows CI's WARP survives)
+      if (s > 0u && KIND == 1u) {
         r.col = vec3f(0.03);
         r.a = checklist747(uv, asp, aa);
         return r;
@@ -728,17 +730,21 @@ fn cdu_screen(p: vec2f, px: f32, centre: bool) -> vec3f {
     // The legs: course and distance over each waypoint, its speed and height.
     let wpt = array<u32, 6>(S_CARPE, S_DERBY, S_OAK, S_SFO, S_CARPE, S_DERBY);
     if (row < 5u) {
+      // (which word and which number stands here is picked first, for one call of
+      // each: every call is inlined, and this shader is near the most WARP takes)
       let k = f32(row);
-      if (big) {
-        c = put(c, select(C_WHITE, C_MAG, row == 0u), str_at(p, vec2f(-0.93, ly), wpt[row], 0.11, aa, -1.0));
-        c = put(c, C_WHITE, num_at(p, vec2f(0.42, ly), 280.0 - k * 10.0, 0u, 3u, 0.095, aa, 1.0));
-        c = put(c, C_WHITE, seg_line(p, vec2f(0.46, ly - 0.045), vec2f(0.51, ly + 0.045), 0.006, aa));
-        c = put(c, C_WHITE, num_at(p, vec2f(0.93, ly), 12000.0 - k * 2000.0, 0u, 4u, 0.095, aa, 1.0));
-      } else {
-        c = put(c, C_WHITE, num_at(p, vec2f(-0.93, ly), 95.0 + k * 17.0, 0u, 3u, 0.075, aa, -1.0));
-        c = put(c, C_WHITE, num_at(p, vec2f(0.0, ly), 35.0 - k * 6.0, 0u, 1u, 0.075, aa, 1.0));
-        c = put(c, C_WHITE, str_at(p, vec2f(0.04, ly), S_NM, 0.075, aa, -1.0));
+      let left = p.x < select(-0.3, 0.44, big);
+      var at = select(0.93, 0.42, left);
+      var v = select(12000.0 - k * 2000.0, 280.0 - k * 10.0, left);
+      var digits = select(4u, 3u, left);
+      if (!big) {
+        at = select(0.0, -0.93, left);
+        v = select(35.0 - k * 6.0, 95.0 + k * 17.0, left);
+        digits = select(1u, 3u, left);
       }
+      c = put(c, C_WHITE, num_at(p, vec2f(at, ly), v, 0u, digits, select(0.075, 0.095, big), aa, select(1.0, -1.0, !big && left)));
+      c = put(c, select(C_WHITE, C_MAG, big && row == 0u), str_at(p, vec2f(select(0.04, -0.93, big), ly), select(S_NM, wpt[row], big), select(0.075, 0.11, big), aa, -1.0));
+      if (big) { c = put(c, C_WHITE, seg_line(p, vec2f(0.46, ly - 0.045), vec2f(0.51, ly + 0.045), 0.006, aa)); }
     }
     return c;
   }
@@ -762,8 +768,8 @@ fn display747(id: u32, uv: vec2f, px: f32) -> vec3f {
     case 21u: { c = nd(uv, pu); }
     case 22u: { c = eicas(uv, pu); }
     case 23u: { c = eicas2(uv, pu); }
-    case 24u: { c = cdu_screen(uv, pu, false); }
-    case 25u: { c = cdu_screen(uv, pu, true); }
+    // (one call: two, and its body is inlined twice, see plane.wgsl `window`)
+    case 24u, 25u: { c = cdu_screen(uv, pu, id == 25u); }
     case 26u: { // radio frequency, green
       c = put(c, C_GREEN, num_at(uv * vec2f(2.6, 1.0), vec2f(0.0), 118.3 + floor(hash1(floor(uv.x + 3.0)) * 400.0) * 0.025, 2u, 1u, 0.95, pu * 2.6, 0.0) * 0.9);
       return c;
