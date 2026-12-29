@@ -46,6 +46,7 @@ pub const BASE: &str = "eng";
 /// The languages that ship with the game, compiled in.
 const BUILTIN: &[(&str, &str)] = &[
     ("eng", include_str!("../assets/locales/eng.lng")),
+    ("ca", include_str!("../assets/locales/ca.lng")),
     ("fr", include_str!("../assets/locales/fr.lng")),
     ("ko", include_str!("../assets/locales/ko.lng")),
 ];
