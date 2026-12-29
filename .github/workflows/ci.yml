@@ -39,6 +39,26 @@ jobs:
       - name: Build
         run: cargo build --release --locked
 
+      # The Windows build of this commit, for someone to try on a machine CI
+      # doesn't have (an AMD card, say: issue #130) without waiting for a
+      # release. Taken straight after the build, so it is there even when a
+      # later step fails, and before the WARP below lands next to the game.
+      # The PDB names functions in a crash stack. Kept two weeks.
+      - name: Upload the Windows build
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: fableflight-windows-x86_64
+          path: |
+            target/release/fablegame.exe
+            target/release/fablegame.pdb
+            target/release/fableflight-launcher.exe
+            target/release/fableflight-mcp.exe
+            README.md
+            LICENSE
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Test
         run: "cargo test --release --locked -- --skip aircraft::"
 
