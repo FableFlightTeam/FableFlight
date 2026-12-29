@@ -25,6 +25,15 @@
 //!   <https://www.airportal.go.kr/file/htmlOpen/upload/aircraft/PA-28-181%20Archer%20III.pdf>
 //! - [N] Photographs of N343MM itself (paint, antennas, wheel fairings).
 //!   <https://airport-data.com/aircraft/N343MM.html>
+//! - [W] Photographs of other Archer IIIs on Wikimedia Commons, used for the
+//!   shapes the drawing does not give (cowling, inlets, spinner, windows,
+//!   wheel fairings, leg fairings, louvres, beads, rivet rows): D-ECFT,
+//!   D-ETIV, D-ETPA, PH-AEE, OH-PLL (side views), SE-MHT (from below,
+//!   landing, main fairings off), VH-NRP (from ahead).
+//!   For example
+//!   <https://commons.wikimedia.org/wiki/File:Piper_PA-28-181_Archer_III_(D-ECFT)_01.jpg>;
+//!   the others are named "Piper PA-28-181 Archer III" with their
+//!   registration there. None of them is N343MM.
 //!
 //! # The figures used (units as published; metres in the code)
 //!
@@ -130,8 +139,13 @@
 //! clearing it by about 0.17 m; the fuselage's width outside (1.12 m); door,
 //! baggage door and window outlines (from the drawing and photographs);
 //! panel seam and rivet positions (typical of the type, not from drawings);
-//! the antennas' places (from photographs of N343MM); the induction air
-//! inlet under the spinner; inertias.
+//! the antennas' places (from photographs of N343MM); the cowling's cheeks,
+//! inlets and the two ports on its left, the wheel and leg fairings and the
+//! wing tip's rake (all scaled from [W], good to 2-3 cm); inertias.
+//!
+//! The cowling ahead of the firewall and the wing's tip are drawn with
+//! shapes of their own (`skin_pt`, `wing_drawn`); `sec` and `wing_sect`,
+//! which the physics, bird strikes and damage use, are not changed by them.
 //!
 //! Not reproduced: the Piper emblem and the "Archer III" script on the
 //! cowling and fin are trademarks and are left off.
@@ -195,7 +209,7 @@ pub const LIVERIES: &[Livery] = &[
         still: include_bytes!("../../../assets/aircraft/liveries/pa28_n343mm.png"),
     },
     Livery {
-        name: "Club red (fictional)",
+        name: "Club red",
         colours: [[0.42, 0.012, 0.012, 2.0], [0.80, 0.80, 0.78, 0.0], [0.015, 0.015, 0.018, 0.0], [0.42, 0.012, 0.012, 0.0]],
         title: "N181FB",
         paint: None,
@@ -203,7 +217,7 @@ pub const LIVERIES: &[Livery] = &[
         still: include_bytes!("../../../assets/aircraft/liveries/pa28_red.png"),
     },
     Livery {
-        name: "Green & cream (fictional)",
+        name: "Green & cream",
         colours: [[0.012, 0.085, 0.040, 1.0], [0.78, 0.74, 0.60, 0.0], [0.50, 0.36, 0.06, 0.0], [0.78, 0.74, 0.60, 0.0]],
         title: "N428FF",
         paint: None,
@@ -556,10 +570,6 @@ const FUSE: [[f32; 7]; 32] = [
     [4.400, 0.072, 0.243, 0.012, -0.220, 2.2, 2.2],
     [4.524, 0.040, 0.226, 0.008, -0.210, 2.0, 2.0], // tail cone end
 ];
-/// The nose bowl's flat face, where the cowling's skin starts: the rounded
-/// lip ahead of it (the first key) is left off so the face is wide enough
-/// for the round cooling inlets either side of the spinner.
-pub const NOSE_FACE_Z: f32 = -2.130;
 pub const TAIL_Z: f32 = 4.524;
 /// The firewall and the cowling's aft edge.
 pub const FIREWALL_Z: f32 = -1.050;
@@ -578,9 +588,12 @@ pub struct Sec {
     pub nb: f32,
 }
 
-/// Monotone cubic through the keys (no overshoot between stations).
+/// Monotone cubic through the fuselage's keys (no overshoot between stations).
 fn pchip(col: usize, z: f32) -> f32 {
-    let k = &FUSE;
+    keyed(&FUSE, col, z)
+}
+/// Monotone cubic through column `col` of a table of keys at `k[i][0]`.
+fn keyed<const N: usize>(k: &[[f32; N]], col: usize, z: f32) -> f32 {
     let n = k.len();
     if z <= k[0][0] {
         return k[0][col];
@@ -611,6 +624,71 @@ fn pchip(col: usize, z: f32) -> f32 {
 pub fn sec(z: f32) -> Sec {
     Sec { w: pchip(1, z), top: pchip(2, z), mid: pchip(3, z), bot: pchip(4, z), nt: pchip(5, z), nb: pchip(6, z) }
 }
+/// Where the cowling's front face stands, and where its shape has run out
+/// into the plain sections (`skin_pt`).
+pub const COWL_FACE_Z: f32 = -2.085;
+const COWL_AFT_Z: f32 = -1.35;
+/// The rounding of the face's outer edge.
+const COWL_LIP: f32 = 0.018;
+
+/// The skin's outline at station z, as `sec_pt`, with the cowling's own
+/// shape ahead of `COWL_AFT_Z`: from photographs of the type ([W]) the
+/// round inlets stand at the front of two cheeks either side of the
+/// spinner, with a shallow valley between them on top, which run out into
+/// the plain section ahead of the firewall. Only what is drawn: `sec` (the
+/// drag, bird strikes, contacts) is unchanged.
+pub fn skin_pt(z: f32, th: f32) -> Vec2 {
+    let plain = sec(z);
+    let p = sec_pt(&plain, th);
+    if z >= COWL_AFT_Z {
+        return p;
+    }
+    let z = z.max(COWL_FACE_Z);
+    // (the face stands behind the drawing's nose: its outline is drawn back with it)
+    let s = sec(z - 0.045 * (1.0 - smoothstep(COWL_FACE_Z, -1.80, z)));
+    let c = Vec2::new(0.0, plain.mid);
+    let d = p - c;
+    let r0 = d.length();
+    if r0 < 1e-5 {
+        return p;
+    }
+    let u = d / r0;
+    // The core round the spinner, widening quickly into the section.
+    let t = ((z - COWL_FACE_Z) / 0.50).clamp(0.0, 1.0);
+    let w = 0.20 + (s.w - 0.20) * (1.0 - (1.0 - t) * (1.0 - t)).sqrt();
+    let (h, n) = if u.y > 0.0 { (s.top - c.y, s.nt) } else { (c.y - s.bot, s.nb) };
+    let core = ((u.x.abs() / w).powf(n) + (u.y.abs() / h).powf(n)).powf(-1.0 / n);
+    // The cheek: a round tube at the inlet, growing taller going aft.
+    let k = smoothstep(COWL_FACE_Z, -1.60, z);
+    let mix = |a: f32, b: f32| a + (b - a) * k;
+    let (cx, cy) = (mix(INLET[0], s.w * 0.62), mix(INLET[1], s.mid + 0.05));
+    let rx = mix(CHEEK_R, s.w - cx).max(s.w - cx);
+    let ry = mix(CHEEK_R, 0.85 * (s.top - cy));
+    let f = |r: f32| {
+        let q = c + u * r;
+        let a = r - core;
+        let b = (Vec2::new((q.x.abs() - cx) / rx, (q.y - cy) / ry).length() - 1.0) * rx.min(ry);
+        let kk = 0.07;
+        let m = (kk - (a - b).abs()).max(0.0) / kk;
+        a.min(b) - m * m * kk * 0.25
+    };
+    let mut hi = 0.80;
+    while hi > 0.02 && f(hi - 0.01) > 0.0 {
+        hi -= 0.01;
+    }
+    let mut lo = hi - 0.01;
+    for _ in 0..16 {
+        let m = (lo + hi) * 0.5;
+        if f(m) > 0.0 { hi = m } else { lo = m }
+    }
+    let e = smoothstep(-1.78, COWL_AFT_Z, z);
+    let mut r = lo * (1.0 - e) + r0 * e;
+    let q = 1.0 - (z - COWL_FACE_Z) / COWL_LIP;
+    if q > 0.0 {
+        r -= COWL_LIP * (1.0 - (1.0 - q * q).max(0.0).sqrt());
+    }
+    c + u * r
+}
 /// Point on a section at angle th (0 = top, pi/2 = right side, pi = bottom).
 pub fn sec_pt(s: &Sec, th: f32) -> Vec2 {
     let (sn, cs) = th.sin_cos();
@@ -620,7 +698,7 @@ pub fn sec_pt(s: &Sec, th: f32) -> Vec2 {
     Vec2::new(s.w * e(sn), s.mid + h * e(cs))
 }
 pub fn fuse_pt(z: f32, th: f32) -> Vec3 {
-    let p = sec_pt(&sec(z), th);
+    let p = skin_pt(z, th);
     Vec3::new(p.x, p.y, z)
 }
 /// Outward normal of the fuselage skin at (z, th).
@@ -632,11 +710,10 @@ pub fn fuse_n(z: f32, th: f32) -> Vec3 {
 }
 /// Angle on the section at z whose point is at height y on the right side.
 pub fn fuse_th(z: f32, y: f32) -> f32 {
-    let s = sec(z);
     let (mut a, mut b) = (0.0f32, PI);
     for _ in 0..30 {
         let m = (a + b) * 0.5;
-        if sec_pt(&s, m).y > y { a = m } else { b = m }
+        if skin_pt(z, m).y > y { a = m } else { b = m }
     }
     (a + b) * 0.5
 }
@@ -697,11 +774,14 @@ pub fn window(p: Vec3) -> f32 {
 /// (the glass runs over the top between the posts).
 pub const WS: [[f32; 2]; 5] = [[-0.93, 0.44], [-0.55, 0.30], [-0.235, 0.72], [-0.20, 0.86], [-0.97, 0.86]];
 /// The first side window (z, y): the straight edges of its rounded outline.
-pub const W1: [[f32; 2]; 5] = [[-0.43, 0.27], [0.45, 0.27], [0.45, 0.68], [-0.14, 0.68], [-0.445, 0.30]];
+pub const W1: [[f32; 2]; 5] = [[-0.27, 0.36], [0.41, 0.36], [0.41, 0.625], [-0.115, 0.625], [-0.285, 0.385]];
 /// The second and third windows, each side: z0, y0, z1, y1 of the rounded
 /// rectangle's straight edges (the corners round off by `WIN_R` beyond them).
-pub const WINDOWS: [[f32; 4]; 2] = [[0.56, 0.235, 1.10, 0.60], [1.21, 0.215, 1.60, 0.50]];
-pub const WIN_R: f32 = 0.035;
+pub const WINDOWS: [[f32; 4]; 2] = [[0.615, 0.30, 1.06, 0.545], [1.27, 0.265, 1.60, 0.41]];
+/// (Sizes scaled from side views of three Archer IIIs, [W], averaging a view
+/// from ahead of the beam with one from behind it: 0.74 x 0.34 m, 0.53 x
+/// 0.32 and 0.41 x 0.23, good to some 3 cm.)
+pub const WIN_R: f32 = 0.05;
 /// The windshield's top edge: its station on the centre line, and how far
 /// aft it runs per square metre out (an estimate from photographs).
 pub const HEADER_Z: f32 = -0.42;
@@ -743,27 +823,26 @@ pub const COWL_SPLIT_Y: f32 = 0.10;
 fn fuselage(b: &mut Builder) {
     // Stations: finer round the nose bowl, the windshield and the tail cap.
     let mut zs = Vec::new();
-    let mut z = NOSE_FACE_Z;
+    let mut z = COWL_FACE_Z;
     while z < TAIL_Z - 0.005 {
         zs.push(z);
-        z += if z < -1.95 { 0.010 } else if z < -0.1 && z > -1.0 { 0.025 } else if z > 4.3 { 0.015 } else { 0.035 };
+        z += if z < COWL_FACE_Z + COWL_LIP { 0.0030 } else if z < -1.95 { 0.010 } else if z < COWL_AFT_Z { 0.020 } else if z < -0.1 && z > -1.0 { 0.025 } else if z > 4.3 { 0.015 } else { 0.035 };
     }
     zs.push(TAIL_Z);
     for split in [FIREWALL_Z, TAILCONE_Z] {
         let k = zs.iter().position(|&z| z > split).unwrap();
         zs[k - 1] = split;
     }
-    const NT: usize = 80; // round one side, top to keel
+    const NT: usize = 112; // round one side, top to keel
     let rows: Vec<Vec<SP>> = zs
         .iter()
         .map(|&z| {
-            let s = sec(z);
             let mut arc = 0.0;
-            let mut prev = sec_pt(&s, 0.0);
+            let mut prev = skin_pt(z, 0.0);
             (0..=NT)
                 .map(|k| {
                     let th = k as f32 / NT as f32 * PI;
-                    let p = sec_pt(&s, th);
+                    let p = skin_pt(z, th);
                     arc += (p - prev).length();
                     prev = p;
                     (Vec3::new(p.x, p.y, z), [z, arc], 0.0)
@@ -802,14 +881,20 @@ fn fuselage(b: &mut Builder) {
     let mut cabin = sub(rf, rt, pat::FUSE);
     let mut tailcone = sub(rt, zs.len() - 1, pat::FUSE);
     let s = sec(TAIL_Z);
-    let ring: Vec<Vec3> = (0..48).map(|k| { let p = sec_pt(&s, k as f32 / 48.0 * TAU); Vec3::new(p.x, p.y, TAIL_Z) }).collect();
-    tailcone.fan(&WHITE.pat(pat::FUSE), Vec3::new(0.0, s.mid, TAIL_Z + 0.012), &ring, Vec3::Z);
+    // Its moulded end cap, rounded off.
+    let from = tailcone.v.len();
+    tailcone.patch(&WHITE.pat(pat::FUSE), 8, 48, false, |a, t| {
+        let (sn, cs) = (a * FRAC_PI_2).sin_cos();
+        let p = sec_pt(&s, t * TAU);
+        (Vec3::new(p.x * cs, s.mid + (p.y - s.mid) * cs, TAIL_Z + 0.055 * sn), [TAIL_Z + 0.055 * sn, 0.3], 0.0)
+    });
+    face_out(&mut tailcone, from, |_| Vec3::new(0.0, s.mid, TAIL_Z - 0.03));
 
     // Cowling: the glassfibre upper and lower halves meet along each side
     // (quarter-turn fasteners on the seam) and are screwed to the firewall's
     // flange; the oil filler door on top, right of the centre line.
     for sx in [-1.0f32, 1.0] {
-        let mut z = -2.02;
+        let mut z = -1.98;
         while z < FIREWALL_Z - 0.04 {
             let (p, n) = on_side(z, COWL_SPLIT_Y + 0.016, sx, 0.0005);
             cowl.screw(&SCREW_STEEL, p, n, 0.0065, z * 13.0 + sx);
@@ -909,25 +994,52 @@ fn fuselage(b: &mut Builder) {
         }
     }
 
+    // The windshield is in two halves: the strip down its middle, and the
+    // screws of the retainers along its lower and aft edges ([W]).
+    // (Against the 12 in spinner the strip on VH-NRP scales to 4-5 cm, at
+    // some 7 pixels in the photograph; drawn narrower, at 2.6 cm outside.)
+    for (off, w, m) in [(0.0035f32, 0.013f32, WHITE), (-0.010, 0.015, mt(mat::SATIN, 0.30, 0.29, 0.28))] {
+        cabin.patch(&m, 40, 4, off < 0.0, |a, t| {
+            let z = -1.0 + 0.60 * a;
+            let x = w * (2.0 * t - 1.0);
+            let crown = if off > 0.0 { 0.0015 * (1.0 - (2.0 * t - 1.0).powi(2)) } else { 0.0 };
+            (Vec3::new(x, fuse_top(z, x) + off + crown, z), [z, x], 0.0)
+        });
+    }
+    for sx in [-1.0f32, 1.0] {
+        for (a, c, n) in [(WS[0], WS[1], 8), (WS[1], WS[2], 11)] {
+            let (a, c) = (Vec2::from(a), Vec2::from(c));
+            let out = Vec2::new((c - a).y, -(c - a).x).normalize() * 0.013;
+            for i in 0..n {
+                let q = a.lerp(c, (i as f32 + 0.5) / n as f32) + if out.y < 0.0 { out } else { -out };
+                let (p, nn) = on_side(q.x, q.y, sx, 0.0004);
+                cabin.screw(&SCREW_PAINT, p, nn, 0.0042, q.x * 17.0 + sx);
+            }
+        }
+    }
+
     // The boarding step behind the right wing's trailing edge.
     let (p, n) = on_side(1.42, -0.36, 1.0, 0.0);
     let foot = Vec3::new(0.64, -0.60, 1.44);
     cabin.lathe(&PAINT_WHITE, p, n, &[[0.03, -0.004], [0.03, 0.004], [0.022, 0.008], [0.0, 0.008]], 14, false);
-    cabin.tube(&CHROME, &[p, p + n * 0.04 + Vec3::new(0.0, -0.05, 0.0), foot], &|_| 0.012, 10, true);
+    cabin.tube(&WHITE.pat(pat::COWL), &[p, p + n * 0.04 + Vec3::new(0.0, -0.05, 0.0), foot], &|_| 0.013, 12, true);
     cabin.rbox(&mt(mat::BLACK, 0.03, 0.03, 0.03).pat(pat::NONSLIP), foot + Vec3::new(0.0, -0.004, 0.0), Vec3::new(0.065, 0.008, 0.05), 0.004, Quat::IDENTITY);
 
-    // The cabin air's exhaust louvres on the right of the aft fuselage,
-    // behind the third window ([N]).
+    // The cabin air's exhaust louvres on the left of the aft fuselage, a
+    // row of upright slats behind the third window (on the left in four side
+    // views of the type, [W], and absent on the right in the fifth).
     {
-        let (z0, z1, y0, y1) = (1.86f32, 2.06f32, 0.20f32, 0.34f32);
-        let zc = (z0 + z1) * 0.5;
-        for k in 0..5 {
-            let y = y0 + 0.014 + k as f32 * (y1 - y0 - 0.028) / 4.0;
-            let (p, n) = on_side(zc, y, 1.0, 0.0);
-            let t = (Vec3::Z - n * n.z).normalize();
-            let rot = Quat::from_mat3(&glam::Mat3::from_cols(t, n, t.cross(n)));
-            tailcone.rbox(&mt(mat::BLACK, 0.015, 0.015, 0.015), p - n * 0.001, Vec3::new((z1 - z0) * 0.46, 0.0015, 0.010), 0.001, rot);
-            tailcone.rbox(&ALU, p + n * 0.004 + rot * Vec3::Z * 0.004, Vec3::new((z1 - z0) * 0.45, 0.003, 0.008), 0.0025, rot);
+        let (z0, z1, y0, y1) = (2.10f32, 2.28f32, 0.205f32, 0.315f32);
+        for k in 0..7 {
+            let z = z0 + (k as f32 + 0.5) / 7.0 * (z1 - z0);
+            let ym = (y0 + y1) * 0.5;
+            let (p, n) = on_side(z, ym, -1.0, 0.0);
+            let (q, _) = on_side(z, ym + 0.01, -1.0, 0.0);
+            let up = (q - p).normalize();
+            let rot = Quat::from_mat3(&glam::Mat3::from_cols(up, n, up.cross(n)));
+            let lean = Quat::from_axis_angle(n, 0.12);
+            tailcone.rbox(&mt(mat::BLACK, 0.012, 0.012, 0.012), p - n * 0.0010, Vec3::new((y1 - y0) * 0.47, 0.0015, 0.0055), 0.001, lean * rot);
+            tailcone.rbox(&WHITE.pat(0.0), p + n * 0.0022 - Vec3::Z * 0.0085, Vec3::new((y1 - y0) * 0.48, 0.0025, 0.0050), 0.002, lean * rot);
         }
     }
 
@@ -968,29 +1080,30 @@ pub fn fuse_top(z: f32, x: f32) -> f32 {
     let (mut a, mut b) = (0.0, FRAC_PI_2);
     for _ in 0..30 {
         let m = (a + b) * 0.5;
-        if sec_pt(&s, m).x < x { a = m } else { b = m }
+        if skin_pt(z, m).x < x { a = m } else { b = m }
     }
-    sec_pt(&s, (a + b) * 0.5).y
+    skin_pt(z, (a + b) * 0.5).y
 }
 
 /// The Archer III's round cooling-air inlets either side of the spinner:
 /// centre (x, y) and radius (estimated from photographs against the
-/// spinner), and the induction air inlet under the spinner: its height,
-/// half width and half height (an estimate).
-const INLET: [f32; 3] = [0.228, THRUST_Y + 0.035, 0.070];
-const INDUCTION: [f32; 3] = [0.035, 0.05, 0.018];
+/// spinner).
+const INLET: [f32; 3] = [0.262, THRUST_Y, 0.079];
+/// The outside radius of the cheek at the inlet, before its edge rounds off.
+const CHEEK_R: f32 = 0.113;
+/// The two small round openings low on the left of the nose bowl (height
+/// and radius; from a photograph of VH-NRP, [W]).
+const PORTS: [[f32; 2]; 2] = [[0.015, 0.021], [-0.050, 0.021]];
 
-/// A rounded rectangle's outline (counter-clockwise), centre c, half size h, corner r.
-fn rrect(c: Vec2, h: Vec2, r: f32, per: usize) -> Vec<Vec2> {
-    let mut v = Vec::new();
-    for (k, corner) in [Vec2::new(1.0, 1.0), Vec2::new(-1.0, 1.0), Vec2::new(-1.0, -1.0), Vec2::new(1.0, -1.0)].iter().enumerate() {
-        let cc = c + (h - Vec2::splat(r)) * *corner;
-        for i in 0..=per {
-            let a = (k as f32 + i as f32 / per as f32) * FRAC_PI_2;
-            v.push(cc + Vec2::new(a.cos(), a.sin()) * r);
+/// Turns the normals of the vertices from `from` on to point away from the
+/// core `c(p)` gives for each.
+fn face_out(m: &mut Mesh, from: usize, c: impl Fn(Vec3) -> Vec3) {
+    for v in &mut m.v[from..] {
+        let (p, n) = (Vec3::from(v.pos), Vec3::from(v.nrm));
+        if n.dot(p - c(p)) < 0.0 {
+            v.nrm = (-n).into();
         }
     }
-    v
 }
 
 /// Where a closed outline crosses the line at height y: its leftmost and rightmost x.
@@ -1007,60 +1120,47 @@ fn span_at(ring: &[Vec2], y: f32) -> Option<(f32, f32)> {
     (xs.len() >= 2).then_some((lo, hi))
 }
 
-/// The flat face of the nose bowl round the spinner, with the two round
-/// cooling inlets and the induction air inlet in it, and the ducts and
-/// baffles behind them. (The landing lights are in the wing tips.)
+/// The face of the nose bowl behind the spinner, the two round cooling
+/// inlets with their rolled lips, the ducts and the finned cylinder heads
+/// behind them. (The landing lights are in the wing tips.)
 fn nose_face(m: &mut Mesh) {
-    let s = sec(NOSE_FACE_Z);
     // (u, v) on the face: x = -u (the slab's first axis points left so it faces ahead).
-    let outline: Vec<Vec2> = (0..64).map(|k| { let p = sec_pt(&s, -(k as f32) / 64.0 * TAU); Vec2::new(-p.x, p.y) }).collect();
-    let mut holes = Vec::new();
-    for sx in [-1.0f32, 1.0] {
-        // (clockwise in (u, v), as `slab` wants its holes)
-        holes.push((0..32).map(|k| { let a = -(k as f32) / 32.0 * TAU; Vec2::new(-sx * INLET[0] + INLET[2] * a.cos(), INLET[1] + INLET[2] * a.sin()) }).collect::<Vec<Vec2>>());
-    }
-    let mut ind = rrect(Vec2::new(0.0, INDUCTION[0]), Vec2::new(INDUCTION[1], INDUCTION[2]), 0.012, 3);
-    ind.reverse();
-    holes.push(ind);
-    let o = Vec3::new(0.0, 0.0, NOSE_FACE_Z + 0.002);
-    m.slab(&WHITE.pat(pat::COWL), &outline, &holes, o, Vec3::NEG_X, Vec3::Y, 0.0);
+    let outline: Vec<Vec2> = (0..160).map(|k| {
+        let a = -(k as f32) / 160.0 * TAU;
+        let p = skin_pt(COWL_FACE_Z, if a < -PI { TAU + a } else { -a });
+        Vec2::new(if a < -PI { p.x } else { -p.x }, p.y)
+    }).collect();
+    // (the outline runs clockwise from the top in (u, v); either way round will do for `slab`'s triangles)
+    let circle = |sx: f32, r: f32| -> Vec<Vec2> { (0..48).map(|k| { let a = -(k as f32) / 48.0 * TAU; Vec2::new(-sx * INLET[0] + r * a.cos(), INLET[1] + r * a.sin()) }).collect() };
+    let lip_r = CHEEK_R - COWL_LIP;
+    let holes: Vec<Vec<Vec2>> = [-1.0f32, 1.0].iter().map(|&sx| circle(sx, lip_r - 0.004)).collect();
+    let z0 = COWL_FACE_Z;
+    m.slab(&WHITE.pat(pat::COWL), &outline, &holes, Vec3::new(0.0, 0.0, z0), Vec3::NEG_X, Vec3::Y, 0.0);
 
     // Inside: a near-black duct and baffles, the finned cylinder heads behind.
-    let duct = mt(mat::SATIN, 0.018, 0.018, 0.017);
-    let fins = mt(mat::SATIN, 0.045, 0.045, 0.047);
-    // Each opening's duct: its outline swept back, narrowing.
-    let sweep = |m: &mut Mesh, ring: &[Vec2], depth: f32, shrink: f32| {
-        let c = ring.iter().copied().sum::<Vec2>() / ring.len() as f32;
-        let n = ring.len();
-        m.patch(&duct, n, 4, false, |u, v| {
-            let k = ((u * n as f32) as usize).min(n - 1);
-            let k2 = (k + 1) % n;
-            let f = u * n as f32 - k as f32;
-            let q = ring[k].lerp(ring[k2], f);
-            let q = c + (q - c) * (1.0 - shrink * v);
-            (Vec3::new(-q.x, q.y, o.z + depth * v), [u, v], 0.0)
-        });
-        let back: Vec<Vec3> = ring.iter().map(|q| { let q = c + (*q - c) * (1.0 - shrink); Vec3::new(-q.x, q.y, o.z + depth) }).collect();
-        m.fan(&mt(mat::BLACK, 0.02, 0.02, 0.02), Vec3::new(-c.x, c.y, o.z + depth), &back, Vec3::NEG_Z);
-    };
-    for k in 0..2 {
-        sweep(m, &holes[k], 0.22, 0.2);
-        // The finned cylinder heads seen through the inlet, across its width.
-        let c = holes[k].iter().copied().sum::<Vec2>() / holes[k].len() as f32;
-        for j in -4..=4 {
-            let y = c.y + j as f32 * 0.0135;
-            if let Some((a, b)) = span_at(&holes[k], y) {
-                let (mid, half) = ((a + b) * 0.5, (b - a) * 0.5 * 0.72);
-                let mid = c.x + (mid - c.x) * 0.8;
-                m.rbox(&fins, Vec3::new(-mid, c.y + (y - c.y) * 0.8, o.z + 0.18), Vec3::new(half, 0.0018, 0.014), 0.001, Quat::IDENTITY);
+    let duct = mt(mat::SATIN, 0.022, 0.022, 0.021);
+    let fins = mt(mat::SATIN, 0.115, 0.113, 0.108);
+    for sx in [-1.0f32, 1.0] {
+        let c = Vec3::new(sx * INLET[0], INLET[1], z0);
+        let r = INLET[2];
+        // The lip: rolled over from the cheek's outside into the duct.
+        m.lathe(&WHITE.pat(pat::COWL), c, Vec3::NEG_Z, &[[lip_r + 0.007, -0.010], [lip_r + 0.0015, 0.0005], [lip_r - 0.004, 0.0055], [lip_r - 0.0095, 0.0075], [r + 0.0022, 0.0050], [r + 0.0002, -0.0005], [r, -0.012]], 56, true);
+        m.lathe(&duct, c, Vec3::NEG_Z, &[[r, -0.012], [r * 0.98, -0.06], [r * 0.92, -0.14], [r * 0.90, -0.21]], 40, true);
+        m.disc(&mt(mat::BLACK, 0.012, 0.012, 0.012), c + Vec3::Z * 0.21, Vec3::NEG_Z, Vec3::Y, r * 0.92, 32);
+        // The heads' fins across the opening, and the rocker cover's rim above them.
+        let ring = circle(sx, r * 0.90);
+        for j in -6..=6 {
+            let y = INLET[1] + j as f32 * 0.0105;
+            if let Some((a, b)) = span_at(&ring, y) {
+                m.rbox(&fins, Vec3::new(-(a + b) * 0.5, y, z0 + 0.15), Vec3::new((b - a) * 0.5 * 0.96, 0.0013, 0.022), 0.0008, Quat::IDENTITY);
             }
         }
     }
-    sweep(m, &holes[2], 0.05, 0.1);
-    // The induction air filter's grille.
-    for j in -3..=3 {
-        let x = j as f32 * 0.013;
-        m.rbox(&mt(mat::BLACK, 0.03, 0.03, 0.03), Vec3::new(x, INDUCTION[0], o.z + 0.02), Vec3::new(0.0015, INDUCTION[2], 0.01), 0.001, Quat::IDENTITY);
+    // The two ports low on the left: a rim and a dark throat.
+    for [y, r] in PORTS {
+        let (p, n) = on_side(-1.965, y, -1.0, 0.0);
+        m.lathe(&WHITE.pat(pat::COWL), p, n, &[[r + 0.006, -0.002], [r + 0.004, 0.002], [r + 0.001, 0.002], [r, -0.001]], 28, true);
+        m.disc(&mt(mat::BLACK, 0.010, 0.010, 0.010), p + n * 0.0008, n, Vec3::Y, r + 0.001, 28);
     }
 }
 
@@ -1120,8 +1220,26 @@ pub fn wing_sect(xs: f32) -> Sect {
     let up = Vec3::new(-DIH.sin(), DIH.cos() * inc.cos(), inc.sin()).normalize();
     Sect { le: Vec3::new(xs, y, le), c, cdir: Vec3::new(0.0, -inc.sin(), inc.cos()), up, tf }
 }
+/// The section as it is drawn: `wing_sect`, but the glassfibre tip's edge is
+/// raked, its leading edge curving back into it and its trailing edge
+/// running straight on to the corner, as photographs show ([W]). (The
+/// aerodynamics keep `wing_sect`.)
+fn wing_drawn(xs: f32) -> Sect {
+    let mut k = wing_sect(xs);
+    if xs > TIP_RIB {
+        let te = LE_Z + CHORD - TE_SWEEP * (xs - BREAK);
+        let le = LE_Z + LE_SWEEP * (xs - BREAK);
+        let u = ((xs - TIP_RIB) / (SPAN - TIP_RIB)).min(1.0);
+        let q = 1.0 - (1.0 - u * u).max(0.0).sqrt();
+        let c = te - le;
+        k.le.z = le + c * 0.46 * (0.75 * q + 0.25 * u * u);
+        k.c = te - c * 0.05 * q * q - k.le.z;
+        k.tf = (1.0 - u.powf(2.4)).max(0.0).sqrt();
+    }
+    k
+}
 pub fn wing_foil() -> Foil {
-    Foil { at: Box::new(wing_sect), t: 0.15, camber: 0.022 }
+    Foil { at: Box::new(wing_drawn), t: 0.15, camber: 0.022 }
 }
 /// Point and outward normal on a foil.
 pub fn foil_frame(f: &Foil, s: f32, xc: f32, side: f32) -> (Vec3, Vec3) {
@@ -1163,6 +1281,10 @@ fn half_skin(f: &Foil, mesh: &mut Mesh, m: &Mat, s0: f32, s1: f32, ns: usize, x0
     mesh.grid(m, &rows, false, flip);
 }
 
+/// Down in the gaps between the control surfaces and what carries them: all
+/// but black, whatever the paint, for the little light that gets there.
+const GAP: Mat = mt(mat::BLACK, 0.030, 0.030, 0.031);
+
 fn wings(b: &mut Builder) {
     let f = wing_foil();
     let skin = WHITE.pat(pat::WING);
@@ -1183,10 +1305,13 @@ fn wings(b: &mut Builder) {
         half_skin(&f, &mut w, &skin, AILERON[1], TIP_RIB, 2, 0.0, 1.0, 28, side);
         half_skin(&f, &mut w, &skin, TIP_RIB, SPAN, 18, 0.0, 1.0, 28, side);
     }
-    f.web(&mut w, &PRIMER, FLAP[0], FLAP[1], 12, &|_| FLAP_H);
-    f.web(&mut w, &PRIMER, AILERON[0], AILERON[1], 12, &|_| AIL_H);
+    // (Each web is divided as the skins it closes are, or the sky shows
+    // through the slivers between their edges.)
+    f.web(&mut w, &GAP, FLAP[0], GLOVE, 8, &|_| FLAP_H);
+    f.web(&mut w, &GAP, GLOVE, FLAP[1], 16, &|_| FLAP_H);
+    f.web(&mut w, &GAP, AILERON[0], AILERON[1], 24, &|_| AIL_H);
     for (s, a) in [(FLAP[0], FLAP_H), (FLAP[1], FLAP_H), (AILERON[0], AIL_H), (AILERON[1], AIL_H)] {
-        f.cap(&mut w, &PRIMER, s, a, 1.0, false);
+        f.cap(&mut w, &GAP, s, a, 1.0, false);
     }
     f.cap(&mut w, &PRIMER, ROOT, 0.0, 1.0, false);
 
@@ -1223,11 +1348,12 @@ fn wings(b: &mut Builder) {
     }
     // The glassfibre tip: the landing light's lens in its leading edge, the
     // navigation light (green on this side) and the strobe on its corner.
-    let k = wing_sect(TIP_RIB + 0.07);
+    let k = wing_drawn(TIP_RIB + 0.07);
     let lp = k.le + k.cdir * 0.012;
     w.lathe(&CHROME, lp + k.cdir * 0.05, -k.cdir, &[[0.0, 0.0], [0.02, 0.006], [0.038, 0.03], [0.045, 0.05]], 20, true);
     w.lathe(&mt(mat::LAMP, 0.95, 0.92, 0.85).x(lamp::LANDING), lp + k.cdir * 0.03, -k.cdir, &[[0.044, 0.0], [0.044, 0.012], [0.034, 0.026], [0.0, 0.034]], 20, true);
-    let (p, _) = foil_frame(&f, SPAN - 0.02, 0.10, 0.0);
+    let q = wing_drawn(SPAN - 0.022);
+    let p = q.le + q.cdir * 0.06;
     w.lathe(&mt(mat::LAMP, 0.9, 0.9, 0.9).x(lamp::STROBE), p + Vec3::new(0.0, 0.0, 0.09), Vec3::X, &[[0.015, 0.0], [0.015, 0.014], [0.011, 0.028], [0.0, 0.032]], 14, true);
     w.lathe(&mt(mat::LAMP, 0.1, 0.9, 0.2).x(lamp::NAV_GREEN), p + Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.6, 0.0, -0.8), &[[0.02, 0.0], [0.02, 0.012], [0.013, 0.027], [0.0, 0.031]], 16, true);
     // Screws round the tip fairing.
@@ -1369,7 +1495,7 @@ fn tail(b: &mut Builder) {
     stab.skin(&mut st, &ctrl, -STAB_HALF, -TAB_OUT, 8, &|_| 0.0, &one, 22, true);
     stab.skin(&mut st, &ctrl, -TAB_OUT, TAB_OUT, 56, &|_| 0.0, &tab_x, 22, false);
     stab.skin(&mut st, &ctrl, TAB_OUT, STAB_HALF, 8, &|_| 0.0, &one, 22, true);
-    stab.web(&mut st, &PRIMER, -TAB_OUT, TAB_OUT, 30, &tab_x);
+    stab.web(&mut st, &GAP, -TAB_OUT, TAB_OUT, 56, &tab_x);
     for s in [-TAB_OUT, TAB_OUT] {
         stab.cap(&mut st, &ctrl, s, TAB_H, 1.0, false);
     }
@@ -1418,7 +1544,7 @@ fn tail(b: &mut Builder) {
     let top = FIN_TIP_Y - FIN_ROOT_Y;
     let mut m = Mesh::default();
     fin.skin(&mut m, &tailc, -0.04, top, 44, &|_| 0.0, &|s| fh(s) - 0.004, 24, false);
-    fin.web(&mut m, &PRIMER, -0.04, top, 22, &|s| fh(s) - 0.004);
+    fin.web(&mut m, &GAP, -0.04, top, 44, &|s| fh(s) - 0.004);
     // The dorsal fairing along the tail cone's top, curving up into the fin.
     dorsal(&mut m);
     // The VOR antenna's two rods on the fin's top (the usual place on the
@@ -1504,14 +1630,16 @@ fn engine(b: &mut Builder) {
     // The polished spinner and the two-blade fixed-pitch propeller (Sensenich
     // 76EM8S14-0-62: 76 in across, 62 in pitch).
     let mut sp = Mesh::default();
-    let len = PROP_HUB.z - SPINNER_TIP_Z + 0.06;
+    // (its base a centimetre ahead of the cowling's face; the outline read off
+    // side views of the type, [W]: nearly a cone with a slight belly)
+    let len = COWL_FACE_Z - 0.013 - SPINNER_TIP_Z;
     let base = Vec3::new(0.0, THRUST_Y, SPINNER_TIP_Z + len);
-    let prof: Vec<[f32; 2]> = (0..=18).map(|k| { let h = k as f32 / 18.0 * len; [SPINNER_R * (1.0 - (h / len).powf(2.1)).max(0.0).sqrt(), h] }).collect();
-    sp.lathe(&CHROME, base, Vec3::NEG_Z, &prof, 40, true);
-    sp.lathe(&GREY, base, Vec3::NEG_Z, &[[SPINNER_R + 0.004, -0.012], [SPINNER_R + 0.004, 0.0], [0.0, 0.0]], 40, false);
+    let prof: Vec<[f32; 2]> = (0..=26).map(|k| { let u = (k as f32 / 26.0 * FRAC_PI_2).sin(); [SPINNER_R * (1.0 - u.powf(1.35)).max(0.0).powf(0.8), u * len] }).collect();
+    sp.lathe(&CHROME, base, Vec3::NEG_Z, &prof, 64, true);
+    sp.lathe(&GREY, base, Vec3::NEG_Z, &[[SPINNER_R + 0.0015, -0.006], [SPINNER_R + 0.0015, 0.0], [0.0, 0.0]], 64, false);
     for k in 0..8 {
         let a = k as f32 / 8.0 * TAU + 0.2;
-        let p = base + Vec3::new(a.cos(), a.sin(), 0.0) * (SPINNER_R - 0.006) - Vec3::Z * 0.02;
+        let p = base + Vec3::new(a.cos(), a.sin(), 0.0) * (SPINNER_R * 0.985) - Vec3::Z * 0.02;
         sp.screw(&SCREW_STEEL, p, Vec3::new(a.cos(), a.sin(), -0.15), 0.0045, k as f32);
     }
     let blade_m = mt(mat::PROP, 0.5, 0.5, 0.5);
@@ -1564,39 +1692,97 @@ fn engine(b: &mut Builder) {
 
 // ---------------------------------------------------------------- landing gear
 
-/// A wheel fairing: a teardrop shell round a wheel, open underneath for the
-/// tyre, `l` long, `w` wide, `h` tall. Painted with the livery (plane.wgsl
-/// splits its colours at the axle's height).
-fn spat(m: &mut Mesh, axle: Vec3, l: f32, w: f32, h: f32) {
-    let mat = WHITE.pat(pat::COWL);
-    m.patch(&mat, 28, 24, true, |a, c| {
-        // a: round the shell from the slot's right edge over the top to its left; c: nose to tail.
-        let th = -0.72 * PI + a * 1.44 * PI;
-        let zt = -0.42 + c * 1.0;
-        // Teardrop: blunt nose, long tail.
-        let r = if zt < 0.0 { (1.0 - (zt / 0.42).powi(2)).max(0.0).sqrt() } else { (1.0 - (zt / 0.58).powf(1.6)).max(0.0).powf(0.8) };
-        let p = Vec3::new(w * 0.5 * r * th.sin(), h * 0.5 * r * th.cos(), zt * l);
-        (axle + p - Vec3::new(0.0, 0.01, 0.0), [a, c], 0.0)
+/// The wheel fairings, read off side views of the type ([W]) against the
+/// tyre and good to 2-3 cm: metres back from the nose, then the top's and
+/// the bottom's heights above the axle, half the width. A round nose, a
+/// long flat back, the underside swept up to a tail cut off square.
+const MAIN_PANT: [[f32; 4]; 11] = [
+    [0.000, 0.055, 0.055, 0.002],
+    [0.012, 0.096, 0.016, 0.046],
+    [0.050, 0.143, -0.029, 0.083],
+    [0.120, 0.192, -0.068, 0.114],
+    [0.240, 0.229, -0.094, 0.136],
+    [0.400, 0.240, -0.102, 0.142],
+    [0.560, 0.231, -0.094, 0.138],
+    [0.740, 0.208, -0.063, 0.118],
+    [0.900, 0.181, -0.024, 0.090],
+    [1.020, 0.160, 0.008, 0.066],
+    [1.080, 0.150, 0.024, 0.054],
+];
+const NOSE_PANT: [[f32; 4]; 10] = [
+    [0.000, 0.045, 0.045, 0.002],
+    [0.012, 0.085, 0.008, 0.044],
+    [0.050, 0.136, -0.034, 0.080],
+    [0.120, 0.192, -0.070, 0.110],
+    [0.220, 0.228, -0.092, 0.128],
+    [0.330, 0.238, -0.096, 0.131],
+    [0.480, 0.228, -0.082, 0.124],
+    [0.680, 0.203, -0.040, 0.099],
+    [0.860, 0.176, 0.008, 0.068],
+    [0.960, 0.160, 0.034, 0.050],
+];
+/// How far ahead of the axle each fairing's nose is.
+const MAIN_PANT_NOSE: f32 = 0.40;
+const NOSE_PANT_NOSE: f32 = 0.31;
+
+/// Section of a wheel fairing `s` back from its nose: (centre height,
+/// half width, half height up and down), about the axle.
+fn pant_sec<const N: usize>(k: &[[f32; 4]; N], s: f32) -> (f32, f32, f32, f32) {
+    let (t, b, w) = (keyed(k, 1, s), keyed(k, 2, s), keyed(k, 3, s));
+    let mid = b + 0.45 * (t - b);
+    (mid, w, t - mid, mid - b)
+}
+/// Height of a wheel fairing's back, `x` out and `s` back.
+fn pant_top<const N: usize>(k: &[[f32; 4]; N], x: f32, s: f32) -> f32 {
+    let (mid, w, up, _) = pant_sec(k, s);
+    mid + up * (1.0 - (x.abs() / w).min(1.0).powf(2.5)).powf(1.0 / 2.5)
+}
+/// A wheel fairing's shell round the wheel at `axle` (plane.wgsl splits its
+/// colours at the axle's height and darkens the slot the tyre comes out of).
+fn spat<const N: usize>(m: &mut Mesh, axle: Vec3, k: &[[f32; 4]; N], ahead: f32) {
+    let from = m.v.len();
+    let l = k[N - 1][0];
+    let ring = |s: f32, scale: f32, a: f32, dz: f32| -> SP {
+        let (mid, w, up, down) = pant_sec(k, s);
+        let (sn, cs) = (a * TAU).sin_cos();
+        let e = |v: f32| v.signum() * v.abs().powf(2.0 / 2.5);
+        let p = Vec3::new(w * e(sn) * scale, mid + (if cs > 0.0 { up } else { down }) * e(cs) * scale, s - ahead + dz);
+        (axle + p, [s, a], 0.0)
+    };
+    // (rows closer together round the nose; the tail's edge rolled over)
+    let mut rows: Vec<Vec<SP>> = (0..=52).map(|i| { let t = i as f32 / 52.0; (0..=56).map(|j| ring(l * t * t, 1.0, j as f32 / 56.0, 0.0)).collect() }).collect();
+    for i in 1..=6 {
+        let (sn, cs) = (i as f32 / 6.0 * FRAC_PI_2).sin_cos();
+        rows.push((0..=56).map(|j| ring(l, 0.80 * cs.max(0.0).powf(0.35) + 0.20 * cs, j as f32 / 56.0, 0.014 * sn)).collect());
+    }
+    m.grid(&WHITE.pat(pat::COWL), &rows, true, false);
+    face_out(m, from, |p| {
+        let s = (p.z - axle.z + ahead).clamp(0.10, l - 0.10);
+        axle + Vec3::new(0.0, pant_sec(k, s).0, s - ahead)
     });
 }
 
-/// A streamlined fairing round a gear leg from `top` to `bot`, `c` long and
-/// `t` thick, the leg a third of the way back from its nose.
-fn leg_fairing(m: &mut Mesh, top: Vec3, bot: Vec3, c: f32, t: f32) {
-    let mat = WHITE.pat(pat::COWL);
-    m.patch(&mat, 28, 6, false, |u, v| {
-        // u round the section from the trailing edge over the outside, back by the inside.
-        let side = if u < 0.5 { 1.0 } else { -1.0 };
-        let w = if u < 0.5 { 1.0 - 2.0 * u } else { 2.0 * u - 1.0 };
-        let x = 1.0 - (w * PI * 0.5).cos();
-        let yt = 5.0 * 0.2 * (0.2969 * x.sqrt() - 0.126 * x - 0.3516 * x * x + 0.2843 * x.powi(3) - 0.1036 * x.powi(4));
-        let p = top.lerp(bot, v);
-        (p + Vec3::new(side * yt * c * (t / (0.2 * c)), 0.0, (x - 0.33) * c), [u, v], 0.0)
-    });
+/// The outline of the main leg's fairing (x out, z back from its leading
+/// edge), `c` long and `t` thick: a round nose, flat sides, a blunt trailing
+/// edge. Closed: the last point is the first.
+fn leg_outline(c: f32, t: f32) -> Vec<Vec2> {
+    let mut v: Vec<Vec2> = (0..=48)
+        .map(|i| {
+            let a = i as f32 / 48.0 * TAU;
+            let x = 0.5 * (1.0 + a.cos());
+            let h = if x < 0.30 { (1.0 - ((0.30 - x) / 0.30).powi(2)).max(0.0).sqrt() } else { 1.0 - 0.62 * ((x - 0.30) / 0.70).powf(1.7) };
+            Vec2::new(if i <= 24 { 0.5 } else { -0.5 } * t * h, x * c)
+        })
+        .collect();
+    v.push(v[0]);
+    v
 }
 
 /// The main strut's line: inboard of the wheel, which sits on a stub axle.
-pub const MAIN_STRUT_X: f32 = MAIN_AXLE.x - 0.095;
+pub const MAIN_STRUT_X: f32 = MAIN_AXLE.x - 0.080;
+/// The main leg's fairing: its middle, how far ahead of the axle it starts,
+/// its length and thickness (from the photographs, [W]; estimates).
+const LEG_FAIR: [f32; 4] = [MAIN_AXLE.x - 0.058, 0.080, 0.47, 0.124];
 
 fn gear(b: &mut Builder) {
     let f = wing_foil();
@@ -1606,8 +1792,26 @@ fn gear(b: &mut Builder) {
     let root = wing_at(&f, MAIN_STRUT_X, MAIN_AXLE.z, -1.0) + Vec3::Y * 0.02;
     let cyl_bot = Vec3::new(MAIN_STRUT_X, MAIN_AXLE.y + 0.27, MAIN_AXLE.z);
     let mut cyl = Mesh::default();
-    cyl.tube(&PAINT_WHITE, &[root, cyl_bot], &|_| 0.034, 16, true);
-    leg_fairing(&mut cyl, root + Vec3::new(0.0, 0.0, 0.0), cyl_bot + Vec3::Y * 0.03, 0.17, 0.085);
+    cyl.tube(&PAINT_WHITE, &[root, cyl_bot], &|_| 0.030, 16, true);
+    // The broad fairing round it, from the wing down into the wheel fairing.
+    let [fx, ahead, flen, thick] = LEG_FAIR;
+    let line = leg_outline(flen, thick);
+    let at = |q: Vec2| Vec3::new(fx + q.x, 0.0, MAIN_AXLE.z - ahead + q.y);
+    let foot_y = MAIN_AXLE.y + 0.205;
+    let from = cyl.v.len();
+    let rows: Vec<Vec<SP>> = (0..=6)
+        .map(|i| {
+            let t = i as f32 / 6.0;
+            line.iter().map(|&q| {
+                let p = at(q * Vec2::new(1.0 - 0.05 * t, 1.0));
+                let y0 = wing_at(&f, p.x, p.z, -1.0).y + 0.012;
+                (Vec3::new(p.x, y0 + (foot_y - y0) * t, p.z), [p.z, t], 0.0)
+            }).collect()
+        })
+        .collect();
+    cyl.grid(&WHITE.pat(pat::COWL), &rows, false, false);
+    let axis = move |p: Vec3| Vec3::new(fx, p.y, p.z.clamp(MAIN_AXLE.z - ahead + 0.05, MAIN_AXLE.z - ahead + flen - 0.04));
+    face_out(&mut cyl, from, axis);
     let (cl, cr) = b.pair(["left main strut", "right main strut"], [G_GEAR, G_GEAR], cyl, |_| Anim::Fixed, root, Vec3::Y, [None, None]);
     b.role(cl, Role::Gear(1)).role(cr, Role::Gear(2));
     let mut leg = Mesh::default();
@@ -1627,7 +1831,33 @@ fn gear(b: &mut Builder) {
     let (l, r) = b.pair(["left main wheel", "right main wheel"], [G_GEAR, G_GEAR], wh, |s| Anim::hinge(Drive::new(Input::Wheel(if s < 0.0 { 1 } else { 2 }), -1.0)), MAIN_AXLE, Vec3::X, [Some(ll), Some(lr)]);
     b.role(l, Role::Gear(1)).role(r, Role::Gear(2));
     let mut sp = Mesh::default();
-    spat(&mut sp, MAIN_AXLE + Vec3::Z * 0.03, MAIN_PANT[0], MAIN_PANT[1], MAIN_PANT[2]);
+    spat(&mut sp, MAIN_AXLE, &MAIN_PANT, MAIN_PANT_NOSE);
+    // The cuff on its back that the leg's fairing slides into: a concave
+    // skirt out onto the shell.
+    let cuff = leg_outline(flen + 0.010, thick + 0.010);
+    let n = cuff.len() - 1;
+    let from = sp.v.len();
+    let rows: Vec<Vec<SP>> = (0..=n)
+        .map(|i| {
+            let q = cuff[i] - Vec2::Y * 0.005;
+            let d = cuff[(i + 1) % n] - cuff[(i + n - 1) % n];
+            let mut o = Vec2::new(d.y, -d.x).normalize_or_zero();
+            if o.dot(q - Vec2::new(0.0, flen * 0.45)) < 0.0 { o = -o; }
+            let g = q + o * 0.050;
+            let s = (g.y - ahead + MAIN_PANT_NOSE).clamp(0.02, 1.07);
+            let w = pant_sec(&MAIN_PANT, s).1 * 0.96;
+            let gx = (fx + g.x - MAIN_AXLE.x).clamp(-w, w);
+            let lo = Vec3::new(MAIN_AXLE.x + gx, MAIN_AXLE.y + pant_top(&MAIN_PANT, gx, s) - 0.003, at(g).z);
+            let hi = Vec3::new(fx + q.x, MAIN_AXLE.y + 0.312, at(q).z);
+            let mid = Vec3::new(hi.x, lo.y.max(MAIN_AXLE.y + 0.215), hi.z);
+            (0..=8).map(|j| {
+                let t = j as f32 / 8.0;
+                (hi * (1.0 - t) * (1.0 - t) + mid * 2.0 * t * (1.0 - t) + lo * t * t, [t, i as f32 / n as f32], 0.0)
+            }).collect()
+        })
+        .collect();
+    sp.grid(&WHITE.pat(pat::COWL), &rows, true, false);
+    face_out(&mut sp, from, axis);
     let (l, r) = b.pair(["left wheel fairing", "right wheel fairing"], [G_GEAR, G_GEAR], sp, |_| Anim::Fixed, MAIN_AXLE, Vec3::X, [Some(ll), Some(lr)]);
     b.role(l, Role::Gear(1)).role(r, Role::Gear(2));
 
@@ -1636,10 +1866,27 @@ fn gear(b: &mut Builder) {
     let top = Vec3::new(0.0, fuse_bottom_y(NOSE_AXLE.z + 0.04, 0.0) + 0.06, NOSE_AXLE.z + 0.04);
     let mid = Vec3::new(0.0, NOSE_AXLE.y + 0.42, NOSE_AXLE.z + 0.02);
     let mut nl = Mesh::default();
-    nl.tube(&PAINT_WHITE, &[top, mid], &|_| 0.034, 16, true);
-    leg_fairing(&mut nl, top, mid + Vec3::Y * 0.02, 0.15, 0.08);
-    nl.tube(&CHROME, &[mid, Vec3::new(0.0, NOSE_AXLE.y + 0.24, NOSE_AXLE.z + 0.01)], &|_| 0.024, 12, true);
-    nl.rbox(&PAINT_WHITE, Vec3::new(0.0, NOSE_AXLE.y + 0.22, NOSE_AXLE.z + 0.005), Vec3::new(0.095, 0.02, 0.03), 0.01, Quat::IDENTITY);
+    // (no fairing on it: the housing, the chromed piston, the torque links
+    // behind them and the shimmy damper stand in the open, [W])
+    nl.tube(&PAINT_WHITE, &[top, mid], &|_| 0.033, 20, true);
+    let low = Vec3::new(0.0, NOSE_AXLE.y + 0.21, NOSE_AXLE.z + 0.006);
+    nl.tube(&CHROME, &[mid, low], &|_| 0.0235, 18, true);
+    nl.lathe(&mt(mat::BLACK, 0.02, 0.02, 0.02), mid, low - mid, &[[0.034, -0.012], [0.034, 0.004], [0.026, 0.008], [0.0235, 0.008]], 20, false);
+    let dark = mt(mat::SATIN, 0.055, 0.055, 0.058);
+    let (hi, lo) = (mid + Vec3::new(0.0, 0.012, 0.034), low + Vec3::new(0.0, 0.035, 0.028));
+    let knee = (hi + lo) * 0.5 + Vec3::Z * 0.085;
+    for sx in [-1.0f32, 1.0] {
+        let o = Vec3::X * sx;
+        nl.tube(&dark, &[hi + o * 0.024, knee + o * 0.010], &|_| 0.0075, 8, true);
+        nl.tube(&dark, &[lo + o * 0.026, knee + o * 0.013], &|_| 0.0075, 8, true);
+    }
+    for p in [hi, knee, lo] {
+        nl.tube(&STEEL, &[p - Vec3::X * 0.031, p + Vec3::X * 0.031], &|_| 0.0055, 8, true);
+    }
+    nl.lathe(&dark, low + Vec3::Y * 0.030, Vec3::Y, &[[0.034, -0.030], [0.034, 0.010], [0.027, 0.014], [0.024, 0.014]], 20, false);
+    nl.tube(&ALU, &[mid + Vec3::new(-0.075, 0.030, 0.045), mid + Vec3::new(0.050, 0.030, 0.045)], &|_| 0.011, 12, true);
+    nl.tube(&CHROME, &[mid + Vec3::new(0.050, 0.030, 0.045), mid + Vec3::new(0.095, 0.030, 0.045)], &|_| 0.005, 8, true);
+    nl.rbox(&PAINT_WHITE, Vec3::new(0.0, NOSE_AXLE.y + 0.195, NOSE_AXLE.z + 0.005), Vec3::new(0.095, 0.02, 0.03), 0.01, Quat::IDENTITY);
     for sx in [-1.0f32, 1.0] {
         let a = Vec3::new(sx * 0.09, NOSE_AXLE.y + 0.22, NOSE_AXLE.z);
         nl.rbox(&PAINT_WHITE, (a + NOSE_AXLE + Vec3::X * sx * 0.09) * 0.5, Vec3::new(0.007, 0.115, 0.024), 0.006, Quat::IDENTITY);
@@ -1652,14 +1899,13 @@ fn gear(b: &mut Builder) {
     let k = b.add("nose wheel", G_GEAR, nw, Anim::hinge(Drive::new(Input::Wheel(0), -1.0)), NOSE_AXLE, Vec3::X, Some(fork));
     b.role(k, Role::Gear(0));
     let mut ns = Mesh::default();
-    spat(&mut ns, NOSE_AXLE + Vec3::Z * 0.02, NOSE_PANT[0], NOSE_PANT[1], NOSE_PANT[2]);
+    spat(&mut ns, NOSE_AXLE, &NOSE_PANT, NOSE_PANT_NOSE);
+    // The hole in its back that the leg comes through.
+    let y = NOSE_AXLE.y + pant_top(&NOSE_PANT, 0.0, NOSE_PANT_NOSE);
+    ns.lathe(&mt(mat::BLACK, 0.012, 0.012, 0.012), Vec3::new(0.0, y - 0.004, NOSE_AXLE.z + 0.008), Vec3::Y, &[[0.052, 0.0], [0.050, 0.0065], [0.0, 0.0065]], 28, false);
     let k = b.add("nose fairing", G_GEAR, ns, Anim::Fixed, NOSE_AXLE, Vec3::X, Some(fork));
     b.role(k, Role::Gear(0));
 }
-/// The wheel fairings: length, width, height (from [P]'s side view and
-/// photographs; estimates).
-const MAIN_PANT: [f32; 3] = [0.92, 0.28, 0.44];
-const NOSE_PANT: [f32; 3] = [0.74, 0.26, 0.43];
 
 // ---------------------------------------------------------------- glass
 

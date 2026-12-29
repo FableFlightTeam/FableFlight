@@ -929,8 +929,9 @@ fn split_instruments(verts: &[PartVertex], idx: &[u32]) -> (Vec<u32>, u32) {
 /// A380's (deck380.wgsl): in the generic shader they grew it past what the
 /// Windows CI's WARP survives (device lost). (Only displays: such a kind's
 /// instrument faces, `mat::GAUGE`, would be drawn blank.)
-/// The H145's Helionix displays (deck145.wgsl) likewise, from the start.
-pub const OWN_DISPLAYS: [u32; 2] = [15, 18];
+/// The H145's Helionix displays (deck145.wgsl) and the Huey's instruments
+/// (deckuh1.wgsl) likewise, from the start.
+pub const OWN_DISPLAYS: [u32; 3] = [15, 18, 19];
 
 /// the aircraft shader source with its kind fixed and the instrument faces left out.
 pub fn specialise(src: &str, kind: u32) -> String {
@@ -2696,7 +2697,7 @@ impl Renderer {
         let module = |name: &str, src: &str| d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(format!("{common}\n{src}").into()) });
         let facade = include_str!("shaders/facade.wgsl");
         let sky = include_str!("shaders/sky.wgsl");
-        let obj_src = format!("{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}", include_str!("shaders/plane.wgsl"), crate::aircraft::b747::deck::strings_wgsl(), include_str!("shaders/deck747.wgsl"), include_str!("shaders/pit18.wgsl"), include_str!("shaders/deck650.wgsl"), include_str!("shaders/deck350.wgsl"), include_str!("shaders/skin320.wgsl"), include_str!("shaders/deck380.wgsl"), include_str!("shaders/skin380.wgsl"), include_str!("shaders/deck145.wgsl"));
+        let obj_src = format!("{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}", include_str!("shaders/plane.wgsl"), crate::aircraft::b747::deck::strings_wgsl(), concat!(include_str!("shaders/deck747.wgsl"), "\n", include_str!("shaders/skin747.wgsl"), "\n", include_str!("shaders/skindr400.wgsl"), "\n", include_str!("shaders/skinpa28.wgsl"), "\n", include_str!("shaders/skinbonanza.wgsl"), "\n", include_str!("shaders/skinc130.wgsl"), "\n", include_str!("shaders/skinb2.wgsl"), "\n", include_str!("shaders/skinstarship.wgsl"), "\n", include_str!("shaders/skinconcorde.wgsl"), "\n", include_str!("shaders/skinsr71.wgsl")), include_str!("shaders/pit18.wgsl"), include_str!("shaders/deck650.wgsl"), include_str!("shaders/deck350.wgsl"), include_str!("shaders/skin320.wgsl"), include_str!("shaders/deck380.wgsl"), include_str!("shaders/skin380.wgsl"), include_str!("shaders/deck145.wgsl"), include_str!("shaders/deckuh1.wgsl"), include_str!("shaders/skinuh1.wgsl"));
         // Spawn a scoped shader/pipeline worker with a 16 MB stack: Rust's 2 MB
         // default on Windows is tight for Naga / DXC / driver shader compilers.
         fn spawn_shader<'scope, 'env, F, T>(s: &'scope std::thread::Scope<'scope, 'env>, name: &str, f: F) -> std::thread::ScopedJoinHandle<'scope, T>

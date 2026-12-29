@@ -97,6 +97,19 @@ pub(super) fn joint_th(z: f32) -> f32 {
     }
 }
 
+/// The point of the nose's front (and its normal, right side) seen from
+/// ahead at x out and body height y.
+fn front_pt(x: f32, y: f32) -> (Vec3, Vec3) {
+    let (mut a, mut c) = (0.05f32, 4.0f32);
+    for _ in 0..30 {
+        let m = (a + c) * 0.5;
+        if half_width_at(bz(m), y).is_some_and(|w| w >= x) { c = m } else { a = m }
+    }
+    let z = bz(c);
+    let th = fuse_th(z, y);
+    (fuse_pt(z, th), fuse_n(z, th))
+}
+
 /// Points along the radome's joint on the flight deck section's side of
 /// it (3 cm off), about every 7.5 cm, right side from the crown round to
 /// the keel, then the left side back: where its fasteners go.
@@ -138,6 +151,8 @@ fn radome_ring() -> Vec<(Vec3, Vec3)> {
     out
 }
 
+/// Faces round half the body's section (5 to 9 cm each).
+const NT: usize = 72;
 /// Skin row spacing: fine round the nose and the fairing, coarser along the box.
 fn skin_step(d: f32) -> f32 {
     if d < 2.6 {
@@ -185,6 +200,11 @@ const FLOOR_HALF_W: f32 = 1.52;
 /// both sides when it is off the centreline.
 pub(super) fn well_box(m: &mut Mesh, w: [f32; 4], roof: f32) {
     let mut one = Mesh::default();
+    // The main wells' roof slopes down outboard, under the sponson's round
+    // shoulder (a square corner stood out through its skin).
+    let main = w[2] > 0.0;
+    let (xr, drop) = if main { (w[3] - 0.32, 0.34) } else { (w[3], 0.0) };
+    let top = |x: f32| roof - drop * ((x - xr) / (w[3] - xr).max(1e-3)).clamp(0.0, 1.0);
     let pts = [(w[0], w[2]), (w[1], w[2]), (w[1], w[3]), (w[0], w[3])];
     for k in 0..4 {
         let (a, c) = (pts[k], pts[(k + 1) % 4]);
@@ -193,16 +213,19 @@ pub(super) fn well_box(m: &mut Mesh, w: [f32; 4], roof: f32) {
                 let t = i as f32 / 10.0;
                 let (z, x) = (a.0 + (c.0 - a.0) * t, a.1 + (c.1 - a.1) * t);
                 let ys = skin_bottom(z, x) - 0.02;
-                vec![(Vec3::new(x, ys, z), [z, ys], 0.0), (Vec3::new(x, roof.max(ys + 0.05), z), [z, roof], 0.0)]
+                vec![(Vec3::new(x, ys, z), [z, ys], 0.0), (Vec3::new(x, top(x).max(ys + 0.05), z), [z, roof], 0.0)]
             })
             .collect();
         one.grid(&WELL_MAT, &rows, false, true);
     }
-    one.quad(&WELL_MAT, [Vec3::new(w[2], roof, w[0]), Vec3::new(w[2], roof, w[1]), Vec3::new(w[3], roof, w[1]), Vec3::new(w[3], roof, w[0])]);
+    one.quad(&WELL_MAT, [Vec3::new(w[2], roof, w[0]), Vec3::new(w[2], roof, w[1]), Vec3::new(xr, roof, w[1]), Vec3::new(xr, roof, w[0])]);
+    if main {
+        one.quad(&WELL_MAT, [Vec3::new(xr, roof, w[0]), Vec3::new(xr, roof, w[1]), Vec3::new(w[3], top(w[3]), w[1]), Vec3::new(w[3], top(w[3]), w[0])]);
+    }
     // Stringers across the roof.
     let mut z = w[0] + 0.25;
     while z < w[1] - 0.1 {
-        one.rbox(&WELL_MAT, Vec3::new((w[2] + w[3]) * 0.5, roof - 0.03, z), Vec3::new((w[3] - w[2]) * 0.5, 0.03, 0.012), 0.004, Quat::IDENTITY);
+        one.rbox(&WELL_MAT, Vec3::new((w[2] + xr) * 0.5, roof - 0.03, z), Vec3::new((xr - w[2]) * 0.5, 0.03, 0.012), 0.004, Quat::IDENTITY);
         z += 0.5;
     }
     if w[2] > 0.0 {
@@ -219,15 +242,15 @@ pub(super) fn fuselage(b: &mut Builder) {
     let pi = |_: f32| PI;
     // The radome: composite, no pattern (no rivets or panels); its joint's
     // fasteners on the deck section. Each section from its joint down.
-    let radome = section_grid(&stations(D_NOSE, D_RADOME, &skin_step), 96, &fuse_fn, &joint_th, &pi, 0.0, false, &mt(mat::LIVERY, 0.20, 0.22, 0.22));
+    let radome = section_grid(&stations(D_NOSE, D_RADOME, &skin_step), NT, &fuse_fn, &joint_th, &pi, 0.0, false, &mt(mat::LIVERY, 0.20, 0.22, 0.22));
     b.fixed("radome", G_PROP, radome);
 
     // The body, FS 245 to the ramp hinge, with the wing-root fairing on its crown.
-    let mut body = section_grid(&stations(D_DECK, D_RAMP, &skin_step), 96, &body_fn, &zero, &pi, 0.0, false, &skin);
+    let mut body = section_grid(&stations(D_DECK, D_RAMP, &skin_step), NT, &body_fn, &zero, &pi, 0.0, false, &skin);
 
     // The tail cone: open underneath where the ramp and the aft door close it.
-    let mut cone = section_grid(&stations(D_RAMP, AFT_DOOR_END_D, &skin_step), 96, &fuse_fn, &zero, &th_edge, 0.0, false, &skin);
-    cone.append(&section_grid(&stations(AFT_DOOR_END_D, D_TAIL, &skin_step), 96, &fuse_fn, &zero, &pi, 0.0, false, &skin));
+    let mut cone = section_grid(&stations(D_RAMP, AFT_DOOR_END_D, &skin_step), NT, &fuse_fn, &zero, &th_edge, 0.0, false, &skin);
+    cone.append(&section_grid(&stations(AFT_DOOR_END_D, D_TAIL, &skin_step), NT, &fuse_fn, &zero, &pi, 0.0, false, &skin));
     // The opening's jambs: the skin's edge turned in.
     let mut jamb = Mesh::default();
     let rows: Vec<Vec<SP>> = stations(D_RAMP, AFT_DOOR_END_D, &|_| 0.15)
@@ -249,8 +272,8 @@ pub(super) fn fuselage(b: &mut Builder) {
     // the wall under the flight deck. (The flight deck itself is deck.rs's.)
     let lining = mt(mat::SATIN, 0.36, 0.40, 0.35).pat(pat::LINING);
     let d_in = D_DECK + 0.08;
-    let mut inside = section_grid(&stations(d_in, D_RAMP, &|_| 0.4), 64, &fuse_fn, &zero, &pi, 0.10, true, &lining);
-    inside.append(&section_grid(&stations(D_RAMP, AFT_DOOR_END_D, &|_| 0.3), 64, &fuse_fn, &zero, &th_edge, 0.10, true, &lining));
+    let mut inside = section_grid(&stations(d_in, D_RAMP, &|_| 0.4), 40, &fuse_fn, &zero, &pi, 0.10, true, &lining);
+    inside.append(&section_grid(&stations(D_RAMP, AFT_DOOR_END_D, &|_| 0.3), 40, &fuse_fn, &zero, &th_edge, 0.10, true, &lining));
     inside.append(&section_grid(&stations(AFT_DOOR_END_D, 28.3, &|_| 0.3), 48, &fuse_fn, &zero, &pi, 0.10, true, &lining));
     // its frames, every 20 in or so.
     let mut d = d_in + 0.3;
@@ -282,8 +305,10 @@ pub(super) fn fuselage(b: &mut Builder) {
     b.pieces[k].occluder = false;
 
     // Portholes: round windows in the cargo compartment's sides [est: places
-    // from photographs], a dark glossy pane in a screwed frame.
-    for (d, h) in [(7.75f32, 2.72f32), (8.95, 2.72), (15.35, 2.98), (16.55, 2.98)] {
+    // read off the side photograph of 84-0210 (the forward ones, one of them
+    // in the emergency exit) and the main gear's of 85-1080], a dark glossy
+    // pane in a screwed frame.
+    for (d, h) in [(6.80f32, 2.16f32), (8.02, 2.24), (9.20, 2.16), (10.55, 2.86), (14.85, 3.02), (15.75, 3.02)] {
         for sx in [-1.0f32, 1.0] {
             let (p, n) = on_side(bz(d), by(h), sx, 0.0);
             body.disc(&mt(mat::PAINT, 0.012, 0.016, 0.02), p + n * 0.004, n, Vec3::Y, 0.15, 24);
@@ -314,6 +339,11 @@ pub(super) fn fuselage(b: &mut Builder) {
         let p = Vec3::new(0.0, crown(z), z);
         blade_antenna(if d > D_RAMP { &mut cone } else { &mut body }, p, Vec3::Y, Vec3::NEG_Z, h, c, &ant);
     }
+    // The satellite communications aerial's flat round radome on the crown over
+    // the flight deck's aft end, on every late H photographed [est: 0.9 m
+    // across, 6.6 m back, from the side views of 84-0210 and 46707].
+    let z = bz(6.60);
+    body_dome(&mut body, Vec3::new(0.0, crown(z), z));
     for (d, h, c) in [(5.6f32, 0.20f32, 0.24f32), (9.2, 0.16, 0.22), (17.9, 0.24, 0.30)] {
         let z = bz(d);
         let p = Vec3::new(0.0, sec(z).bot, z);
@@ -360,6 +390,12 @@ pub(super) fn fuselage(b: &mut Builder) {
     let t = b.fixed("tail cone", G_TAIL, cone);
     b.role(t, Role::TailCone);
     ramp_and_door(b);
+}
+
+/// The satellite aerial's radome standing on the crown at p.
+fn body_dome(m: &mut Mesh, p: Vec3) {
+    m.lathe(&SKIN, p, Vec3::Y, &[[0.52, -0.07], [0.52, 0.010], [0.47, 0.025]], 36, false);
+    m.lathe(&SKIN, p, Vec3::Y, &[[0.455, 0.0], [0.455, 0.075], [0.445, 0.125], [0.410, 0.165], [0.33, 0.195], [0.20, 0.212], [0.0, 0.218]], 36, true);
 }
 
 /// A door's outer panel on the fuselage side between d0..d1, h0..h1 (side sx),
@@ -549,8 +585,7 @@ pub(super) fn sponsons(b: &mut Builder) {
             vec![(Vec3::new(x, y1, z), [z, DOOR_T[0]], 0.0), (Vec3::new(x, y0, z), [z, DOOR_T[0] + 0.08], 0.0)]
         })
         .collect();
-    skirt.grid(&skin, &rows, false, false);
-    skirt.grid(&skin, &rows, false, true);
+    grid_to(&mut skirt, &skin, &rows, false, (0, 0), Vec3::X);
     r.append(&skirt);
     // The wells, and in each the vertical tracks the struts ride and the
     // screw jack that drives them [est: C-130 main gear: each strut is
@@ -568,32 +603,36 @@ pub(super) fn sponsons(b: &mut Builder) {
         r.tube(&track, &[Vec3::new(x + 0.12, MAIN_WELL_ROOF - 0.05, MAIN_WELL[0] + 0.1), Vec3::new(x + 0.12, MAIN_WELL_ROOF - 0.05, MAIN_WELL[1] - 0.1)], &|_| 0.022, 8, true);
         r.tube(&HOSE, &[Vec3::new(x - 0.08, MAIN_WELL_ROOF - 0.04, axle.z - 0.3), Vec3::new(x - 0.10, by(1.6), axle.z - 0.12), Vec3::new(x - 0.10, by(1.15), axle.z - 0.1)], &|_| 0.012, 6, true);
     }
-    // The exhaust on each sponson's nose (left: the gas turbine compressor's,
-    // right: the cargo air conditioning's) [est from photographs]: an oval
-    // lip pointing forward and out.
-    let z = bz(SPON_D[0] + 0.55);
-    let p = spon_pt(z, 0.40);
-    let n = Vec3::new(0.55, 0.0, -0.84).normalize();
-    let mut ex = Mesh::default();
-    ex.lathe(&EXHAUST_MAT, Vec3::ZERO, Vec3::Z, &[[0.10, -0.06], [0.10, 0.02], [0.085, 0.03], [0.07, 0.0], [0.07, -0.12]], 20, false);
-    ex.disc(&DARK, Vec3::Z * -0.08, Vec3::Z, Vec3::Y, 0.07, 16);
-    for v in &mut ex.v {
-        let q = Vec3::from(v.pos);
-        v.pos = (Vec3::new(q.x * 1.6, q.y, q.z)).into();
-    }
-    ex.transform(0, glam::Mat4::from_rotation_translation(Quat::from_rotation_arc(Vec3::Z, n), p - n * 0.01));
-    r.append(&ex);
     // the gas turbine compressor's air intake grille on top of the left
     // sponson [est: place from photographs]
     let mut g = Mesh::default();
-    let z = bz(11.4);
+    let z = bz(12.7);
     let p = spon_pt(z, 0.12);
     g.rbox(&DARK, p + Vec3::Y * 0.002, Vec3::new(0.16, 0.012, 0.30), 0.01, Quat::from_rotation_z(-0.45));
     for k in 0..7 {
         g.rbox(&mt(mat::SATIN, 0.25, 0.26, 0.25), p + Vec3::new(0.0, 0.012, -0.24 + k as f32 * 0.08), Vec3::new(0.15, 0.006, 0.012), 0.003, Quat::from_rotation_z(-0.45));
     }
+    // The outward normal of the sponson's skin at (z, t).
+    let spon_n = |z: f32, t: f32| -> Vec3 {
+        let n = (spon_pt(z, t + 1e-3) - spon_pt(z, t - 1e-3)).cross(spon_pt(z + 2e-3, t) - spon_pt(z - 2e-3, t)).normalize_or_zero();
+        if n.x < 0.0 { -n } else { n }
+    };
+    // The cargo compartment refrigerator's air intake, on the right sponson's
+    // nose only: an upright oval mouth with a rolled lip [from the photographs of 85-1080].
+    let z = bz(9.74);
+    let n = (spon_n(z, 0.5) + Vec3::NEG_Z * 0.6).normalize();
+    let mut ri = Mesh::default();
+    mouth(&mut ri, &SKIN, spon_pt(z, 0.5) + n * 0.045 + Vec3::NEG_Y * 0.06, n, Vec3::Y, &oval(0.075, 0.185, 3.0), 0.026, 0.20, 0.30);
+    // The gas turbine compressor's exhaust, on the left sponson's shoulder
+    // ahead of the wheels [est: place from the side photograph of 84-0210].
+    let z = bz(11.60);
+    let n = spon_n(z, 0.24);
+    let mut le = Mesh::default();
+    mouth(&mut le, &EXHAUST_MAT, spon_pt(z, 0.24) + n * 0.012, n, Vec3::Z, &oval(0.115, 0.115, 2.0), 0.012, 0.05, 0.22);
     let mut m = both_sides(r);
     m.append(&mirrored(&g));
+    m.append(&ri);
+    m.append(&mirrored(&le));
     b.fixed("sponsons", G_FUSE, m);
 }
 
@@ -605,9 +644,9 @@ pub(super) fn sponsons(b: &mut Builder) {
 pub(super) fn flight_deck(b: &mut Builder) {
     let zero = |_: f32| 0.0;
     let pi = |_: f32| PI;
-    let mut deck = section_grid(&stations(D_RADOME, D_DECK, &skin_step), 96, &fuse_fn, &zero, &pi, 0.0, false, &SKIN.pat(pat::FUSE));
+    let mut deck = section_grid(&stations(D_RADOME, D_DECK, &skin_step), NT, &fuse_fn, &zero, &pi, 0.0, false, &SKIN.pat(pat::FUSE));
     // Over the radome's curved joint: each section from the crown down to it.
-    deck.append(&section_grid(&stations(RADOME_JOINT[1], D_RADOME, &skin_step), 96, &fuse_fn, &zero, &joint_th, 0.0, false, &SKIN.pat(pat::FUSE)));
+    deck.append(&section_grid(&stations(RADOME_JOINT[1], D_RADOME, &skin_step), NT, &fuse_fn, &zero, &joint_th, 0.0, false, &SKIN.pat(pat::FUSE)));
     well_box(&mut deck, NOSE_WELL, NOSE_WELL_ROOF);
     // Fasteners along the radome's joint.
     let ring = radome_ring();
@@ -623,39 +662,60 @@ pub(super) fn flight_deck(b: &mut Builder) {
         let (p, n) = on_side(bz(3.2), by(1.75), sx, 0.0);
         deck.slab(&DARK, &[Vec2::new(0.0, 0.0), Vec2::new(0.09, 0.0), Vec2::new(0.06, 0.07), Vec2::new(0.0, 0.07)], &[], p, Vec3::Z, n, 0.008);
     }
-    // Windshield wipers on the two centre panes, parked along their lower frame.
+    // Windshield wipers on the pilots' panes, from pivots under them (as on
+    // KC-130H 85-1080's head-on photograph), here parked along the lower frame.
     for sx in [-1.0f32, 1.0] {
-        let x = sx * 0.40;
-        // the skin point at that x where the pane's lower frame is
-        let at_h = |h: f32| -> Vec3 {
-            let mut best = Vec3::ZERO;
-            let mut d = D_GLASS[0];
-            while d < 3.0 {
-                let z = bz(d);
-                let s = sec(z);
-                if let Some(t) = (0..400).map(|k| k as f32 / 400.0 * FRAC_PI_2).find(|&t| sec_pt(&s, t).x >= x.abs()) {
-                    let q = sec_pt(&s, t);
-                    if q.y >= by(h) {
-                        best = Vec3::new(x, q.y, z);
-                        break;
-                    }
-                }
-                d += 0.005;
-            }
-            best
+        let at = |x: f32, h: f32, off: f32| -> Vec3 {
+            let (p, n) = front_pt(x, by(h));
+            (p + n * off) * Vec3::new(sx, 1.0, 1.0)
         };
-        let foot = WINDOWS[0].pts[0][1];
-        let p0 = at_h(foot - 0.06);
-        let p1 = at_h(foot - 0.01);
-        let along = Vec3::new(-sx * 0.55, 0.0, 0.0);
-        deck.tube(&DARK, &[p0 + Vec3::Y * 0.02, p1 + along + Vec3::Y * 0.02], &|_| 0.008, 6, true);
-        deck.rbox(&DARK, p0 + Vec3::Y * 0.02, Vec3::new(0.025, 0.02, 0.025), 0.008, Quat::IDENTITY);
+        let foot = WINDOWS[1].pts[0][1] - WIN_R;
+        let pivot = at(0.60, foot - 0.045, 0.0);
+        deck.lathe(&DARK, pivot, Vec3::new(sx * 0.2, 0.6, -0.75), &[[0.030, -0.01], [0.030, 0.02], [0.018, 0.035], [0.0, 0.038]], 14, true);
+        deck.tube(&DARK, &[at(0.60, foot - 0.045, 0.03), at(0.55, foot + 0.010, 0.045), at(0.50, foot + 0.040, 0.036)], &|t| 0.009 - 0.003 * t, 6, true);
+        let blade: Vec<Vec3> = (0..=6).map(|k| at(0.38 + 0.30 * k as f32 / 6.0, foot + 0.045, 0.022)).collect();
+        deck.tube(&DARK, &blade, &|_| 0.0075, 6, true);
+    }
+    // The lamp each side of the nose under the small panes, on its plate
+    // [est: place and size from the photographs of 85-1080 and 05-1085:
+    // 0.78 m out, 2.95 m up].
+    for sx in [-1.0f32, 1.0] {
+        let (p, n) = front_pt(0.78, by(2.95));
+        let (p, n) = (p * Vec3::new(sx, 1.0, 1.0), n * Vec3::new(sx, 1.0, 1.0));
+        let fwd = (n + Vec3::NEG_Z * 1.5).normalize();
+        deck.rbox(&SKIN, p, Vec3::new(0.095, 0.095, 0.010), 0.008, Quat::from_rotation_arc(Vec3::Z, n));
+        deck.lathe(&DARK, p, fwd, &[[0.056, -0.05], [0.056, 0.075], [0.048, 0.085], [0.043, 0.070]], 18, false);
+        deck.disc(&mt(mat::PAINT, 0.05, 0.055, 0.065), p + fwd * 0.071, fwd, Vec3::Y, 0.044, 16);
+    }
+    // The flight deck refrigerator's air intake scoop on the right side
+    // [3.95-4.90 m back, 1.92 m up, read off the photograph of 05-1085],
+    // and the overboard air louvres above and behind it.
+    {
+        let (d0, d1, hc, hh) = (3.95f32, 4.90f32, 1.92f32, 0.235f32);
+        let off = |u: f32, v: f32| 0.17 * (1.0 - (2.0 * v - 1.0).abs().powi(6)).max(0.0).powf(0.35) * (1.0 - smoothstep(0.62, 1.0, u)).max(0.0);
+        let at = |u: f32, v: f32, k: f32| on_side(bz(d0 + (d1 - d0) * u), by(hc + hh * (2.0 * v - 1.0)), 1.0, off(u, v) * k - 0.004).0;
+        let rows: Vec<Vec<SP>> = (0..=18).map(|i| { let u = i as f32 / 18.0; (0..=20).map(|j| (at(u, j as f32 / 20.0, 1.0), [u, j as f32 / 20.0], 0.0)).collect() }).collect();
+        grid_to(&mut deck, &SKIN, &rows, false, (4, 10), Vec3::X);
+        // its mouth: a rolled lip and the dark duct
+        let lip: Vec<Vec3> = (0..=20).map(|j| at(0.0, j as f32 / 20.0, 1.0)).collect();
+        deck.tube(&SKIN, &lip, &|_| 0.012, 8, true);
+        let rows: Vec<Vec<SP>> = [1.0f32, 0.0].iter().map(|&k| (0..=20).map(|j| (at(0.10, j as f32 / 20.0, k * 0.97), [k, 0.0], 0.0)).collect()).collect();
+        grid_to(&mut deck, &DARK, &rows, false, (0, 10), Vec3::NEG_Z);
+        let (p, n) = on_side(bz(4.62), by(hc), 1.0, off(0.70, 0.5) + 0.002);
+        oval_plate(&mut deck, &DARK, p, (n + Vec3::Z * 0.12).normalize(), Vec3::Y, 0.075, 0.150, 3.0);
+        for r in 0..2 {
+            for k in 0..7 {
+                let (p, n) = on_side(bz(5.32 + 0.062 * k as f32), by(2.93 + 0.215 * r as f32), 1.0, 0.004);
+                deck.rbox(&DARK, p, Vec3::new(0.004, 0.085, 0.010), 0.0, Quat::from_rotation_arc(Vec3::X, n));
+                deck.rbox(&SKIN, p + n * 0.012 + Vec3::Z * 0.012, Vec3::new(0.010, 0.088, 0.012), 0.0, Quat::from_rotation_arc(Vec3::X, n));
+            }
+        }
     }
     b.fixed("flight deck section", G_ENGINE, deck);
 
     // One sheet of glass just inside the skin over the whole glazed nose:
     // the shader draws it only where `window` is negative.
-    let g = section_grid(&stations(D_GLASS[0].max(D_RADOME), D_GLASS[1], &|_| 0.04), 96, &fuse_fn, &zero, &pi, 0.012, false, &GLASS_MAT);
+    let g = section_grid(&stations(D_GLASS[0], D_GLASS[1], &|_| 0.08), NT, &fuse_fn, &zero, &pi, 0.012, false, &GLASS_MAT);
     let k = b.fixed("windows", G_ENGINE, g);
     b.pieces[k].glass = true;
     b.pieces[k].occluder = false;

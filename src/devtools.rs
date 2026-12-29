@@ -154,7 +154,8 @@ pub(crate) fn fly_check(key: Option<&String>) -> i32 {
 /// fastest level speed on the maximum continuous rating, the best climb,
 /// the fuel's range and endurance, and flown: an autorotation (both engines
 /// out, collective down) and a hands-off hover. Each beside the published
-/// figure where there is one (the H145's are Airbus's, see aircraft/h145).
+/// figure where there is one (the H145's are Airbus's, see aircraft/h145;
+/// the UH-1H's the Army's, see aircraft/uh1/flight.rs).
 fn fly_check_rotor(spec: &'static aircraft::Spec, rc: &'static aircraft::rotorcraft::Rotorcraft, w: &world::World, lat: f64, lon: f64) -> i32 {
     use plane::heli::{engine, trim, Switch};
     let kt = 1.0 / 1.943_844;
@@ -172,6 +173,12 @@ fn fly_check_rotor(spec: &'static aircraft::Spec, rc: &'static aircraft::rotorcr
     let skid = -spec.gear.iter().map(|l| l.at.y).fold(0.0f64, f64::min);
     let ige = rc.main.hub.y + skid + 1.0;
     println!("  rotor: {} blades, {:.2} m across, {:.0} rpm, solidity {:.3}, Lock number {:.1}; MTOW {:.0} kg", rc.main.blades, 2.0 * rc.main.radius, rc.main.rpm, rc.main.solidity(), rc.main.lock(), mtow);
+    // published: HOGE, HIGE, the cruise, the range, the endurance
+    let pubd: [&str; 5] = match spec.keys[0] {
+        "h145" => ["2,729 m (8,955 ft)", "3,807 m (12,490 ft)", "Airbus's recommended cruise 130 kt", "Airbus: 650 km (no reserve)", "Airbus: 3 h 35"],
+        "uh1" => ["TM fig 7-2: about 4,100 ft", "TM fig 7-2 (skids 2 ft up): about 10,700 ft", "TM: airspeed limit 114 kt at 9,500 lb", "TM: 554 lb/h (251 kg/h) at 105 kt, 8,500 lb, 8,000 ft, -30 C", "-"],
+        _ => ["-"; 5],
+    };
     let mut bad = 0;
     for (name, agl) in [("hover OGE", None), ("hover IGE (skids 1 m up)", Some(ige))] {
         match trim::solve(rc, &case(mtow, 0.0, 0.0, 0.0, agl)) {
@@ -196,8 +203,8 @@ fn fly_check_rotor(spec: &'static aircraft::Spec, rc: &'static aircraft::rotorcr
         lo
     };
     let (hoge, hige) = (ceiling(None), ceiling(Some(ige)));
-    println!("  HOGE at MTOW, ISA: {hoge:.0} m ({:.0} ft); published {}", hoge / 0.3048, if spec.keys[0] == "h145" { "2,729 m (8,955 ft)" } else { "-" });
-    println!("  HIGE at MTOW, ISA: {hige:.0} m ({:.0} ft); published {}", hige / 0.3048, if spec.keys[0] == "h145" { "3,807 m (12,490 ft)" } else { "-" });
+    println!("  HOGE at MTOW, ISA: {hoge:.0} m ({:.0} ft); published {}", hoge / 0.3048, pubd[0]);
+    println!("  HIGE at MTOW, ISA: {hige:.0} m ({:.0} ft); published {}", hige / 0.3048, pubd[1]);
     // power required against speed; the fastest level speed on the continuous rating
     let mut curve = Vec::new();
     let mut v = 0.0;
@@ -214,7 +221,7 @@ fn fly_check_rotor(spec: &'static aircraft::Spec, rc: &'static aircraft::rotorcr
     let mcp = avail(&pp.aeo_mcp, 0.0);
     let vh = curve.windows(2).find(|w| w[0].1.power <= mcp && w[1].1.power > mcp && w[0].0 > 40.0).map(|w| w[0].0 + (mcp - w[0].1.power) / (w[1].1.power - w[0].1.power) * (w[1].0 - w[0].0));
     match vh {
-        Some(v) => println!("  fastest level speed on MCP ({:.0} kW): {v:.0} KTAS; Airbus's recommended cruise 130 kt, VNE {:.0} KIAS", mcp / 1e3, rc.limits.vne_at(0.0) / kt),
+        Some(v) => println!("  fastest level speed on MCP ({:.0} kW): {v:.0} KTAS; {}, VNE {:.0} KIAS", mcp / 1e3, pubd[2], rc.limits.vne_at(0.0) / kt),
         None => println!("  fastest level speed on MCP: past the curve's end"),
     }
     let (vy, py) = curve.iter().filter(|(v, _)| *v > 20.0).map(|(v, t)| (*v, t.power)).fold((0.0, f64::MAX), |a, b| if b.1 < a.1 { b } else { a });
@@ -232,10 +239,10 @@ fn fly_check_rotor(spec: &'static aircraft::Spec, rc: &'static aircraft::rotorcr
     if let Some(v) = vh {
         let p = mcp;
         let hours = usable / flow(p) / 3600.0;
-        println!("  fuel at {v:.0} kt (MCP): {:.0} kg/h, {usable:.0} kg last {hours:.1} h, {:.0} km; Airbus: 650 km (no reserve)", flow(p) * 3600.0, hours * v * 1.852);
+        println!("  fuel at {v:.0} kt (MCP): {:.0} kg/h, {usable:.0} kg last {hours:.1} h, {:.0} km; {}", flow(p) * 3600.0, hours * v * 1.852, pubd[3]);
     }
     let be = usable / flow(py) / 3600.0;
-    println!("  endurance at {vy:.0} kt: {:.0} kg/h, {be:.1} h ({}:{:02}); Airbus: 3 h 35", flow(py) * 3600.0, be as u32, ((be.fract()) * 60.0) as u32);
+    println!("  endurance at {vy:.0} kt: {:.0} kg/h, {be:.1} h ({}:{:02}); {}", flow(py) * 3600.0, be as u32, ((be.fract()) * 60.0) as u32, pubd[4]);
     // flown, at a mass (full fuel, the payload making up the rest): spawned
     // trimmed, then re-trimmed at that mass
     let dt = 1.0 / 120.0;

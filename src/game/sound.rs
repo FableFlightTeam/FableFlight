@@ -236,6 +236,10 @@ impl Game {
             eng_power: [eng(0, &|e| (e.power / rc.power.p_100) as f32), eng(1, &|e| (e.power / rc.power.p_100) as f32)],
             ng_hz: (rc.power.ng_rpm / 60.0) as f32,
             rev_100: (mr.omega() / std::f64::consts::TAU) as f32,
+            // (the H145's mix was set against nine times the rotor's speed)
+            fan_100: (mr.omega() / std::f64::consts::TAU * if rc.anti.kind == aircraft::rotorcraft::AntiTorqueKind::Fenestron { 9.0 } else { rc.anti.gearing }) as f32,
+            // (blades passing slower than some 14 a second are heard one by one)
+            heavy: 1.0 - smoothstep(14.0, 20.0, mr.omega() / std::f64::consts::TAU * mr.blades as f64) as f32,
             torque: p.power as f32,
             unbalance: (h.harm.unbalance / rc.structure.mount).min(1.5) as f32 * if rotor_gone { 0.0 } else { 1.0 },
             grind: h.harm.grind as f32,
@@ -261,6 +265,9 @@ impl Game {
         let Some(h) = p.heli() else { return };
         let bits = if std::ptr::eq(p.spec, &aircraft::h145::SPEC) {
             aircraft::h145::cockpit::cas_bits(p)
+        } else if std::ptr::eq(p.spec, &aircraft::uh1::SPEC) {
+            // (the Huey has lights and the low rotor speed horn, no chimes)
+            0
         } else {
             // (another helicopter: its warnings from the rotorcraft model's own)
             let w = &h.warn;

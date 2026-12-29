@@ -401,14 +401,15 @@ pub fn launcher_name() -> &'static str {
 }
 
 /// A file of the archive's top folder: just its name, nothing deeper and
-/// nothing that climbs out.
+/// nothing that climbs out. (Nor the `._` files macOS's tar puts beside those
+/// with extended attributes.)
 fn top_file(path: &str) -> Option<String> {
     let parts: Vec<&str> = path.split(['/', '\\']).filter(|p| !p.is_empty() && *p != ".").collect();
     let name = match parts.as_slice() {
         [_, name] | [name] => *name,
         _ => return None,
     };
-    (name != ".." && !name.contains(':')).then(|| name.to_string())
+    (name != ".." && !name.contains(':') && !name.starts_with("._")).then(|| name.to_string())
 }
 
 /// Unpacks the archive's top-level files into `dir`; their names.
@@ -613,6 +614,7 @@ mod tests {
         assert_eq!(top_file("./fableflight-v1/README.md").as_deref(), Some("README.md"));
         assert_eq!(top_file("a/b/c"), None);
         assert_eq!(top_file("a/.."), None);
+        assert_eq!(top_file("fableflight-v1/._fablegame"), None);
         assert_eq!(top_file("dir\\fablegame.exe").as_deref(), Some("fablegame.exe"));
     }
 

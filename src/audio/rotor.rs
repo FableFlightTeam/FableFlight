@@ -39,6 +39,19 @@
 //! - **Damage**: a rotor out of balance beats once a revolution, with rattles,
 //!   and a grinding as it winds down against something.
 //!
+//! - **A heavy two-blader** (`heavy`: the Huey's): few, wide, slow blades a
+//!   long way apart. Each passage is then heard as a blow of its own rather
+//!   than as part of a beat: a hard-edged low "wop" some 20 to 30 ms long
+//!   with near silence after it, its loading noise impulsive enough to be
+//!   loudest well above the blade passing's own 11 Hz, with a fainter
+//!   second blow from the retreating side between. NASA's and the Army's
+//!   UH-1 measurements (NASA TN D-6671 / 19720011376, 19770018136,
+//!   20020043032; DTIC ADA123499) describe it: pulses a few ms wide, from
+//!   blade-vortex interaction in descent and from the advancing tip's
+//!   shocks, which at cruise passes Mach 0.88, heard ahead in the disc's
+//!   plane. The lengths and levels here are est., set by ear's measures and
+//!   the tests in audio.rs, not fitted to those records.
+//!
 //! Outside, the rotor's speeds are Doppler-shifted (`closing`), and each part
 //! is louder where it radiates (`elev`, `front`). Inside, the thump comes
 //! through the structure, the whop through the roof with the panels buzzing
@@ -79,6 +92,10 @@ pub struct Heli {
     /// the gas generator's shaft frequency at 100 % (Hz) and the rotor's (Hz) at 100 %
     pub ng_hz: f32,
     pub rev_100: f32,
+    /// the fan's (or tail rotor's) revolutions per second at 100 %
+    pub fan_100: f32,
+    /// how much of a heavy two-blader it is (0: many light blades .. 1: the Huey)
+    pub heavy: f32,
     /// the drivetrain's torque (0..1 of its rating)
     pub torque: f32,
     /// damage: the rotor out of balance (0..1+), something grinding (0..1)
@@ -222,7 +239,7 @@ impl Rotor {
             sm(&mut c.ng[e], t.ng[e], 0.05);
             sm(&mut c.eng_power[e], t.eng_power[e], 0.08);
         }
-        (c.on, c.blades, c.fan_blades, c.fenestron, c.lit, c.starter, c.ng_hz, c.rev_100) = (t.on, t.blades, t.fan_blades, t.fenestron, t.lit, t.starter, t.ng_hz, t.rev_100);
+        (c.on, c.blades, c.fan_blades, c.fenestron, c.lit, c.starter, c.ng_hz, c.rev_100, c.fan_100, c.heavy) = (t.on, t.blades, t.fan_blades, t.fenestron, t.lit, t.starter, t.ng_hz, t.rev_100, t.fan_100, t.heavy);
         // The thump: smooth loading falls off steeply (h^-1.8), slap and the
         // advancing tip's shocks keep the upper harmonics up (to h^-1.2).
         let hsi = smooth(0.80, 0.92, c.tip_mach);
@@ -232,6 +249,13 @@ impl Rotor {
         for (h, g) in self.g.iter_mut().enumerate() {
             let f = (h + 1) as f32 * bpf;
             *g = ((h + 1) as f32).powf(-ex) * (1.0 - smooth(0.38 * RATE as f32, 0.45 * RATE as f32, f));
+            if c.heavy > 0.0 {
+                // (a pulse some 12 ms wide, 8 when it slaps: flat through the low
+                // harmonics, the first few, felt more than heard, held back)
+                let w = f * (0.012 - 0.004 * imp);
+                let p = 0.30 * (-(w * w)).exp() * (0.25 + 0.75 * smooth(8.0, 45.0, f));
+                *g += (p - *g) * c.heavy;
+            }
         }
         // The fan's harmonics: each one's share from where its blades are.
         let nb = c.fan_blades.round().max(1.0);
@@ -243,7 +267,8 @@ impl Rotor {
             for (h, w) in self.fan_w.iter_mut().enumerate() {
                 let hh = (h + 1) as f32;
                 // (each blade's pulse: most of it within twice the blade passing)
-                let env = (-(hh / (1.7 * nb)).powi(2)).exp();
+                // (a two-bladed tail rotor's is narrow against its spacing: a buzz, not a hum)
+                let env = (-(hh / (if nb < 3.0 { 5.0 } else { 1.7 } * nb)).powi(2)).exp();
                 let (cs, sn) = ang.iter().fold((0.0, 0.0), |(a, b), &x| (a + (hh * x).cos(), b + (hh * x).sin()));
                 *w = (env * cs / nb, env * sn / nb);
             }
@@ -258,6 +283,13 @@ impl Rotor {
         self.wop_bp[0].bp(70.0 + 110.0 * nr, 0.8);
         self.wop_bp[1].bp(200.0 + 300.0 * nr + 250.0 * c.slap, 0.9);
         self.wop_bp[2].bp(700.0 + 700.0 * nr + 900.0 * c.slap, 0.8);
+        if c.heavy > 0.0 {
+            // (a wide chord's blow is lower: 85, 230 and 750 Hz)
+            let k = c.heavy;
+            self.wop_bp[0].bp((70.0 + 110.0 * nr) * (1.0 - 0.53 * k), 0.8);
+            self.wop_bp[1].bp((200.0 + 300.0 * nr) * (1.0 - 0.54 * k) + 250.0 * c.slap, 0.8);
+            self.wop_bp[2].bp((700.0 + 700.0 * nr) * (1.0 - 0.46 * k) + 900.0 * c.slap, 0.7);
+        }
         let dop = 1.0 + (340.0 / (340.0 - c.closing.clamp(-120.0, 120.0)) - 1.0) * (1.0 - cabin);
         // (the whoosh rises in pitch as it dies away)
         for (bq, w) in self.whoosh_bp.iter_mut().zip(self.whoosh) {
@@ -305,6 +337,9 @@ impl Rotor {
         let nb = c.blades.max(1.0);
         let bi = (self.ph * nb) as usize % BLADES.len();
         let (amp, off) = BLADES[bi];
+        // (two blades tracked alike: a long-short-long limp otherwise)
+        let heavy = c.heavy;
+        let (amp, off) = (amp + (1.0 + (amp - 1.0) * 0.35 - amp) * heavy, off * (1.0 - 0.7 * heavy));
         // how long since it passed (share of the spacing, and seconds)
         let since = b - 0.05 - off;
         let t = since / (c.rev * nb * dop).max(0.5);
@@ -319,12 +354,21 @@ impl Rotor {
         } else {
             0.0
         };
+        let knock = if heavy > 0.0 && t > 0.0 && c.blades > 0.5 {
+            // the wop's body: a blow that falls in pitch, 78 Hz to 52 Hz, gone in some 30 ms
+            let env = (1.0 - (-t / 0.0016).exp()) * (1.0 - smooth(0.80, 0.95, since));
+            let fall = TAU * dop * (52.0 * t + 26.0 * 0.018 * (1.0 - (-t / 0.018).exp()));
+            let blow = (fall.sin() * (-t / 0.020).exp() * 1.25 + 0.7 * (2.6 * fall).sin() * (-t / 0.0095).exp()) * env;
+            knock + (blow - knock) * heavy
+        } else {
+            knock
+        };
         let knock = knock * amp * level * load * hard * drift * T_KNOCK;
         // (its rush comes up quickly as the blade arrives and trails off behind it)
         let puff = {
             let x = (b - off).rem_euclid(1.0);
             let up = smooth(0.0, 0.14, x);
-            up * (-(x - 0.14).max(0.0) * 4.2).exp() * (1.0 - smooth(0.90, 1.0, x))
+            up * (-(x - 0.14).max(0.0) * (4.2 + 3.0 * heavy)).exp() * (1.0 - smooth(0.90, 1.0, x))
         };
         self.wash = if c.blades > 0.5 { puff * amp * nr.min(1.0) } else { 0.0 };
         // (in forward flight the advancing blades meet the air faster, and bite harder)
@@ -339,6 +383,16 @@ impl Rotor {
         let wop = if c.blades > 0.5 {
             let x = (b - off).rem_euclid(1.0);
             let hit = smooth(0.0, 0.03, x) * (-(x - 0.03).max(0.0) / 0.13).exp() * (1.0 - smooth(0.85, 1.0, x));
+            let hit = if heavy > 0.0 {
+                // in seconds: up in 1.5 ms, gone in some 25, and the retreating
+                // blade's fainter one half way to the next
+                let s = 1.0 / (c.rev * nb * dop).max(0.5);
+                let pulse = |x: f32| { let t = x * s; smooth(0.0, 0.0022, t) * (-(t - 0.0022).max(0.0) / 0.0115).exp() };
+                let two = pulse(x) + 0.16 * pulse((x + 0.52).fract());
+                hit + (two * 1.35 * (1.0 - smooth(0.93, 1.0, x)) - hit) * heavy
+            } else {
+                hit
+            };
             let n = self.wop_bp[0].run(nz) * 1.5 + self.wop_bp[1].run(nz) * 1.0 + self.wop_bp[2].run(nz) * (0.25 + 0.6 * c.slap.min(1.0) + 0.35 * fast);
             n * hit * amp * level * (0.3 + 0.7 * load) * drift * bite * T_WOP
         } else {
@@ -349,13 +403,14 @@ impl Rotor {
         let buzz = self.buzz_bp.run(nz) * pulse * level * (0.4 + 0.6 * load);
         // blade slap: a crack of noise as each blade passes
         let w = 0.5 + 0.5 * c1;
-        let gate = (w * w) * (w * w);
+        // (as long in time for a slow rotor's blades: some 10 ms)
+        let gate = if heavy > 0.0 { w.powf(4.0 + 26.0 * heavy) } else { (w * w) * (w * w) };
         // (wider than the thump's peak and not so tall: it is the blades'
         // crack that is heard, and a sharper spike only drives the limiter)
         let slap = self.slap_bp.run(nz) * gate * c.slap * level * 4.0;
         // the advancing tip's shocks
         let hsi_k = smooth(0.80, 0.92, c.tip_mach);
-        let hsi = if hsi_k > 0.0 { (self.hsi_bp.run(nz) * 1.5 + 0.6) * gate.powi(12) * hsi_k * level * 1.2 } else { 0.0 };
+        let hsi = if hsi_k > 0.0 { (self.hsi_bp.run(nz) * 1.5 + 0.6) * gate.powi(if heavy > 0.5 { 6 } else { 12 }) * hsi_k * (1.0 + 0.8 * heavy) * level * 1.2 } else { 0.0 };
         // ---- the fan
         let mut fan = 0.0;
         if c.fan_rev > 0.05 {
@@ -371,7 +426,7 @@ impl Rotor {
                 fan += wc * zc + ws * zs;
                 (zc, zs) = (zc * fc - zs * fs, zs * fc + zc * fs);
             }
-            let fl = (c.fan_rev / (c.rev_100.max(0.1) * 9.0)).min(1.3).powi(2).min(1.5);
+            let fl = (c.fan_rev / c.fan_100.max(0.1)).min(1.3).powi(2).min(1.5);
             let fan_level = fl * (0.3 + 0.7 * c.fan_load.clamp(0.0, 1.2));
             // (it breathes with the main rotor's wake, blade by blade)
             fan = (fan * 0.085 + self.fan_bp.run(nz) * 0.05) * fan_level * (0.75 + 0.5 * puff);
@@ -393,7 +448,7 @@ impl Rotor {
                 *ph = (*ph + f0 * m * (1.0 + 0.0021 * e as f32) * DT).fract();
                 wv += (TAU * *ph).sin() * a;
             }
-            turb += wv * smooth(0.04, 0.5, ng) * (0.5 + 0.5 * ng);
+            turb += wv * smooth(0.04, 0.5, ng) * (0.5 + 0.5 * ng) * (1.0 + 0.8 * heavy);
             // the starter's hum and the igniters' ticking while it is cranked, unlit
             if c.starter[e] {
                 self.st_ph[e] = (self.st_ph[e] + (90.0 + 900.0 * ng.min(0.3)) * DT).fract();
@@ -464,7 +519,9 @@ impl Rotor {
             + gear * 0.10
             + harm;
         // (the mix's headroom: blade slap's peaks stand well above the thump)
-        let ext = ext * T_OUT;
+        // (a heavy two-blader's blows stand alone: its level leaves them their peaks, and slap room over them)
+        let room = 1.0 - 0.42 * heavy;
+        let ext = ext * T_OUT * room;
         // ---- inside: the thump through the structure, the gearbox through the roof, the rest muffled
         let [k0, k1, k2] = self.k_in;
         self.in_lp[0] += (thump + knock - self.in_lp[0]) * k0;
@@ -487,7 +544,8 @@ impl Rotor {
             + gear * I_GEAR
             + harm * 1.2
             + self.in_lp[2] * 0.25)
-            * I_OUT;
+            * I_OUT
+            * room;
         (ext, int)
     }
 }

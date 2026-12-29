@@ -112,7 +112,9 @@ fn fuse_at(z: f32) -> (f32, f32, f32) {
 /// pinstripes; and plain factory white. `colours`: [0] the lower colour
 /// (the upper for the police scheme; w the style: 1 rescue, 2 police, 3
 /// executive), [1] the other, [2] the band, check or pinstripes, [3] the
-/// title's ink. Linear RGB. `title`: the words along the tail boom.
+/// title's ink. Linear RGB. `title`: the words along the tail boom. The
+/// black nose cap, window frames and window belt are on every scheme, as on
+/// the D-3s photographed (`belt_h145`).
 pub const LIVERIES: &[Livery] = &[
     Livery {
         name: "Air rescue",

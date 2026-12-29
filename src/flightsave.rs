@@ -20,6 +20,9 @@ pub struct Saved {
     pub on_ground: bool,
     /// the ground height under it (m), for a start on the ground.
     pub ground_h: f64,
+    /// the height of the roof a helicopter stands on (m), if it is on one (absent from older saves).
+    #[serde(default)]
+    pub roof: Option<f64>,
     pub fuel: f64,
     pub payload: f64,
     pub throttle: f64,
@@ -89,11 +92,26 @@ fn route_tokens(p: &flightplan::Plan) -> Vec<String> {
     }).collect()
 }
 
+/// how near a surface's height is to the roof a flight was saved on to be that roof (m).
+const ROOF_NEAR: f64 = 3.0;
+
+/// the height to stand a held aircraft on: the ground's, or, saved on a roof,
+/// the roof's, once its building is there. None: that is still loading.
+pub(crate) fn stand_on(roof: Option<f64>, ground: f64, building: Option<f64>) -> Option<f64> {
+    match roof {
+        None => Some(ground),
+        // (under the 3D tiles the roof is the ground's own mesh)
+        Some(r) => building.into_iter().chain([ground]).find(|h| (h - r).abs() < ROOF_NEAR),
+    }
+}
+
 impl Game {
     /// the flight as it is now.
     pub(crate) fn snapshot(&self, name: &str) -> Saved {
         let p = &self.plane;
-        let (la, lo, _) = geo::pos_to_lla(p.pos);
+        let (la, lo, alt) = geo::pos_to_lla(p.pos);
+        let feet = alt - p.stand_height();
+        let roof = self.world.building(la, lo).map(|b| b.top).filter(|t| p.on_ground && self.spec.rotor.is_some() && (t - feet).abs() < ROOF_NEAR);
         Saved {
             name: name.to_string(),
             unix: profile::now_unix(),
@@ -104,6 +122,7 @@ impl Game {
             omega: p.omega.to_array(),
             on_ground: p.on_ground,
             ground_h: self.world.ground(la, lo).map_or(0.0, |g| g.h),
+            roof,
             fuel: p.fuel,
             payload: p.payload,
             throttle: p.throttle,
@@ -143,6 +162,7 @@ impl Game {
         let heading = f.dot(e).atan2(f.dot(n));
         if s.on_ground {
             self.respawn_ground(la, lo, s.ground_h, heading, 0.0);
+            self.hold_roof = s.roof;
         } else {
             self.respawn_at(la, lo, alt, heading, 0.0);
         }
@@ -257,4 +277,27 @@ impl Game {
 
 fn lights_on() -> bool {
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_flight_saved_on_a_roof_resumes_on_it() {
+        // on the ground: the ground, whatever stands there
+        assert_eq!(stand_on(None, 12.0, Some(42.0)), Some(12.0));
+        // on a roof: the roof, and not the street while its building is loading
+        assert_eq!(stand_on(Some(42.0), 12.0, Some(42.4)), Some(42.4));
+        assert_eq!(stand_on(Some(42.0), 12.0, None), None);
+        assert_eq!(stand_on(Some(42.0), 41.5, None), Some(41.5));
+    }
+
+    #[test]
+    fn older_saves_have_no_roof() {
+        let mut v = serde_json::to_value(Saved { roof: Some(42.0), ..Default::default() }).unwrap();
+        assert_eq!(serde_json::from_value::<Saved>(v.clone()).unwrap().roof, Some(42.0));
+        v.as_object_mut().unwrap().remove("roof");
+        assert_eq!(serde_json::from_value::<Saved>(v).unwrap().roof, None);
+    }
 }

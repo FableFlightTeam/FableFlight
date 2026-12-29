@@ -279,6 +279,10 @@ const LOD_FINE: f32 = 700.0;
 pub struct World {
     /// flat ground everywhere tiles have not loaded, at this height (for tests)
     pub flat: Option<f64>,
+    /// blocks standing in for buildings in the flat test world: the (lat, lon)
+    /// corners (radians), base and top (m)
+    #[cfg(test)]
+    pub test_blocks: Vec<([f64; 2], [f64; 2], f64, f64)>,
     /// what the flat test world is made of (gear.rs)
     pub flat_surface: crate::gear::Surface,
     /// a gate whose fixed jet bridge gives way to the player's own (ground.rs)
@@ -364,7 +368,7 @@ impl Frustum {
 impl World {
     pub fn new(loader: Loader, max_zoom: u8) -> Self {
         let photo = Some(Box::new(crate::tiles3d::Photo::new(loader.src.google.clone(), Some(loader.src.clone()))));
-        Self { photo, flat: None, flat_surface: crate::gear::Surface::Asphalt, hide_bridge: None, loader, tiles: HashMap::default(), builds: HashMap::default(), frame: 0, in_flight: 0, max_zoom, lod_k: 0.62, reach_k: 1.0, city_k: 1.0, tile_cap: 700, mem_cap: None, build_retry: HashMap::default(), mem_k: 1.0, mem_t: 0, build_budget: u64::MAX, build_k: 1.0, build_t: 0, spare_builds: 12, all_round: false, max_build_jobs: 12, tree_far: 3200.0, tree_imp_k: 1.0, cars: (1.0, 2200.0, 1100.0), buildings_on: true, draw: Vec::new(), draw_shore: Vec::new(), draw_b: Vec::new(), wanted: Vec::new(), in_view: Vec::new(), frustum: None, craters: Vec::new(), tree_dims: Vec::new(), tick: 0, stats: (0, 0, 0), last_update: None, uploads: VecDeque::new(), fields: HashMap::default(), ocean: crate::ocean::Ocean::new() }
+        Self { photo, flat: None, #[cfg(test)] test_blocks: Vec::new(), flat_surface: crate::gear::Surface::Asphalt, hide_bridge: None, loader, tiles: HashMap::default(), builds: HashMap::default(), frame: 0, in_flight: 0, max_zoom, lod_k: 0.62, reach_k: 1.0, city_k: 1.0, tile_cap: 700, mem_cap: None, build_retry: HashMap::default(), mem_k: 1.0, mem_t: 0, build_budget: u64::MAX, build_k: 1.0, build_t: 0, spare_builds: 12, all_round: false, max_build_jobs: 12, tree_far: 3200.0, tree_imp_k: 1.0, cars: (1.0, 2200.0, 1100.0), buildings_on: true, draw: Vec::new(), draw_shore: Vec::new(), draw_b: Vec::new(), wanted: Vec::new(), in_view: Vec::new(), frustum: None, craters: Vec::new(), tree_dims: Vec::new(), tick: 0, stats: (0, 0, 0), last_update: None, uploads: VecDeque::new(), fields: HashMap::default(), ocean: crate::ocean::Ocean::new() }
     }
 
     /// Tiles wanted but not yet asked for (at most 28 are on their way at once).
@@ -736,6 +740,12 @@ impl World {
 
     /// Our own building or bridge deck over a lat/lon, hidden under the 3D tiles or not.
     fn footprint_at(&self, lat: f64, lon: f64) -> Option<BHit> {
+        #[cfg(test)]
+        for (i, &(a, b, base, top)) in self.test_blocks.iter().enumerate() {
+            if (a[0]..=b[0]).contains(&lat) && (a[1]..=b[1]).contains(&lon) {
+                return Some(BHit { base, top, bridge: false, tile: TileId::new(DATA_ZOOM, 0, 0), idx: i, area: 1000.0 });
+            }
+        }
         let id = TileId::at(lat, lon, DATA_ZOOM);
         if let Some(BSlot::Ready(b)) = self.builds.get(&id) {
             let (u, v) = id.frac(lat, lon);

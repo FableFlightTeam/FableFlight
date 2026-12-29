@@ -191,8 +191,8 @@ impl Catalog {
 #[derive(Debug)]
 pub struct Registry {
     langs: Vec<Catalog>,
-    /// English text → its key, for `tr_en` and `caps`
-    by_english: HashMap<&'static str, &'static str>,
+    /// English text → its keys, for `tr_en` and `caps`, the one to use last
+    by_english: HashMap<&'static str, Vec<&'static str>>,
     /// the damage phrases (English, key), longest first
     damage: Vec<(&'static str, &'static str)>,
 }
@@ -204,13 +204,13 @@ impl Registry {
             langs.push(Catalog::from_source(BASE, ""));
         }
         langs.sort_by(|a, b| (a.id != BASE).cmp(&(b.id != BASE)).then(a.id.cmp(b.id)));
-        let mut by_english = HashMap::new();
+        let mut by_english: HashMap<_, Vec<_>> = HashMap::new();
         let mut damage = Vec::new();
         // The `text.*` keys are the ones written for `tr_en`: they win.
         let mut keys: Vec<(&&str, &&str)> = langs[0].map.iter().collect();
         keys.sort_by_key(|(k, _)| (k.starts_with("text."), **k));
         for (k, v) in keys {
-            by_english.insert(*v, *k);
+            by_english.entry(*v).or_default().push(*k);
             if k.starts_with("damage.") && !k.starts_with("damage.side.") && !k.starts_with("damage.cause.") && **k != *"damage.oil_leak" {
                 damage.push((*v, *k));
             }
@@ -268,8 +268,9 @@ impl Registry {
 
     /// The translation of an English string into a language, if it has one.
     pub fn english(&self, lang: usize, en: &str) -> Option<&'static str> {
-        let key = self.by_english.get(en)?;
-        self.langs.get(lang)?.get(key)
+        // (a language without the first choice may have the text under another key)
+        let c = self.langs.get(lang)?;
+        self.by_english.get(en)?.iter().rev().find_map(|k| c.get(k))
     }
 }
 
@@ -828,6 +829,16 @@ damage.cause.flutter = "FLOTTEMENT"
         assert_eq!(de_place("Les Mureaux"), "des Mureaux");
         assert_eq!(de_place("La Rochelle"), "de la Rochelle");
         assert_eq!(de_place("Hambourg"), "de Hambourg");
+    }
+
+    #[test]
+    fn a_text_under_two_keys_uses_the_one_a_language_has() {
+        let r = Registry::new(vec![
+            Catalog::from_source("eng", "settings.back = \"Back\"\ntext.career.back = \"Back\""),
+            Catalog::from_source("aa", "settings.back = \"old\""),
+            Catalog::from_source("bb", "settings.back = \"old\"\ntext.career.back = \"new\""),
+        ]);
+        assert_eq!((r.english(1, "Back"), r.english(2, "Back")), (Some("old"), Some("new")));
     }
 
     // The only test that touches the global language, so the others cannot race it.

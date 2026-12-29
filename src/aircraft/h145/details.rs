@@ -10,6 +10,17 @@
 //! - [P2] "German Air Ambulance Christoph 11 D-HDST.jpg" and "Christoph 11
 //!   D-HDST (German Air Ambulance).jpg" (from its right and behind);
 //! - [P3] "Luxembourg Air Rescue (Airbus H145 D3) LX-HSL.jpg" (right side).
+//! - [P4] "Airbus Helicopters H145 D3 (55027593755).jpg" (LX-HSL in flight
+//!   from its left, sharper than [P1]): the glazing, the doors, the nose;
+//! - [P5] "Christoph 80 Airbus Helicopter H145 2021-04-16.jpg" (a D-2, whose
+//!   airframe is the same: the nose cap, the windows, the wipers, the steps,
+//!   the skids; its four-bladed rotor is NOT followed);
+//! - [P6] "2024-05-18 Christoph 80 in Weiden Seitenansicht Vorne.jpeg" (the
+//!   skids' legs, a D-2 too);
+//! - [P7] "Airbus ACH145 (MBB BK117 D-3).jpg" (from below: the blades' tips,
+//!   the cuffs' width), "Airbus Helicopters H145 D3 Polizeihubschrauber
+//!   Sachsen.jpg" (the black belt and nose, the tips).
+//! All at https://commons.wikimedia.org/wiki/File:<name>.
 //! Sizes under about 5 cm, and how far things stand proud, are estimates.
 //!
 //! The cabin is a riveted metal frame and skin there (rows of flush rivets
@@ -34,7 +45,7 @@ const COWL: Mat = WHITE.pat(pat::COWL);
 const TAIL: Mat = WHITE.pat(pat::TAIL);
 
 /// A frame on a surface: local Y out along `n`, local Z as near aft as it goes.
-fn seat(n: Vec3) -> Quat {
+pub(super) fn seat(n: Vec3) -> Quat {
     let n = n.normalize();
     let z = (Vec3::Z - n * n.z).normalize();
     Quat::from_mat3(&Mat3::from_cols(n.cross(z), n, z))
@@ -125,7 +136,7 @@ pub fn cowlings(m: &mut Mesh) {
 fn intake(m: &mut Mesh, sx: f32) {
     let (d0, d1, ht, hb) = (3.00f32, 3.50f32, 2.86f32, 2.43f32);
     let (nu, nv) = (14usize, 16usize);
-    let out = |u: f32, v: f32| 0.085 * (1.0 - u * u * (3.0 - 2.0 * u)) * (std::f32::consts::PI * v).sin().max(0.0).powf(0.45);
+    let out = |u: f32, v: f32| 0.115 * (1.0 - u * u * (3.0 - 2.0 * u)) * (std::f32::consts::PI * v).sin().max(0.0).powf(0.45);
     let pt = |u: f32, v: f32, k: f32| -> Vec3 {
         let (p, n) = deck_at(d0 + (d1 - d0) * u, ht + (hb - ht) * v, sx);
         p + n * (out(u, v) * k + 0.001)
@@ -353,6 +364,7 @@ pub fn cabin(m: &mut Mesh) {
     // the windscreen's and the chin windows' frame, down the pillar and over the top
     for k in 0..15 {
         let h = 1.04 + k as f32 * 0.086;
+        if h < ext::CHIN_FRAME[0] + 0.06 { continue; }
         let (p, n) = pod_at(ext::pillar(h) - 0.030, h, 1.0);
         m.screw(&SCREW_BLACK, p + n * 0.0004, n, 0.0048, k as f32);
     }
@@ -415,10 +427,12 @@ pub fn skid(m: &mut Mesh, sx: f32) {
             m.bolt(&STEEL, at(sx * (x0 + 0.057), d + dz, c), Vec3::X * sx, 0.0075);
             m.bolt(&STEEL, at(sx * x0, d + dz, c + 0.057), Vec3::Y, 0.0075);
         }
-        // the step's clamp on the cross tube
-        for dz in [-0.048f32, 0.048] {
-            m.bolt(&STEEL, at(sx * (x0 - 0.17), d + dz, 0.513), Vec3::Y, 0.0070);
+        // the step's clamps either side of the cross tube, and the block that holds them to its leg
+        for dz in [-0.075f32, 0.075] {
+            m.lathe(&GRIP, at(sx * ext::STEP_X, d + dz, ext::STEP_H), Vec3::Z, &[[ext::STEP_R, -0.016], [ext::STEP_R + 0.008, -0.014], [ext::STEP_R + 0.008, 0.014], [ext::STEP_R, 0.016]], 18, false);
+            m.bolt(&STEEL, at(sx * (ext::STEP_X + ext::STEP_R + 0.007), d + dz, ext::STEP_H), Vec3::X * sx, 0.0070);
         }
+        m.rbox(&GRIP, at(sx * (ext::STEP_X - 0.045), d, ext::STEP_H - 0.045), Vec3::new(0.040, 0.030, 0.090), 0.012, Quat::from_rotation_z(-sx * 0.45));
     }
     // The wear shoes: replaceable steel strips under the tube, worn bright
     // where they scrape (est. from photographs: three a side, clear of the
@@ -436,10 +450,8 @@ pub fn skid(m: &mut Mesh, sx: f32) {
     }
     // the tread's screws
     for k in 0..9 {
-        let d = 1.86 + k as f32 * 0.291;
-        for dx in [-0.055f32, 0.055] {
-            m.screw(&SCREW_STEEL, at(sx * (x0 - 0.17) + dx, d, 0.5125), Vec3::Y, 0.0045, k as f32 + dx);
-        }
+        let d = 1.62 + k as f32 * 0.300;
+        m.screw(&SCREW_STEEL, at(sx * ext::STEP_X, d, ext::STEP_H + ext::STEP_R + 0.0035), Vec3::Y, 0.0045, k as f32);
     }
     // The ground handling wheel's fitting, outboard just ahead of the aft
     // cross tube (est.): a clamped block with the socket the wheel's
@@ -450,11 +462,14 @@ pub fn skid(m: &mut Mesh, sx: f32) {
     m.lathe(&ALU_FIT, f + Vec3::X * sx * 0.078, Vec3::X * sx, &[[0.026, 0.0], [0.026, 0.024], [0.016, 0.026], [0.016, 0.004], [0.0, 0.004]], 18, false);
     m.tube(&STEEL, &[f + Vec3::new(sx * 0.09, 0.03, -0.03), f + Vec3::new(sx * 0.09, 0.045, -0.03)], &|_| 0.004, 6, true);
     m.lathe(&STEEL, f + Vec3::new(sx * 0.09, 0.052, -0.03), Vec3::Z, &[[0.009, -0.002], [0.012, 0.0], [0.009, 0.002]], 10, false);
+    // the step's end plugs
+    for (d, z) in [(ext::STEP_D[0], -1.0f32), (ext::STEP_D[1], 1.0)] {
+        let r = ext::STEP_R;
+        m.lathe(&RUBBER, at(sx * ext::STEP_X, d, ext::STEP_H), Vec3::Z * z, &[[r * 1.04, -0.02], [r * 1.04, 0.006], [r * 0.7, 0.016], [0.0, 0.018]], 18, true);
+    }
     // the aft end's plug, and the toe's cap where the tube turns up
     m.lathe(&RUBBER, at(sx * x0, ext::SKID_D[1], r), Vec3::Z, &[[r * 1.04, -0.02], [r * 1.04, 0.010], [r * 0.7, 0.022], [0.0, 0.024]], 18, true);
-    let a = ext::TOE_SWEEP;
-    let tip = at(sx * x0, ext::SKID_D[0] - a.sin() * ext::TOE_R, r + (1.0 - a.cos()) * ext::TOE_R);
-    m.lathe(&RUBBER, tip, Vec3::new(0.0, a.sin(), -a.cos()), &[[r * 1.04, -0.02], [r * 1.04, 0.010], [r * 0.7, 0.022], [0.0, 0.024]], 18, true);
+    m.lathe(&RUBBER, ext::toe(sx, 0.150), Vec3::new(0.0, 1.0, -1.0), &[[r * 1.04, -0.02], [r * 1.04, 0.010], [r * 0.7, 0.022], [0.0, 0.024]], 18, true);
 }
 
 /// Where the cross tubes come out of their fairings under the cabin: the
@@ -469,7 +484,7 @@ pub fn cross_mounts(m: &mut Mesh) {
     for sx in [-1.0f32, 1.0] {
         for d in ext::CROSS_D {
             for dx in [-0.10f32, 0.10] {
-                m.bolt(&STEEL, at(sx * (ext::ROOT_X + dx), d, 0.419), Vec3::NEG_Y, 0.0085);
+                m.bolt(&STEEL, at(sx * (ext::ROOT_X + dx * 0.8), d, 0.4935), Vec3::NEG_Y, 0.0085);
             }
         }
     }

@@ -13,7 +13,12 @@
 //!   blender -b --factory-startup --python assets/blender/starship.py -- assets
 //!
 //! It has no paint picture: bare steel, black heat-shield tiles on the ship's
-//! windward side. There is nobody aboard and no cockpit.
+//! windward side, both drawn by src/shaders/skinstarship.wgsl. There is nobody
+//! aboard and no cockpit.
+//!
+//! A Block 1 ship on a Block 1 booster with the vented hot-staging ring (as
+//! flown on flights 2 to 6), 121 m in all; the photographs it is shaped from
+//! are listed in starship.py.
 //!
 //! Body frame as everywhere: +X right, +Y up, -Z forward (the nose, so up the
 //! stack), the origin 48 m above the booster's engines; the ship's tiles face
@@ -29,12 +34,13 @@ const JOIN: f32 = -23.0;
 const BASE: f32 = 48.0;
 const R: f32 = 4.5;
 
-/// The body's radius at station z (the ogive nose ahead of the barrel).
+/// The body's radius at station z: ahead of the barrel a tangent ogive 14 m
+/// long, its point rounded off 13.5 m up (starship.py `ship_r`).
 fn radius(z: f32) -> f32 {
     if z < NOSE || z > BASE {
         0.0
-    } else if z < -55.0 {
-        ((38.25f32 * 38.25 - (-z - 55.0).powi(2)).max(0.0).sqrt() - 33.75).max(0.0)
+    } else if z < -59.45 {
+        ((24.0278f32 * 24.0278 - (-z - 59.45).powi(2)).max(0.0).sqrt() - 19.5278).max(0.0)
     } else {
         R
     }

@@ -131,6 +131,8 @@ fn wing_le(x: f32) -> f32 {
     t[n - 1][1]
 }
 
+/// (The wing drawn droops its leading edge below this straight chord line, and its
+/// tip by 0.3 m: concorde.py `wing_camber`, `wing_zm`. The flight model flies this one.)
 pub fn wing_sect(x: f32) -> Sect {
     let x = x.max(0.0);
     let le = wing_le(x);
@@ -187,15 +189,21 @@ const PIECES: &[(&str, usize, Role, Option<&str>)] = &[
     ("nose fork", G_GEAR, Role::Gear(0), Some("nose leg")),
     ("nose wheel", G_GEAR, Role::Gear(0), Some("nose fork")),
     ("left main leg", G_GEAR, Role::Gear(1), None),
+    ("left main brace", G_GEAR, Role::Gear(1), Some("left main leg")),
     ("left main strut", G_GEAR, Role::Gear(1), Some("left main leg")),
     ("left main bogie", G_GEAR, Role::Gear(1), Some("left main strut")),
     ("left main wheel", G_GEAR, Role::Gear(1), Some("left main bogie")),
     ("left rear main wheel", G_GEAR, Role::Gear(1), Some("left main bogie")),
     ("right main leg", G_GEAR, Role::Gear(2), None),
+    ("right main brace", G_GEAR, Role::Gear(2), Some("right main leg")),
     ("right main strut", G_GEAR, Role::Gear(2), Some("right main leg")),
     ("right main bogie", G_GEAR, Role::Gear(2), Some("right main strut")),
     ("right main wheel", G_GEAR, Role::Gear(2), Some("right main bogie")),
     ("right rear main wheel", G_GEAR, Role::Gear(2), Some("right main bogie")),
+    // (the tail bumper: scenery to the damage model, `Spec::tail_pts` is what meets the runway)
+    ("tail leg", G_TAIL, Role::Other, None),
+    ("left tail door", G_TAIL, Role::Other, None),
+    ("right tail door", G_TAIL, Role::Other, None),
     ("left nose door", G_ENGINE, Role::Other, None),
     ("right nose door", G_ENGINE, Role::Other, None),
     ("left main door", G_FUSE, Role::Other, None),
@@ -227,7 +235,7 @@ fn anim(name: &str, stow: f32, axis: Vec3) -> Anim {
         Anim::hinge2(Drive::new(Input::Elevator, 0.30), Drive::new(Input::Aileron(s), 0.26))
     } else if name.ends_with("rudder") {
         Anim::hinge(Drive::new(Input::Rudder, 0.52))
-    } else if name.ends_with(" leg") {
+    } else if name.ends_with(" leg") || name.ends_with(" brace") {
         Anim::hinge(Drive::new(Input::Gear, -stow).smooth(0.15, 0.85).offset(stow))
     } else if name.ends_with("main strut") {
         Anim::slide(Drive::new(Input::Gear, -stow).smooth(0.15, 0.85).offset(stow), axis)
@@ -365,7 +373,7 @@ pub static SPEC: Spec = Spec {
     origin: None,
     ext: None,
     still: include_bytes!("../../../assets/aircraft/concorde.png"),
-    paint: Some(Paint { jpg: include_bytes!("../../../assets/concorde_paint.jpg"), views: 4, span: 44.0, length: 66.0, centre: [2.17, 1.0], relief: 1.0, sheen: 0.0 }),
+    paint: Some(Paint { jpg: include_bytes!("../../../assets/concorde_paint.jpg"), views: 4, span: 26.4, length: 66.0, centre: [2.17, 1.0], relief: 1.0, sheen: 0.0 }),
     build,
     groups: [("fuselage", 34_000.0), ("tail", 4_500.0), ("left wing", 15_000.0), ("right wing", 15_000.0), ("flight deck", 3_500.0), ("nose", 700.0), ("gear", 6_000.0)],
     span: W_X1,

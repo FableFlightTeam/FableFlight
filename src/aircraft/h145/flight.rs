@@ -95,6 +95,8 @@ pub static ROTOR: Rotorcraft = Rotorcraft {
         // light-weight minimum, at 2,200 kg: NR grows as the root of the weight); cyclic ±14° fore and aft, ±7° sideways.
         collective: [2.2 * DEG, 20.2 * DEG],
         cyclic: [14.0 * DEG, 7.0 * DEG],
+        // est.
+        sag: 0.06,
     },
     anti: AntiTorque {
         // the Fenestron: 1.15 m across with ten composite blades ([T]),
@@ -161,6 +163,7 @@ pub static ROTOR: Rotorcraft = Rotorcraft {
         oei_2min: rating(143.0, 104.3, 987.0, 120.0),
         oei_30s: rating(150.0, 105.7, 1_006.0, 30.0),
         fadec: true,
+        trigger: false,
         // est.: the governor's gains.
         gov: [4.0, 2.0, 0.6],
         // est.: cranking at 2 % Ng a second, light-off at 15 %, the starter
@@ -194,14 +197,19 @@ pub static ROTOR: Rotorcraft = Rotorcraft {
         // est.: the mast moment limit (the flight manual's MMI is not public).
         mast: 14_000.0,
         blade_moment: 6_000.0,
+        flap: None,
     },
     afcs: Afcs {
         // the 4-axis dual duplex autopilot ([T]), in part (see afcs.rs); est. gains.
         axes: 4,
         authority: 0.15,
+        wash: 1.5,
         rate: [0.25, 0.15, 0.6],
         attitude: [0.6, 0.5, 0.8],
         beep: 0.12,
+        bar: None,
+        // the slope from the hover trims, where the fan's pedal goes 1.3 left for the lever's whole travel
+        collective_yaw: 1.3,
     },
     // est.: the rotor brake's torque.
     rotor_brake: Some(3_500.0),
@@ -235,6 +243,7 @@ pub static ROTOR: Rotorcraft = Rotorcraft {
         seize: 40_000.0,
         // [R]'s side and plan views: the cowlings' top, then the boom's, going aft.
         boom: &[(0.85, 1.40, 0.57), (1.50, 1.26, 0.52), (2.00, 1.14, 0.44), (2.40, 1.02, 0.32), (2.70, 0.88, 0.22), (4.00, 0.81, 0.18), (5.50, 0.72, 0.17)],
+        boom_from: 2.70,
         // est.: the boom, the Fenestron and the stabiliser's mass about 5.5 m aft.
         tail_cg: DVec3::new(0.0, 0.55, 5.50),
         // the intakes over the gearbox, the exhausts aft of them on each flank (exterior.rs)

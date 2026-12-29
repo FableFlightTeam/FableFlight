@@ -1,5 +1,5 @@
-//! The SR-71A's two cockpits, one behind the other and each under its own
-//! small flat-paned canopy: grey tubs with black panels full of round dials,
+//! The SR-71A's two cockpits, one behind the other under one teardrop of
+//! two canopies with small windows: grey tubs with black panels full of round dials,
 //! 1960s instruments throughout (no head-up display, no screens up front).
 //! In front, the pilot's panel as the museum's 61-7976 has it (`front`): the
 //! flight director's sphere in the middle over the HSI, the Mach and airspeed
@@ -61,15 +61,23 @@ fn bulk_z(y: f32) -> f32 {
 const BULK_TOP: f32 = 0.90;
 
 /// The canopies (sr71.py CANOPY): Blender station, half width at the sill, height of the top.
-const CANOPY: [[f32; 3]; 10] = [
-    [12.35, 0.20, 0.60], [12.00, 0.32, 0.86], [11.60, 0.40, 1.06], [11.20, 0.43, 1.14], [10.70, 0.44, 1.16],
-    [10.20, 0.44, 1.16], [9.70, 0.44, 1.15], [9.20, 0.42, 1.10], [8.80, 0.34, 0.98], [8.50, 0.22, 0.86],
+const CANOPY: [[f32; 3]; 14] = [
+    [12.55, 0.02, 0.56], [12.35, 0.17, 0.62], [12.00, 0.28, 0.80], [11.80, 0.345, 0.92], [11.60, 0.40, 1.05],
+    [11.20, 0.43, 1.14], [10.70, 0.44, 1.16], [10.20, 0.44, 1.16], [9.70, 0.44, 1.15], [9.20, 0.43, 1.11],
+    [8.80, 0.41, 1.06], [8.40, 0.36, 0.99], [8.00, 0.28, 0.93], [7.60, 0.16, 0.885],
 ];
-/// How thick the chine is where it leaves the body: above, below (sr71.py CHINE_T).
-const CHINE_T: [f32; 2] = [0.15, 0.11];
+/// Where the windscreen's knife edge starts, and its bow (sr71.py WS_APEX, BOW).
+const SCREEN: [f32; 2] = [12.55, 11.72];
+/// The fuselage section's form by station (sr71.py SHAPE, but for its underside): station,
+/// the body's two exponents, how high the hollow between it and the chine is filled.
+const SHAPE: [[f32; 4]; 14] = [
+    [16.70, 1.00, 2.00, 0.05], [14.00, 1.00, 2.00, 0.11], [12.50, 1.10, 2.00, 0.16], [11.00, 1.10, 2.00, 0.20], [9.50, 0.90, 2.00, 0.25],
+    [8.00, 0.70, 2.10, 0.29], [6.00, 0.55, 2.30, 0.32], [4.00, 0.50, 2.40, 0.34], [1.20, 0.50, 2.40, 0.34], [-1.50, 0.50, 2.40, 0.33],
+    [-6.40, 0.50, 2.30, 0.31], [-9.00, 0.50, 2.10, 0.24], [-11.00, 0.50, 2.00, 0.14], [-14.74, 0.50, 2.00, 0.02],
+];
 
 /// The fuselage's section at body station z.
-fn row(z: f32) -> [f32; 6] {
+fn row(z: f32) -> [f32; 7] {
     fuse_at(-z - CG as f32)
 }
 fn canopy_at(z: f32) -> [f32; 3] {
@@ -85,34 +93,39 @@ fn canopy_at(z: f32) -> [f32; 3] {
     }
     CANOPY[CANOPY.len() - 1]
 }
-/// How far above (or below) the chine's height the skin is, ax out (sr71.py `section_h`).
-fn section_h(r: &[f32; 6], ax: f32, upper: bool) -> f32 {
-    let [_, hw, top, mid, bot, rb] = *r;
+/// How far above the chine's height the skin is, ax out (sr71.py `section_h`, its upper side).
+fn section_h(r: &[f32; 7], ax: f32) -> f32 {
+    let [y, hw, top, mid, _, rb, _] = *r;
     if hw < 1e-6 {
         return 0.0;
     }
+    let y = y.clamp(SHAPE[SHAPE.len() - 1][0], SHAPE[0][0]);
+    let w = SHAPE.windows(2).find(|w| w[0][0] >= y && y >= w[1][0]).unwrap();
+    let t = (w[0][0] - y) / (w[0][0] - w[1][0]);
+    let [_, a, b, c] = std::array::from_fn(|k| w[0][k] + (w[1][k] - w[0][k]) * t);
     let ax = ax.abs().min(hw);
-    let e = if upper { top - mid } else { mid - bot };
-    let body = if rb > 1e-6 && ax < rb { e * (1.0 - (ax / rb).powi(2)).max(0.0).sqrt() } else { 0.0 };
-    let chine = CHINE_T[if upper { 0 } else { 1 }].min(e) * (1.0 - ax / hw).powf(0.75);
-    (body.powi(3) + chine.powi(3)).cbrt()
+    let e = top - mid;
+    let body = if rb > 1e-6 && ax < rb { e * (1.0 - (ax / rb).powf(b)).max(0.0).powf(a) } else { 0.0 };
+    let s = (ax / (0.6 * rb).max(1e-6)).min(1.0);
+    let fill = c.min(0.8 * e) * (1.0 - ax / hw).powf(1.15) * s * s * (3.0 - 2.0 * s);
+    body.hypot(fill)
 }
 /// Height of the fuselage's upper skin at station z, x out.
 fn skin_y(z: f32, x: f32) -> f32 {
     let r = row(z);
-    r[3] + section_h(&r, x, true)
+    r[3] + section_h(&r, x)
 }
 /// Half width of the fuselage's skin at station z, height y (above the chine).
 fn skin_hw(z: f32, y: f32) -> f32 {
     let r = row(z);
     let want = (y - r[3]).max(0.0);
-    if want >= section_h(&r, 0.0, true) {
+    if want >= section_h(&r, 0.0) {
         return 0.0;
     }
     let (mut lo, mut hi) = (0.0, r[1]);
     for _ in 0..24 {
         let m = (lo + hi) * 0.5;
-        if section_h(&r, m, true) >= want { lo = m } else { hi = m }
+        if section_h(&r, m) >= want { lo = m } else { hi = m }
     }
     lo
 }
@@ -132,7 +145,8 @@ fn wall_x(z: f32, y: f32) -> f32 {
     let body = skin_hw(z, y.min(sill_y(z) - 0.04)) - 0.035;
     if open(z) { sill_x(z).min(body) } else { body.min(0.30) }
 }
-/// Height of the canopy's inside at station z, x out: flat panes, six round the arc (sr71.py `canopy_arc`).
+/// Height of the canopy's inside at station z, x out (sr71.py `canopy_pt`; six flat facets just inside its
+/// arc), and ahead of the bow the windscreen's two flat panes, meeting on the centreline (`screen_pt`).
 fn glass_y(z: f32, x: f32) -> f32 {
     let [_, w, zt] = canopy_at(z);
     let z0 = sill_y(z);
@@ -142,7 +156,9 @@ fn glass_y(z: f32, x: f32) -> f32 {
     for p in k.windows(2) {
         if c <= p[0].0 && c >= p[1].0 {
             let t = (p[0].0 - c) / (p[0].0 - p[1].0);
-            return z0 + (zt - z0) * (p[0].1 + (p[1].1 - p[0].1) * t) - 0.006;
+            let arc = p[0].1 + (p[1].1 - p[0].1) * t;
+            let round = ((SCREEN[0] + z + CG as f32) / (SCREEN[0] - SCREEN[1])).clamp(0.0, 1.0).powf(2.5);
+            return z0 + (zt - z0) * (1.0 - c + (arc - 1.0 + c) * round) - 0.026;
         }
     }
     z0

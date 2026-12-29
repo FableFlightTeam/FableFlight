@@ -28,7 +28,7 @@ https://github.com/user-attachments/assets/4f8833da-13c0-4d20-a50b-c0acf2d88df1
 * **A detailed world.** Power lines, wind turbines, chimneys and ships placed from OpenStreetMap.
 * **Hands on cockpits.** Click, hold or scroll any switch, lever or knob.
 * **Real systems.** Engine start, flaps, gear, reversers, afterburners and a full autopilot.
-* **Helicopters.** The Airbus H145, with a blade element rotor, FADEC turbines, an AFCS, the Helionix cockpit, rotor damage and its own sound ([docs](docs/helicopters.md)).
+* **Helicopters.** The Airbus H145, with a blade element rotor, FADEC turbines, an AFCS, the Helionix cockpit, rotor damage and its own sound, and the Bell UH-1H Huey, with its teetering two-bladed rotor, steam gauges, a start by hand and its wop-wop ([docs](docs/helicopters.md)).
 * **More aircraft.** Download extra planes from FGAddon in the hangar.
 * **Multiplayer.** On by default, with relays you can host yourself.
 * **AI copilot.** Connect an AI assistant through the optional `fableflight-mcp` bridge.
@@ -232,6 +232,7 @@ See [docs/relay.md](docs/relay.md) for details.
 | Problem | Fix |
 | :-- | :-- |
 | **Will not start** | Check `last-run.log` in the cache folder and update your GPU drivers. |
+| **Crashes while starting on an AMD card (Windows)** | In the launcher, open **Graphics > Display** and set **Graphics API** to **DirectX 12**. This is a temporary workaround for a driver bug ([#130](https://github.com/Rolandjg/fableflight/issues/130)). |
 | **Low frame rate** | Choose the Very Low preset, turn off clouds, and lower render resolution. |
 | **No sound** | Press `U` to unmute. Audio reconnects on its own. |
 | **Gamepad missing on Linux** | Add your user to the `input` group and install `libudev`. |

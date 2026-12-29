@@ -2,6 +2,21 @@
 //! (180 hp, about 1100 kg, 16.2 m² of strut-braced wing): a lofted
 //! superellipse fuselage, NACA-section wings and tail, a twisted propeller.
 //! The cockpit lives in `cabin.rs`.
+//!
+//! Shape and finish follow the 1980-84 172RG Cutlass:
+//! - POH section 7 (https://edwilliams.org/172RG_POH/7-11.html, 7-33.html): "dual
+//!   landing/taxi lights are located in the cowl nose cap", the white navigation
+//!   light on top of the rudder, the beacon on top of the fin; only the nose gear
+//!   has wheel well doors, so the main wells stay open.
+//! - Photographs (Wikimedia Commons, Category:Cessna_172RG_Cutlass): N6542V
+//!   (C172rg_N6542V.jpg: nose cap, inlets, spinner, black blades with white
+//!   tips, strut cuffs, rivet rows), N6283V, I-HEDY, PT-OMF, YR-ANG and VH-MKG
+//!   (swept fin and dorsal fin, corrugated control surfaces, open main wells).
+//!
+//! The nose cap's, inlets', spinner's and strut's sections are estimates from
+//! those photographs. The fin is about half a metre taller than the real one
+//! (overall height 2.68 m) and less swept than it, because the flight model's
+//! fin (`RIG`, `SPEC.tail`, the contact points) is: change them together.
 pub mod cabin;
 
 use crate::aero::{Ctrl, Foil2d, Fuse, Planform, Rig};
@@ -13,7 +28,7 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 /// Paint schemes offered by the aircraft picker (`aircraft::liveries`): main
 /// colour (`colours[0]`, its w 1 for painted) and trim (`colours[1]`), linear
 /// RGB. plane.wgsl (`livery`, its Cessna branch) paints them over the
-/// white airframe: the main colour on the cheat line, the top of the fin, the
+/// white airframe: the main colour on the cheat line and the thin line under it, the top of the fin, the
 /// wing and stabiliser tips, the spinner and the registration; the trim on the
 /// pinstripes. `None` is no paint at all: bare aluminium, registration in black.
 /// All of them are fictional, period-inspired schemes, not factory liveries:
@@ -43,7 +58,7 @@ pub fn build() -> Model {
     engine(&mut b);
     gear(&mut b);
     cabin::build(&mut b);
-    bake_ao(&mut b.pieces, &AoBake { vox: 0.025, reach: 2.6, rays: 28, open: &|q, pat| window(q) < 0.0 || (well_cut_by(pat) && well(q) < 0.0) });
+    bake_ao(&mut b.pieces, &AoBake { vox: 0.025, reach: 2.6, rays: 64, open: &|q, pat| window(q) < 0.0 || (well_cut_by(pat) && well(q) < 0.0) });
     Model::finish(b.pieces)
 }
 
@@ -282,12 +297,13 @@ pub static SPEC: Spec = Spec {
 
 /// Fuselage cross-section keys: station z, half width, top, waist height,
 /// bottom, squareness of the upper and the lower half.
-const FUSE: [[f32; 7]; 20] = [
-    [-3.17, 0.215, 0.175, -0.035, -0.245, 2.0, 2.0],
-    [-3.14, 0.300, 0.215, -0.040, -0.330, 2.2, 2.2],
-    [-3.08, 0.385, 0.245, -0.050, -0.440, 2.4, 2.4],
-    [-2.98, 0.445, 0.268, -0.060, -0.540, 2.6, 2.7],
-    [-2.75, 0.505, 0.292, -0.070, -0.610, 2.8, 3.0],
+const FUSE: [[f32; 7]; 21] = [
+    [-3.17, 0.300, 0.185, -0.040, -0.300, 2.3, 2.2],
+    [-3.15, 0.362, 0.214, -0.045, -0.372, 2.5, 2.4],
+    [-3.11, 0.412, 0.236, -0.050, -0.448, 2.7, 2.6],
+    [-3.05, 0.448, 0.252, -0.055, -0.510, 2.8, 2.8],
+    [-2.98, 0.472, 0.266, -0.060, -0.552, 2.8, 2.9],
+    [-2.75, 0.508, 0.290, -0.070, -0.612, 2.9, 3.0],
     [-2.40, 0.538, 0.310, -0.075, -0.650, 3.0, 3.2],
     [-2.05, 0.556, 0.322, -0.075, -0.680, 3.2, 3.4],
     [-1.72, 0.570, 0.335, -0.065, -0.705, 3.4, 3.6],
@@ -399,6 +415,11 @@ pub fn fuse_bottom_y(z: f32, x: f32) -> f32 {
 fn roof_y(z: f32, x: f32, top: f32) -> f32 {
     top.max(fuse_bottom_y(z, x) + 0.05)
 }
+/// The walls lean in as they rise beside the belly's round corner: a wall a
+/// centimetre inside the skin there cast its shadow through onto it in specks.
+fn lean(x: f32) -> f32 {
+    x - 0.035 * smoothstep(0.36, 0.45, x)
+}
 /// Walls rising from an opening in the lower skin, outline in (z, x, roof
 /// height of the edge that starts there).
 fn well_walls(m: &mut Mesh, outline: &[(f32, f32, f32)]) {
@@ -411,7 +432,7 @@ fn well_walls(m: &mut Mesh, outline: &[(f32, f32, f32)]) {
                 let (z, x) = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
                 let ys = fuse_bottom_y(z, x) - 0.004;
                 let yt = roof_y(z, x, a.2);
-                vec![(Vec3::new(x, ys, z), [z, ys], 0.0), (Vec3::new(x, yt, z), [z, yt], 0.0)]
+                vec![(Vec3::new(x, ys, z), [z, ys], 0.0), (Vec3::new(lean(x), yt, z), [z, yt], 0.0)]
             })
             .collect();
         m.grid(&PRIMER, &rows, false, false);
@@ -425,7 +446,7 @@ fn well_roof(m: &mut Mesh, outline: &[(f32, f32)], top: f32) {
         for i in 0..8 {
             let t = i as f32 / 8.0;
             let (z, x) = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
-            ring.push(Vec3::new(x, roof_y(z, x, top), z));
+            ring.push(Vec3::new(lean(x), roof_y(z, x, top), z));
         }
     }
     let c = ring.iter().copied().sum::<Vec3>() / ring.len() as f32;
@@ -443,29 +464,6 @@ pub fn span_at(outline: &[[f32; 2]], z: f32) -> (f32, f32) {
         }
     }
     (lo, hi)
-}
-/// A gear door filling a convex opening between stations z0 and z1, flush
-/// with the skin, `gap` short of the edges: painted outside, primer inside.
-fn gear_door(outline: &[[f32; 2]], z0: f32, z1: f32, gap: f32) -> Mesh {
-    let mut m = Mesh::default();
-    let at = |a: f32, c: f32, lift: f32| -> SP {
-        let z = z0 + (z1 - z0) * a;
-        let (lo, hi) = span_at(outline, z);
-        let x = lo + gap + (hi - lo - 2.0 * gap) * c;
-        (Vec3::new(x, fuse_bottom_y(z, x) + lift, z), [z, x], 0.0)
-    };
-    m.patch(&WHITE, 16, 8, true, |a, c| at(a, c, -0.002));
-    m.patch(&PRIMER, 16, 8, false, |a, c| at(a, c, 0.004));
-    // Thin edges all round, so the door has a thickness when it opens.
-    let edge = |m: &mut Mesh, f: &dyn Fn(f32) -> (f32, f32)| {
-        let rows: Vec<Vec<SP>> = (0..=16).map(|i| { let (a, c) = f(i as f32 / 16.0); vec![at(a, c, -0.002), at(a, c, 0.004)] }).collect();
-        m.grid(&PRIMER, &rows, false, false);
-    };
-    edge(&mut m, &|t| (t, 0.0));
-    edge(&mut m, &|t| (t, 1.0));
-    edge(&mut m, &|t| (0.0, t));
-    edge(&mut m, &|t| (1.0, t));
-    m
 }
 /// Outward normal of the fuselage skin at (z, th).
 pub fn fuse_n(z: f32, th: f32) -> Vec3 {
@@ -511,13 +509,25 @@ pub const MAIN_BAY: [[f32; 2]; 5] = [[1.14, 0.03], [1.545, 0.03], [1.545, 0.43],
 pub const TROUGH_TOP: f32 = -0.47;
 pub const BAY_TOP: f32 = -0.25;
 pub const BAY_Z: f32 = 1.14;
-/// The trough door starts behind the slot the leg passes through when down.
-pub const TROUGH_DOOR_Z: f32 = 0.372;
+
+/// The openings in the nose cap, seen from ahead (|x|, y): centre, half size,
+/// corner radius. A cooling air inlet either side of the spinner, and the
+/// recess of the landing and taxi lights under it.
+pub const INLET: [f32; 5] = [0.292, 0.050, 0.096, 0.066, 0.040];
+pub const CHIN: [f32; 5] = [0.0, -0.350, 0.128, 0.054, 0.045];
+fn rrect(x: f32, y: f32, r: &[f32; 5]) -> f32 {
+    let q = Vec2::new((x - r[0]).abs() - r[2] + r[4], (y - r[1]).abs() - r[3] + r[4]);
+    q.max(Vec2::ZERO).length() + q.x.max(q.y).min(0.0) - r[4]
+}
 
 /// Signed distance to the landing gear wells in the skin (5 mm inside their
-/// walls). Keep in step with plane.wgsl.
+/// walls) and the nose cap's openings. Keep in step with plane.wgsl (which
+/// measures the same convex outlines edge by edge).
 pub fn well(p: Vec3) -> f32 {
     let mut d = 1.0f32;
+    if p.z < -3.0 {
+        d = d.min(rrect(p.x.abs(), p.y, &INLET)).min(rrect(p.x.abs(), p.y, &CHIN));
+    }
     if p.y < -0.40 {
         let [z0, z1, hw] = NOSE_BAY;
         d = d.min(sd_poly(Vec2::new(p.z, p.x), &v2([[z0, -hw], [z1, -hw], [z1, hw], [z0, hw]])) + 0.005);
@@ -552,7 +562,7 @@ fn fuselage(b: &mut Builder) {
     let mut z = NOSE_Z;
     while z < TAIL_Z - 0.005 {
         zs.push(z);
-        z += if z < -3.0 { 0.012 } else if z > 4.4 { 0.02 } else { 0.035 };
+        z += if z < -3.1 { 0.005 } else if z < -3.0 { 0.012 } else if z > 4.4 { 0.02 } else { 0.035 };
     }
     zs.push(TAIL_Z);
     for split in [FIREWALL_Z, 1.0] {
@@ -604,8 +614,7 @@ fn fuselage(b: &mut Builder) {
     };
     let (rf, rt) = (row_of(FIREWALL_Z), row_of(1.0));
     let mut cowl = sub(0, rf, pat::COWL);
-    // The engine face behind the spinner.
-    cowl.disc(&mt(mat::BLACK, 0.03, 0.03, 0.03), Vec3::new(0.0, -0.035, NOSE_Z + 0.03), Vec3::NEG_Z, Vec3::Y, 0.26, 24);
+    nose_cap(&mut cowl);
     let mut cabin = sub(rf, rt, pat::FUSE);
     let mut tailcone = sub(rt, zs.len() - 1, pat::FUSE);
     let s = sec(TAIL_Z);
@@ -726,25 +735,17 @@ fn fuselage(b: &mut Builder) {
         cowl.tube(&STEEL, &path, &|_| 0.008, 8, true);
     }
 
-    // Antennas: two com whips on the cabin top, the transponder blade under
-    // the belly, the ELT whip and the GPS puck on the tail cone.
-    for &(z, x) in &[(1.68f32, 0.0f32), (2.25, 0.0)] {
-        let s = sec(z);
-        let p = Vec3::new(x, s.top, z);
-        tailcone.rbox(&BLACK, p + Vec3::Y * 0.006, Vec3::new(0.02, 0.006, 0.035), 0.004, Quat::IDENTITY);
-        let tip = p + Vec3::new(0.0, 0.55, 0.32);
-        tailcone.tube(&BLACK, &[p + Vec3::Y * 0.01, tip], &|t| 0.006 - t * 0.0035, 6, true);
-        tailcone.dome(&BLACK, tip, tip - p, 0.004, 0.004, 6, 0.0);
-    }
+    // Antennas: the transponder blade under the belly, the ELT whip and the
+    // GPS puck ahead of the dorsal fin (the com whips stand on the wing).
     let s = sec(0.15);
     let p = Vec3::new(0.0, s.bot, 0.15);
     let blade = [Vec2::new(-0.03, 0.0), Vec2::new(0.035, 0.0), Vec2::new(0.02, -0.085), Vec2::new(0.0, -0.09)];
     cabin.slab(&BLACK, &blade, &[], p + Vec3::X * 0.003, Vec3::Z, Vec3::Y, 0.006);
-    let s = sec(2.9);
-    let p = Vec3::new(0.0, s.top, 2.9);
+    let s = sec(2.2);
+    let p = Vec3::new(0.0, s.top, 2.2);
     tailcone.tube(&BLACK, &[p, p + Vec3::new(0.0, 0.38, 0.12)], &|t| 0.004 - t * 0.0025, 6, true);
-    let s = sec(3.35);
-    tailcone.lathe(&mt(mat::PLASTIC, 0.62, 0.62, 0.60), Vec3::new(0.0, s.top, 3.35), Vec3::Y, &[[0.045, 0.0], [0.045, 0.006], [0.038, 0.014], [0.02, 0.019], [0.0, 0.02]], 20, true);
+    let s = sec(1.85);
+    tailcone.lathe(&mt(mat::PLASTIC, 0.62, 0.62, 0.60), Vec3::new(0.0, s.top, 1.85), Vec3::Y, &[[0.045, 0.0], [0.045, 0.006], [0.038, 0.014], [0.02, 0.019], [0.0, 0.02]], 20, true);
     // Tail tie-down ring.
     let s = sec(4.25);
     let p = Vec3::new(0.0, s.bot - 0.005, 4.25);
@@ -755,6 +756,109 @@ fn fuselage(b: &mut Builder) {
     b.fixed("cabin skin", G_FUSE, cabin);
     let t = b.fixed("tail cone", G_TAIL, tailcone);
     b.role(t, Role::TailCone);
+}
+
+/// Station of the nose cap's skin at (x, y) as seen from ahead.
+fn nose_z(x: f32, y: f32) -> f32 {
+    let out = |z: f32| {
+        let s = sec(z);
+        let (h, n) = if y > s.mid { (s.top - s.mid, s.nt) } else { (s.mid - s.bot, s.nb) };
+        (x.abs() / s.w).powf(n) + ((y - s.mid).abs() / h).powf(n) > 1.0
+    };
+    let (mut a, mut b) = (NOSE_Z, -2.95);
+    if !out(a) {
+        return a;
+    }
+    for _ in 0..30 {
+        let m = (a + b) * 0.5;
+        if out(m) { a = m } else { b = m }
+    }
+    b
+}
+
+/// The front of the cowling: its face round the spinner, the cooling inlets
+/// with the front cylinders' fins behind them, and the landing and taxi lights
+/// in the chin.
+fn nose_cap(m: &mut Mesh) {
+    const HUB_Y: f32 = -0.035;
+    let s = sec(NOSE_Z);
+    let rows: Vec<Vec<SP>> = (0..=14)
+        .map(|i| {
+            let t = i as f32 / 14.0;
+            (0..=96)
+                .map(|k| {
+                    let th = k as f32 / 96.0 * TAU;
+                    let o = sec_pt(&s, th);
+                    let i = Vec2::new(0.176 * th.sin(), HUB_Y + 0.176 * th.cos());
+                    let p = o.lerp(i, t);
+                    // (a little crowned, and rolled in round the spinner)
+                    let z = NOSE_Z - 0.006 * (1.0 - (1.0 - t).powi(2)) + 0.02 * smoothstep(0.88, 1.0, t);
+                    (Vec3::new(p.x, p.y, z), [z, p.length()], 0.0)
+                })
+                .collect()
+        })
+        .collect();
+    m.grid(&WHITE.pat(pat::COWL), &rows, true, true);
+    m.disc(&mt(mat::BLACK, 0.02, 0.02, 0.02), Vec3::new(0.0, HUB_Y, NOSE_Z + 0.014), Vec3::NEG_Z, Vec3::Y, 0.18, 32);
+
+    // The outline of an opening, as an angle round it.
+    let edge = |r: &[f32; 5], th: f32, grow: f32| -> Vec2 {
+        let (hx, hy, c) = (r[2] + grow, r[3] + grow, r[4] + grow);
+        let d = Vec2::new(th.cos(), th.sin());
+        let q = Vec2::new(hx - c, hy - c);
+        let (mut a, mut b) = (0.0f32, 1.0f32);
+        for _ in 0..24 {
+            let t = (a + b) * 0.5;
+            let v = (d * t).abs() - q;
+            if v.max(Vec2::ZERO).length() + v.x.max(v.y).min(0.0) < c { a = t } else { b = t }
+        }
+        Vec2::new(r[0], r[1]) + d * a
+    };
+    let well_of = |m: &mut Mesh, r: &[f32; 5], sx: f32, mat_: &Mat, back: f32, shrink: f32| {
+        // The lip, rolled over into the opening, then the walls behind it.
+        let lip: Vec<Vec3> = (0..=56).map(|k| { let p = edge(r, k as f32 / 56.0 * TAU, 0.001); Vec3::new(p.x * sx, p.y, nose_z(p.x, p.y) + 0.0035) }).collect();
+        m.tube(&WHITE, &lip, &|_| 0.0042, 8, false);
+        let rows: Vec<Vec<SP>> = (0..=6)
+            .map(|i| {
+                let t = i as f32 / 6.0;
+                (0..=56)
+                    .map(|k| {
+                        let p = edge(r, k as f32 / 56.0 * TAU, 0.002 - shrink * t);
+                        let z = nose_z(p.x, p.y);
+                        (Vec3::new(p.x * sx, p.y, z + (back - z) * t), [t, k as f32 / 56.0], 0.0)
+                    })
+                    .collect()
+            })
+            .collect();
+        m.grid(mat_, &rows, true, false);
+    };
+    let baffle = mt(mat::SATIN, 0.035, 0.035, 0.036);
+    for sx in [-1.0f32, 1.0] {
+        well_of(m, &INLET, sx, &baffle, -2.95, -0.012);
+        // The front cylinder: cast fins across the flow, the rocker cover outboard.
+        let (y, z) = (INLET[1] - 0.004, -2.905);
+        let cast = mt(mat::SATIN, 0.34, 0.34, 0.345);
+        let mut prof = Vec::new();
+        for k in 0..15 {
+            let x = k as f32 * 0.0135;
+            prof.extend([[0.058, x], [0.084, x + 0.001], [0.084, x + 0.0035], [0.058, x + 0.005]]);
+        }
+        m.lathe(&cast, Vec3::new(sx * 0.175, y, z), Vec3::X * sx, &prof, 28, false);
+        m.rbox(&mt(mat::SATIN, 0.09, 0.09, 0.095), Vec3::new(sx * 0.400, y, z), Vec3::new(0.022, 0.05, 0.045), 0.012, Quat::IDENTITY);
+        // The ignition leads and the rubber baffle seal over them.
+        m.tube(&RUBBER, &[Vec3::new(sx * 0.20, 0.125, -2.985), Vec3::new(sx * 0.30, 0.108, -2.992), Vec3::new(sx * 0.385, 0.075, -2.975)], &|_| 0.0045, 8, false);
+        m.quad(&baffle, [Vec3::new(sx * 0.13, -0.06, -2.86), Vec3::new(sx * 0.40, -0.06, -2.86), Vec3::new(sx * 0.37, 0.15, -2.86), Vec3::new(sx * 0.13, 0.15, -2.86)]);
+    }
+    let bucket = mt(mat::SATIN, 0.055, 0.055, 0.058);
+    let back = -3.045;
+    well_of(m, &CHIN, 1.0, &bucket, back, 0.0);
+    let (w, h) = (CHIN[2] + 0.004, CHIN[3] + 0.004);
+    m.quad(&bucket, [Vec3::new(-w, CHIN[1] - h, back), Vec3::new(w, CHIN[1] - h, back), Vec3::new(w, CHIN[1] + h, back), Vec3::new(-w, CHIN[1] + h, back)]);
+    for x in [-0.062f32, 0.062] {
+        let c = Vec3::new(x, CHIN[1], back - 0.028);
+        m.lathe(&CHROME, c + Vec3::Z * 0.028, Vec3::NEG_Z, &[[0.053, 0.0], [0.053, 0.027], [0.050, 0.031], [0.047, 0.029]], 32, false);
+        m.disc(&mt(mat::LAMP, 0.95, 0.92, 0.85).x(lamp::LANDING), c, Vec3::NEG_Z, Vec3::Y, 0.048, 28);
+    }
 }
 
 // ---------------------------------------------------------------- wings
@@ -808,8 +912,13 @@ fn wings(b: &mut Builder) {
     f.skin(&mut w, &skin, FLAP[0], FLAP[1], 24, &zero, &|_| 0.70, 28, false);
     f.skin(&mut w, &skin, FLAP[1], AILERON[1], 22, &zero, &|_| 0.75, 28, false);
     f.skin(&mut w, &skin, AILERON[1], SPAN, 18, &zero, &one, 28, false);
-    f.web(&mut w, &PRIMER, FLAP[0], FLAP[1], 12, &|_| 0.70);
-    f.web(&mut w, &PRIMER, FLAP[1], AILERON[1], 12, &|_| 0.75);
+    f.web(&mut w, &COVE, FLAP[0], FLAP[1], 12, &|_| 0.70);
+    f.web(&mut w, &COVE, FLAP[1], AILERON[1], 12, &|_| 0.75);
+    // The skin runs on over the control surfaces' noses, leaving only a narrow gap.
+    lip(&mut w, &skin, &f, FLAP[0], FLAP[1], 24, 1.0, &|_| (0.70, 0.772));
+    lip(&mut w, &skin, &f, FLAP[0], FLAP[1], 24, -1.0, &|_| (0.70, 0.712));
+    lip(&mut w, &skin, &f, FLAP[1], AILERON[1], 22, 1.0, &|_| (0.75, 0.800));
+    lip(&mut w, &skin, &f, FLAP[1], AILERON[1], 22, -1.0, &|_| (0.75, 0.772));
     f.cap(&mut w, &PRIMER, FLAP[0], 0.70, 1.0, false);
     f.cap(&mut w, &PRIMER, FLAP[1], 0.70, 0.75, false);
     f.cap(&mut w, &PRIMER, AILERON[1], 0.75, 1.0, false);
@@ -838,6 +947,20 @@ fn wings(b: &mut Builder) {
         }
     }
 
+    // A com whip each side, raked back from its foot on the wing's root.
+    let (p, _) = foil_frame(&f, 0.33, 0.52, 1.0);
+    w.rbox(&BLACK, p + Vec3::Y * 0.005, Vec3::new(0.014, 0.007, 0.028), 0.004, Quat::IDENTITY);
+    w.tube(&BLACK, &[p + Vec3::Y * 0.01, p + Vec3::new(0.0, 0.42, 0.36)], &|t| 0.0045 - t * 0.0027, 8, true);
+    // The cabin's fresh air inlet in the leading edge: a bright scuff plate round a dark slot.
+    for (s0, s1, xa, lift, m_) in [(0.80f32, 0.94f32, 0.030f32, 0.0008f32, ALU), (0.825, 0.915, 0.0045, 0.0022, BLACK)] {
+        w.patch(&m_, 8, 16, false, |a, bb| {
+            let side = if bb < 0.5 { 1.0 } else { -1.0 };
+            let xc = ((bb - 0.5).abs() * 2.0).powi(2) * xa;
+            let (p, n) = foil_frame(&f, s0 + (s1 - s0) * a, xc.max(0.0004), side);
+            (p + n * lift, [a, bb], 0.0)
+        });
+    }
+
     // Nav light and strobe on the tip, the strut and its fittings.
     let mut tip = Mesh::default();
     let (p, _) = foil_frame(&f, 5.47, 0.05, 0.0);
@@ -852,12 +975,16 @@ fn wings(b: &mut Builder) {
     let up = d.cross(cd).normalize();
     let len = (strut_w - strut_f).length();
     let strut = Foil {
-        at: Box::new(move |s: f32| Sect { le: strut_f + d * s - cd * 0.04, c: 0.11, cdir: cd, up, tf: 1.0 }),
-        t: 0.34,
+        // (a cuff flares out over the fitting at either end)
+        at: Box::new(move |s: f32| {
+            let k = (-(s / 0.075).powi(2)).exp() + (-((len - s) / 0.075).powi(2)).exp();
+            Sect { le: strut_f + d * s - cd * (0.045 + 0.035 * k), c: 0.128 + 0.075 * k, cdir: cd, up, tf: 1.0 + 0.25 * k }
+        }),
+        t: 0.31,
         camber: 0.0,
     };
     let mut st = Mesh::default();
-    strut.skin(&mut st, &WHITE, 0.03, len - 0.03, 24, &zero, &one, 14, false);
+    strut.skin(&mut st, &WHITE, 0.0, len, 48, &zero, &one, 16, false);
     for (p, n) in [(strut_f, -d), (strut_w, d)] {
         let c = p + n * 0.015;
         st.rbox(&WHITE, c - n * 0.02, Vec3::new(0.035, 0.035, 0.035) * Vec3::new(1.0, 1.0, 1.0), 0.015, Quat::from_rotation_arc(Vec3::Y, d));
@@ -866,21 +993,9 @@ fn wings(b: &mut Builder) {
     }
     w.append(&st);
 
-    // Landing lights in the left leading edge (built on the right, moved later).
-    let mut ll = Mesh::default();
-    for s0 in [1.25f32, 1.42] {
-        let lens = mt(mat::LAMP, 0.95, 0.92, 0.85).x(lamp::LANDING);
-        ll.patch(&lens, 8, 10, false, |a, bb| {
-            let s = s0 + (a - 0.5) * 0.13;
-            let side = if bb < 0.5 { 1.0 } else { -1.0 };
-            let xc = (bb - 0.5).abs() * 2.0 * 0.025;
-            let (p, n) = foil_frame(&f, s, xc.max(0.0005), side);
-            (p + n * 0.0015, [(a - 0.5) * 2.0, (bb - 0.5) * 2.0], 0.0)
-        });
-    }
-    // The left wing gets the landing lights, a pitot tube, the stall warning
-    // vane and a fuel vent; the right one the green light.
-    let mut left_extra = ll;
+    // The left wing gets a pitot tube, the stall warning vane and a fuel vent
+    // (built on the right, mirrored below); the right one the green light.
+    let mut left_extra = Mesh::default();
     let (p, n) = foil_frame(&f, 3.5, 0.2, -1.0);
     let bend = p + n * 0.09;
     left_extra.slab(&WHITE, &[Vec2::new(-0.03, 0.0), Vec2::new(0.03, 0.0), Vec2::new(0.012, -0.085), Vec2::new(-0.012, -0.085)], &[], p + Vec3::X * 0.003, Vec3::Z, Vec3::Y, 0.006);
@@ -942,6 +1057,23 @@ fn wings(b: &mut Builder) {
     b.role(l, Role::Aileron(0)).role(r, Role::Aileron(1));
 }
 
+/// What shows in the gap ahead of a control surface: the painted spar and ribs.
+const COVE: Mat = mt(mat::SATIN, 0.60, 0.60, 0.58);
+
+/// A strip of one side of a foil's skin between the chord fractions `x(s)`:
+/// the edge that overlaps a control surface's nose.
+fn lip(m: &mut Mesh, mat_: &Mat, f: &Foil, s0: f32, s1: f32, ns: usize, side: f32, x: &dyn Fn(f32) -> (f32, f32)) {
+    let k = (f.at)((s0 + s1) * 0.5);
+    let ds = (f.at)(s1).le - (f.at)(s0).le;
+    let flip = ds.cross(k.cdir).dot(k.up) < 0.0;
+    m.patch(mat_, ns, 4, flip != (side < 0.0), |a, b| {
+        let s = s0 + (s1 - s0) * a;
+        let (x0, x1) = x(s);
+        let xc = x0 + (x1 - x0) * b;
+        (f.pt(s, xc, side, -1.0), [s, side * xc * (f.at)(s).c], 0.0)
+    });
+}
+
 fn w_track(m: &mut Mesh, pts: &[Vec3]) {
     m.tube(&GREY, pts, &|_| 0.007, 6, true);
 }
@@ -987,15 +1119,23 @@ fn tail(b: &mut Builder) {
         (4.16 - k.le.z) / k.c
     };
     let mut m = Mesh::default();
-    stab.skin(&mut m, &WHITE.pat(pat::TAIL), -1.70, 1.70, 60, &|_| 0.0, &|s| hinge(s) - 0.004, 24, false);
-    stab.web(&mut m, &PRIMER, -1.70, 1.70, 30, &|s| hinge(s) - 0.004);
+    // (closer stations round the tips' curve)
+    for (s0, s1, n) in [(-1.70f32, -1.56f32, 14), (-1.56, 1.56, 44), (1.56, 1.70, 14)] {
+        stab.skin(&mut m, &WHITE.pat(pat::TAIL), s0, s1, n, &|_| 0.0, &|s| hinge(s) - 0.004, 24, false);
+    }
+    stab.web(&mut m, &COVE, -1.70, 1.70, 30, &|s| hinge(s) - 0.004);
+    for side in [-1.0f32, 1.0] {
+        lip(&mut m, &WHITE.pat(pat::TAIL), &stab, -1.68, 1.68, 60, side, &|s| (hinge(s) - 0.004, hinge(s) + 0.050));
+    }
     for s in [-1.0f32, 1.0] {
         let (p, n) = (stab.pt(s * 0.9, 0.3, -1.0, -1.0), Vec3::NEG_Y);
         inspection_plate(&mut m, p - Vec3::Y * 0.0012, n, Vec3::Z, 0.04, 4);
     }
     let mut el = Mesh::default();
     let ctrl = WHITE.pat(pat::CTRL);
-    stab.skin(&mut el, &ctrl, -1.68, 1.68, 60, &|s| hinge(s) + 0.004, &|_| 1.0, 12, true);
+    for (s0, s1, n) in [(-1.68f32, -1.56f32, 12), (-1.56, 1.56, 44), (1.56, 1.68, 12)] {
+        stab.skin(&mut el, &ctrl, s0, s1, n, &|s| hinge(s) + 0.004, &|_| 1.0, 12, true);
+    }
     for s in [-1.68f32, 1.68] {
         stab.cap(&mut el, &ctrl, s, hinge(s) + 0.004, 1.0, true);
     }
@@ -1003,16 +1143,18 @@ fn tail(b: &mut Builder) {
     let fin = Foil {
         at: Box::new(|s: f32| {
             let u = s / 1.53;
-            let mut le = 3.98 - 0.98 * (1.0 - u).max(0.0).powf(1.6);
-            let te = 4.66 - 0.04 * u;
+            // A swept fin, running into a long dorsal fin at its foot.
+            let mut le = if s > 0.32 { 3.46 + 0.66 * (s - 0.32) / 1.21 } else { 3.46 - 1.30 * (1.0 - s / 0.32).powf(1.35) };
+            let te = 4.58 + 0.27 * u;
             let mut c = te - le;
-            let mut tf = 1.0;
+            // (the dorsal fin no thicker than the fin over it)
+            let mut tf = (1.12 / c).min(1.0);
             if s > 1.43 {
                 let v = ((s - 1.43) / 0.10).min(1.0);
                 let k = 1.0 - (1.0 - v * v).max(0.0).sqrt();
                 le += c * 0.15 * k;
                 c -= c * 0.15 * k;
-                tf = (1.0 - v * v).max(0.05).sqrt();
+                tf *= (1.0 - v * v).max(0.05).sqrt();
             }
             Sect { le: Vec3::new(0.0, 0.27 + s, le), c, cdir: Vec3::Z, up: Vec3::X, tf }
         }),
@@ -1021,10 +1163,13 @@ fn tail(b: &mut Builder) {
     };
     let fh = |s: f32| {
         let k = (fin.at)(s);
-        (4.30 + 0.12 * s / 1.53 - k.le.z) / k.c
+        (4.25 + 0.29 * s / 1.53 - k.le.z) / k.c
     };
-    fin.skin(&mut m, &WHITE.pat(pat::TAIL), 0.0, 1.53, 40, &|_| 0.0, &|s| fh(s) - 0.004, 24, false);
-    fin.web(&mut m, &PRIMER, 0.0, 1.53, 20, &|s| fh(s) - 0.004);
+    fin.skin(&mut m, &WHITE.pat(pat::TAIL), 0.0, 1.53, 72, &|_| 0.0, &|s| fh(s) - 0.004, 24, false);
+    fin.web(&mut m, &COVE, 0.0, 1.53, 20, &|s| fh(s) - 0.004);
+    for side in [-1.0f32, 1.0] {
+        lip(&mut m, &WHITE.pat(pat::TAIL), &fin, 0.0, 1.50, 40, side, &|s| (fh(s) - 0.004, fh(s) + 0.050));
+    }
     // Beacon on the fin tip, VOR whiskers, the white tail light.
     let top = fin.pt(1.50, 0.35, 0.0, -1.0);
     m.lathe(&BLACK, top + Vec3::Y * 0.01, Vec3::Y, &[[0.022, 0.0], [0.022, 0.012], [0.0, 0.012]], 16, false);
@@ -1033,18 +1178,21 @@ fn tail(b: &mut Builder) {
         let p = fin.pt(1.2, 0.08, 0.0, -1.0);
         m.tube(&BLACK, &[p, p + Vec3::new(sx * 0.38, 0.08, -0.2)], &|t| 0.005 - 0.002 * t, 6, true);
     }
-    m.lathe(&mt(mat::LAMP, 0.95, 0.95, 0.95).x(lamp::TAIL), Vec3::new(0.0, 0.19, TAIL_Z + 0.004), Vec3::Z, &[[0.012, 0.0], [0.012, 0.01], [0.0, 0.016]], 12, true);
 
     let mut ru = Mesh::default();
+    // The white navigation light in the trailing edge of the rudder's tip.
+    let tl = fin.pt(1.40, 1.0, 0.0, -1.0) - Vec3::Z * 0.012;
+    ru.rbox(&WHITE, tl, Vec3::new(0.011, 0.018, 0.014), 0.006, Quat::IDENTITY);
+    ru.lathe(&mt(mat::LAMP, 0.95, 0.95, 0.95).x(lamp::TAIL), tl + Vec3::Z * 0.013, Vec3::Z, &[[0.012, 0.0], [0.012, 0.01], [0.008, 0.017], [0.0, 0.020]], 14, true);
     fin.skin(&mut ru, &ctrl, -0.05, 1.52, 40, &|s| fh(s) + 0.004, &|_| 1.0, 12, true);
     fin.cap(&mut ru, &ctrl, -0.05, fh(-0.05) + 0.004, 1.0, true);
     // Rudder and elevator control horns with their cable bolts.
-    let hp = Vec3::new(0.0, 0.18, 4.36);
+    let hp = Vec3::new(0.0, 0.18, 4.31);
     ru.rbox(&GREY, hp, Vec3::new(0.08, 0.012, 0.025), 0.004, Quat::IDENTITY);
     for sx in [-1.0f32, 1.0] {
         ru.bolt(&STEEL, hp + Vec3::new(sx * 0.075, 0.012, 0.0), Vec3::Y, 0.004);
     }
-    let rax = Vec3::new(0.0, 1.53, 0.12).normalize();
+    let rax = Vec3::new(0.0, 1.53, 0.29).normalize();
     // Spars and ribs for the stump when either surface is broken off.
     let mut ts = Mesh::default();
     structure(&stab, &mut ts, -1.6, 1.6, &[0.22, 0.52], &[(-1.3, 0.03, 0.56), (-0.9, 0.03, 0.56), (-0.5, 0.03, 0.56), (0.5, 0.03, 0.56), (0.9, 0.03, 0.56), (1.3, 0.03, 0.56)]);
@@ -1056,7 +1204,7 @@ fn tail(b: &mut Builder) {
     // The trim tab holds the elevator a little up or down from the stick.
     let k = b.add("elevator", G_TAIL, el, Anim::hinge2(Drive::new(Input::Elevator, -0.40), Drive::new(Input::Trim, -0.5).offset(0.02)), Vec3::new(0.0, 0.11, 4.16), Vec3::X, None);
     b.role(k, Role::Elevator);
-    let k = b.add("rudder", G_TAIL, ru, Anim::hinge(Drive::new(Input::Rudder, 0.42)), Vec3::new(0.0, 0.27, 4.30), rax, None);
+    let k = b.add("rudder", G_TAIL, ru, Anim::hinge(Drive::new(Input::Rudder, 0.42)), Vec3::new(0.0, 0.27, 4.25), rax, None);
     b.role(k, Role::Rudder);
 }
 
@@ -1076,12 +1224,17 @@ fn engine(b: &mut Builder) {
 
     // Spinner and blades.
     let mut sp = Mesh::default();
-    let prof: Vec<[f32; 2]> = (0..=16).map(|k| { let h = k as f32 / 16.0 * 0.42; [0.205 * (1.0 - (h / 0.42).powf(2.2)).max(0.0).sqrt(), h] }).collect();
-    sp.lathe(&WHITE, Vec3::new(0.0, -0.035, NOSE_Z - 0.01), Vec3::NEG_Z, &prof, 40, true);
-    sp.lathe(&GREY, Vec3::new(0.0, -0.035, NOSE_Z - 0.01), Vec3::NEG_Z, &[[0.21, -0.012], [0.21, 0.0], [0.0, 0.0]], 40, false);
+    // Pointed: nearly a cone from half way out.
+    let prof: Vec<[f32; 2]> = (0..=28).map(|k| { let t = 1.0 - (1.0 - k as f32 / 28.0).powf(1.3); [0.186 * (1.0 - t.powf(1.65)).max(0.0).powf(0.80), t * 0.42] }).collect();
+    sp.lathe(&WHITE, Vec3::new(0.0, -0.035, NOSE_Z - 0.01), Vec3::NEG_Z, &prof, 64, true);
+    sp.lathe(&ALU, Vec3::new(0.0, -0.035, NOSE_Z - 0.01), Vec3::NEG_Z, &[[0.187, -0.010], [0.189, -0.004], [0.187, 0.001], [0.0, 0.001]], 64, false);
+    // The blades' cut-outs in it, dark round the shanks.
+    for sy in [-1.0f32, 1.0] {
+        sp.lathe(&BLACK, PROP_HUB + Vec3::Y * sy * 0.125, Vec3::Y * sy, &[[0.050, 0.0], [0.050, 0.040], [0.046, 0.043], [0.0, 0.043]], 28, false);
+    }
     for k in 0..6 {
         let a = k as f32 / 6.0 * TAU + 0.5;
-        let p = Vec3::new(0.0, -0.035, NOSE_Z - 0.03) + Vec3::new(a.cos(), a.sin(), 0.0) * 0.196;
+        let p = Vec3::new(0.0, -0.035, NOSE_Z - 0.03) + Vec3::new(a.cos(), a.sin(), 0.0) * 0.185;
         sp.screw(&SCREW_STEEL, p, Vec3::new(a.cos(), a.sin(), -0.15), 0.005, k as f32);
     }
     let blade_m = mt(mat::PROP, 0.5, 0.5, 0.5);
@@ -1153,17 +1306,8 @@ fn gear(b: &mut Builder) {
     b.role(ll, Role::Gear(1)).role(lr, Role::Gear(2));
     let (l, r) = b.pair(["left main wheel", "right main wheel"], [G_GEAR, G_GEAR], wh, |s| Anim::hinge(Drive::new(Input::Wheel(if s < 0.0 { 1 } else { 2 }), -1.0)), MAIN_AXLE, Vec3::X, [Some(ll), Some(lr)]);
     b.role(l, Role::Gear(1)).role(r, Role::Gear(2));
-    // Main gear doors, closed with the gear up and down: one over the trough,
-    // hinged on its inboard edge, and one over the wheel bay, hinged near the keel.
-    let gap = 0.004;
-    let (z0, z1) = (TROUGH_DOOR_Z, BAY_Z - 0.003);
-    let hinge = |z: f32| { let x = span_at(&MAIN_TROUGH, z).0 + gap; Vec3::new(x, fuse_bottom_y(z, x), z) };
-    let (h0, h1) = (hinge(z0), hinge(z1));
-    b.pair(["left trough door", "right trough door"], [G_GEAR, G_GEAR], gear_door(&MAIN_TROUGH, z0, z1, gap), |_| Anim::hinge(Drive::new(Input::Gear, -1.75).pulse(0.0, 0.12, 0.88, 1.0)), h0, h1 - h0, [None, None]);
-    let (z0, z1) = (BAY_Z + 0.003, MAIN_BAY[1][0] - gap);
-    let x = MAIN_BAY[0][1] + gap;
-    let (h0, h1) = (Vec3::new(x, fuse_bottom_y(z0, x), z0), Vec3::new(x, fuse_bottom_y(z1, x), z1));
-    b.pair(["left bay door", "right bay door"], [G_GEAR, G_GEAR], gear_door(&MAIN_BAY, z0, z1, gap), |_| Anim::hinge(Drive::new(Input::Gear, -1.50).pulse(0.0, 0.12, 0.88, 1.0)), h0, h1 - h0, [None, None]);
+    // (No main gear doors: on the real aircraft only the nose gear has them,
+    // POH page 7-11, and the stowed wheels lie open to the air.)
 
     // Nose leg: oleo strut that steers, with torque links and a shimmy damper.
     let (px, top) = (NOSE_PIVOT, NOSE_PIVOT + Vec3::Y * 0.04);

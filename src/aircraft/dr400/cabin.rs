@@ -7,8 +7,10 @@
 //! the trim wheel and the handbrake-style flap lever on the tunnel between
 //! the front seats; a stick each; contoured seats in velour and leatherette
 //! with their belts, the rear bench and the baggage space behind it; vinyl
-//! side panels with armrests, map pockets and air vents; and the canopy, a
-//! fixed windscreen and the bubble that slides forward over it on its frame.
+//! side panels with armrests, map pockets and air vents; and the canopy: one
+//! blown perspex windscreen and side windows with a painted roof and apron,
+//! which slides forward whole over the cowl; behind it the fixed cabin roof
+//! with the rear windows let into it.
 use crate::aircraft::Hotspot;
 use super::*;
 use crate::aircraft::c172::cabin::{gauge, rect, strap};
@@ -17,11 +19,11 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 pub const PANEL_Z: f32 = -1.08;
 pub const FLOOR_Y: f32 = -0.52;
-/// The canopy's apex, and where the windscreen meets the sliding bubble.
-pub const CANOPY_TOP: f32 = 0.60;
-pub const SCREEN_Z: f32 = -0.40;
-/// Where the canopy is highest.
-const APEX_Z: f32 = -0.26;
+/// Where the sliding canopy ends and the fixed cabin begins, just behind the
+/// front seats (from side views of G-PAYD and F-GNNE, ±4 cm).
+pub const SPLIT_Z: f32 = -0.20;
+/// Where the canopy's handle hangs from its roof, over the front seats.
+const HANDLE_Z: f32 = -0.372;
 /// The footwell's front wall, just aft of the firewall.
 const TOE_Z: f32 = FIREWALL_Z + 0.05;
 
@@ -36,7 +38,10 @@ const CARPET: Mat = mt(mat::FABRIC, 0.048, 0.050, 0.056);
 const STRAP: Mat = mt(mat::FABRIC, 0.040, 0.045, 0.055);
 const KNOB: Mat = mt(mat::PLASTIC, 0.02, 0.02, 0.022);
 const RED: Mat = mt(mat::PLASTIC, 0.38, 0.025, 0.02);
-const FRAME: Mat = mt(mat::PAINT, 0.80, 0.80, 0.78);
+/// The canopy's tubular bows inside, grey.
+const FRAME: Mat = mt(mat::SATIN, 0.16, 0.165, 0.175);
+/// The headliner: pale perforated vinyl.
+const LINER: Mat = mt(mat::FABRIC, 0.42, 0.41, 0.385);
 const FACE: Mat = mt(mat::GAUGE, 0.02, 0.02, 0.02);
 
 pub fn build(b: &mut Builder) {
@@ -94,46 +99,17 @@ fn label(m: &mut Mesh, c: Vec3, hx: f32, hy: f32, rot: Quat) {
 
 // ---------------------------------------------------------------- shell
 
-/// The sill's point (right side) at station z: where the skin stops under the canopy.
+/// The sill's point (right side) at station z: where the skin stops under the
+/// canopy; ahead of it and behind the cabin, just under the closed skin's top.
 pub fn sill(z: f32) -> Vec2 {
-    sec_pt(&sec(z), 0.62)
-}
-/// The canopy's height along the centre line at station z.
-pub fn canopy_top(z: f32) -> f32 {
-    let (z0, z1) = (CANOPY[0] - 0.02, CANOPY[1] + 0.02);
-    let base = sec(z).top;
-    // Up from the cowl deck to the apex over the windscreen frame, then
-    // easing down to meet the spine behind the rear seats.
-    if z < APEX_Z {
-        let deck = sec(z0).top;
-        let up = smoothstep(z0, APEX_Z, z).powf(0.75);
-        return (deck + (CANOPY_TOP - deck) * up).max(base);
-    }
-    let line = CANOPY_TOP - 0.142 * (z - APEX_Z) - 0.03 * smoothstep(APEX_Z, 0.5, z);
-    let top = line.max(base);
-    top + (base - top) * smoothstep(CANOPY[1] - 0.06, z1, z)
-}
-/// A point on the canopy at station z, u from the right sill (0) over the top (1) to the left sill (2).
-pub fn canopy_pt(z: f32, u: f32) -> Vec3 {
-    let s = sill(z);
-    let top = canopy_top(z);
-    let th = (u - 1.0) * FRAC_PI_2;
-    let (sn, cs) = th.sin_cos();
-    let e = |v: f32, n: f32| v.signum() * v.abs().powf(2.0 / n);
-    // A bubble: a little fuller than the sill line at shoulder height.
-    let bulge = 1.0 + 0.05 * (u * PI).sin();
-    Vec3::new(-s.x * bulge * e(sn, 3.6), s.y + (top - s.y) * e(cs, 3.6), z)
+    let s = sec(z);
+    let y = if (CANOPY[0]..=CANOPY[1]).contains(&z) { SILL_Y } else { s.top - 0.04 };
+    sec_pt(&s, fuse_th(z, y))
 }
 
-/// Half width inside the walls at station z, height y (below the sill).
+/// Half width inside the walls at station z, height y.
 fn inner_x(z: f32, y: f32) -> f32 {
-    let s = sec(z);
-    let (mut a, mut c) = (0.62f32, PI);
-    for _ in 0..30 {
-        let m = (a + c) * 0.5;
-        if sec_pt(&s, m).y > y { a = m } else { c = m }
-    }
-    sec_pt(&s, (a + c) * 0.5).x - 0.02
+    sec_pt(&sec(z), fuse_th(z, y)).x - 0.02
 }
 
 /// The floor: flat under the seats, rising into a heel board toward the firewall.
@@ -143,7 +119,7 @@ fn floor_y(z: f32) -> f32 {
 
 fn lining(m: &mut Mesh) {
     // The side walls, from the sill down to the floor.
-    let (z0, z1) = (TOE_Z, CANOPY[1] + 0.05);
+    let (z0, z1) = (TOE_Z, CANOPY[1] + 0.25);
     let nz = 70;
     let mut side = Mesh::default();
     let rows: Vec<Vec<SP>> = (0..=nz)
@@ -165,7 +141,9 @@ fn lining(m: &mut Mesh) {
         .map(|i| {
             let z = z0 + (z1 - z0) * i as f32 / nz as f32;
             let s = sill(z);
-            let (a, c) = (inner_x(z, s.y - 0.01), s.x);
+            // (Under the closed skin ahead and behind, it stops short of it.)
+            let edge = if (CANOPY[0]..=CANOPY[1]).contains(&z) { s.x } else { s.x - 0.045 };
+            let (a, c) = (inner_x(z, s.y - 0.01).min(edge), edge);
             (0..=4)
                 .map(|k| {
                     let t = k as f32 / 4.0;
@@ -177,7 +155,7 @@ fn lining(m: &mut Mesh) {
         .collect();
     side.grid(&VINYL, &rail, false, true);
     // A beading strip along the wall under the sill.
-    let bead: Vec<Vec3> = (0..=40).map(|k| { let z = PANEL_Z + 0.02 + (z1 - 0.1 - PANEL_Z) * k as f32 / 40.0; Vec3::new(inner_x(z, -0.02) - 0.002, -0.02, z) }).collect();
+    let bead: Vec<Vec3> = (0..=40).map(|k| { let z = PANEL_Z + 0.02 + (z1 - 0.1 - PANEL_Z) * k as f32 / 40.0; Vec3::new(inner_x(z, -0.085) - 0.002, -0.085, z) }).collect();
     side.tube(&mt(mat::PLASTIC, 0.12, 0.12, 0.12), &bead, &|_| 0.0045, 8, true);
     // Armrests for the front and rear seats, a map pocket under the front one.
     for (za, zb) in [(-0.80f32, -0.14f32), (0.22, 0.86)] {
@@ -206,7 +184,8 @@ fn lining(m: &mut Mesh) {
     // The bulkhead behind the baggage space, and the firewall's lining at the front.
     for (z, n, mt_) in [(z1, Vec3::NEG_Z, TRIM.pat(pat::LINING)), (z0, Vec3::Z, mt(mat::SATIN, 0.08, 0.08, 0.085))] {
         let s = sec(z);
-        let ring: Vec<Vec3> = (0..=32).map(|k| { let t = 0.62 + (PI - 0.62) * k as f32 / 32.0; let p = sec_pt(&s, t); Vec3::new(p.x - 0.02, p.y, z) }).collect();
+        let t0 = fuse_th(z, s.top - 0.03);
+        let ring: Vec<Vec3> = (0..=32).map(|k| { let t = t0 + (PI - t0) * k as f32 / 32.0; let p = sec_pt(&s, t); Vec3::new(p.x - 0.02, p.y, z) }).collect();
         let mut ring2 = ring.clone();
         ring2.extend(ring.iter().rev().map(|p| Vec3::new(-p.x, p.y, p.z)));
         m.fan(&mt_, Vec3::new(0.0, (s.mid + FLOOR_Y) * 0.5, z), &ring2, n);
@@ -394,11 +373,14 @@ fn panel(m: &mut Mesh, b: &mut Builder) {
     m.patch(&mt(mat::FABRIC, 0.026, 0.026, 0.028), 32, 10, false, |a, c| {
         let x = (a - 0.5) * 2.0 * w;
         let zz = z + 0.016 - c * (z + 0.016 - CANOPY[0] + 0.05);
-        let top = sill(zz).y.max(sec(zz).top - 0.05 * (1.0 - smoothstep(CANOPY[0] - 0.02, CANOPY[0] + 0.1, zz)));
+        let top = 0.195;
         let y0 = panel_top(x) + 0.022;
         let y = y0 + (top - y0) * (1.0 - (1.0 - c) * (1.0 - c));
-        let xc = x.signum() * x.abs().min(sill(zz).x - 0.02);
-        (Vec3::new(xc, y.max(y0), zz), [x, c], 0.0)
+        // (Kept inside the windscreen's foot, where it curves down at the sides.)
+        let s = sec(zz);
+        let xc = x.signum() * x.abs().min(s.w - 0.035);
+        let roof = s.mid + (s.top - s.mid) * (1.0 - (xc.abs() / s.w).powf(s.nt)).max(0.0).powf(1.0 / s.nt);
+        (Vec3::new(xc, y.max(y0).min(roof - 0.016), zz), [x, c], 0.0)
     });
 
     // Instruments: the recessed face, its bezel and four screws.
@@ -1145,103 +1127,253 @@ fn controls(b: &mut Builder) {
 
 // ---------------------------------------------------------------- canopy
 
-/// How far the bubble slides open (m), and which way: forward, rising a
-/// little on its rails so it rides over the windscreen.
+/// How far the canopy slides open (m), and which way: forward over the cowl,
+/// rising a little on its rails.
 const SLIDE: f32 = 0.58;
 fn slide_dir() -> Vec3 {
-    Vec3::new(0.0, 0.17, -1.0).normalize()
+    Vec3::new(0.0, 0.11, -1.0).normalize()
 }
 
-/// The bubble's lines, a shade bigger than the windscreen's.
-const GROW: f32 = 1.01;
-fn bubble_pt(z: f32, u: f32) -> Vec3 {
-    let p = canopy_pt(z, u);
-    Vec3::new(p.x * GROW, p.y + (GROW - 1.0) * 0.5, p.z)
+// The canopy and the cabin's roof are laid out on the hull's own surface
+// (`sec`): a point is a station z and v, 0 on the centreline at the top to 1
+// at the foot of the glass, 35 mm above the sill.
+const FOOT: f32 = 0.035;
+fn th_foot(z: f32) -> f32 {
+    fuse_th(z, SILL_Y + FOOT)
 }
-
-/// A bow across the canopy at station z, inside the glass: `w` wide, `d` deep.
-fn bow(m: &mut Mesh, mat: &Mat, z: f32, w: f32, d: f32, pt: &dyn Fn(f32, f32) -> Vec3) {
-    let n = 48;
-    let path: Vec<Vec3> = (0..=n).map(|k| pt(z, k as f32 / n as f32 * 2.0)).collect();
-    let inward: Vec<Vec3> = (0..=n).map(|k| { let t = path[(k + 1).min(n)] - path[k.saturating_sub(1)]; Vec3::Z.cross(t).normalize() }).collect();
-    sweep(m, mat, &path, &vec![Vec3::Z; n + 1], &inward, &rect_prof(-w * 0.5, w * 0.5, d));
-    // The rubber seal where the glass meets it, either side.
-    for a in [-w * 0.5 - 0.003, w * 0.5 + 0.003] {
-        let p2: Vec<Vec3> = path.iter().zip(&inward).map(|(p, i)| *p + Vec3::Z * a + *i * 0.002).collect();
-        let i2 = inward.clone();
-        sweep(m, &BLACK, &p2, &vec![Vec3::Z; n + 1], &i2, &rect_prof(-0.003, 0.003, 0.002));
+/// How far down either side the painted roof reaches.
+const ROOF_V: f32 = 0.50;
+/// The sliding canopy: its front edge, lying on the cowl's deck, and the
+/// glass's front edge behind the painted apron, swept back at the sides.
+const APRON_Z: f32 = -1.262;
+fn glass_front(v: f32) -> f32 {
+    -1.205 + 0.235 * v.powf(1.7)
+}
+/// The glass's rear edge: the roof's rounded tongue, and the rear bow under it.
+fn glass_back(v: f32) -> f32 {
+    let (tip, back) = (-0.66, SPLIT_Z - 0.036);
+    let e = (v / ROOF_V).min(1.0);
+    back - (back - tip) * (1.0 - e.powf(2.2)).max(0.0).powf(0.55)
+}
+/// The fixed rear window, its corners rounded: its front and rear edges at v.
+fn rear_window(v: f32) -> (f32, f32) {
+    let (z0, z1) = (SPLIT_Z + 0.050, 0.655);
+    let cut = |t: f32, r: f32| r * (1.0 - (1.0 - t.clamp(0.0, 1.0).powi(2)).max(0.0).sqrt());
+    let d = cut((ROOF_V + 0.10 - v) / 0.10, 0.075) + cut((v - 0.93) / 0.07, 0.05);
+    // (The rear edge leans forward a little toward the top.)
+    (z0 + d, z1 - 0.05 * (1.0 - v) - d)
+}
+/// Is the hull painted there, over the cabin (not glass)?
+fn painted(z: f32, v: f32) -> bool {
+    if z < SPLIT_Z {
+        z < glass_front(v) || z > glass_back(v)
+    } else {
+        let (a, b) = rear_window(v);
+        v < ROOF_V || z < a || z > b
     }
 }
+/// The hull's surface at (z, angle) on side sx, `off` outside it, and its normal.
+fn hull(z: f32, th: f32, sx: f32, off: f32) -> (Vec3, Vec3) {
+    let (p, n) = (fuse_pt(z, th), fuse_n(z, th));
+    let p = p + n * off;
+    (Vec3::new(p.x * sx, p.y, p.z), Vec3::new(n.x * sx, n.y, n.z))
+}
+fn chart(z: f32, v: f32) -> f32 {
+    v * th_foot(z)
+}
+/// The strip under the glass: v 0 at its foot to 1 a little below the sill.
+fn chart_low(z: f32, v: f32) -> f32 {
+    let (a, b) = (th_foot(z), fuse_th(z, SILL_Y - 0.012));
+    a + (b - a) * v
+}
 
-/// A rail along the bubble's lower edge on side sx, from za to zb.
-fn edge(m: &mut Mesh, mat: &Mat, sx: f32, za: f32, zb: f32, h: f32, d: f32) {
-    let n = 40;
-    let u = if sx > 0.0 { 0.0 } else { 2.0 };
-    let path: Vec<Vec3> = (0..=n).map(|k| bubble_pt(za + (zb - za) * k as f32 / n as f32, u)).collect();
-    let inward: Vec<Vec3> = path.iter().map(|_| Vec3::X * -sx).collect();
-    let up = vec![Vec3::Y; n + 1];
-    sweep(m, mat, &path, &up, &inward, &rect_prof(0.0, h, d));
+/// A piece of the hull between two edges z0(v) and z1(v), through the rows
+/// `vs`, on both sides; `off` outside the hull, facing in when `inward`.
+fn sheet(m: &mut Mesh, mat: &Mat, th: &dyn Fn(f32, f32) -> f32, vs: &[f32], nz: usize, z0: &dyn Fn(f32) -> f32, z1: &dyn Fn(f32) -> f32, off: f32, inward: bool) {
+    for sx in [-1.0f32, 1.0] {
+        let base = m.v.len() as u32;
+        for &v in vs {
+            let (a, b) = (z0(v), z1(v).max(z0(v) + 1e-4));
+            for k in 0..=nz {
+                let z = a + (b - a) * k as f32 / nz as f32;
+                let (p, n) = hull(z, th(z, v), sx, off);
+                m.push(p, if inward { -n } else { n }, [z, v], mat, 0.0);
+            }
+        }
+        let nc = nz as u32 + 1;
+        for i in 0..vs.len() as u32 - 1 {
+            for j in 0..nz as u32 {
+                let a = base + i * nc + j;
+                // (Rows run down the right side, columns aft.)
+                if (sx > 0.0) != inward { m.i.extend([a, a + 1, a + nc, a + nc, a + 1, a + nc + 1]) } else { m.i.extend([a, a + nc, a + 1, a + 1, a + nc, a + nc + 1]) }
+            }
+        }
+    }
+}
+/// A low rounded strip `w` wide lying along a line of (z, angle) points on
+/// the hull, both sides: a rubber seal or a joint's cover.
+fn bead(m: &mut Mesh, mat: &Mat, line: &[(f32, f32)], w: f32, off: f32, rise: f32) {
+    for sx in [-1.0f32, 1.0] {
+        let pn: Vec<(Vec3, Vec3)> = line.iter().map(|&(z, th)| hull(z, th, sx, off)).collect();
+        let n = pn.len();
+        let rows: Vec<Vec<SP>> = (0..n)
+            .map(|i| {
+                let t = pn[(i + 1).min(n - 1)].0 - pn[i.saturating_sub(1)].0;
+                let side = pn[i].1.cross(t).normalize_or_zero();
+                (0..=4).map(|k| { let a = k as f32 / 2.0 - 1.0; (pn[i].0 + side * (a * w * 0.5) + pn[i].1 * (rise * (1.0 - a * a)), [i as f32 * 0.01, a], 0.0) }).collect()
+            })
+            .collect();
+        let from = m.v.len();
+        m.grid(mat, &rows, false, false);
+        // Facing out whichever way the line runs.
+        if Vec3::from(m.v[from + 2].nrm).dot(pn[0].1) < 0.0 {
+            for v in &mut m.v[from..] {
+                v.nrm = v.nrm.map(|c| -c);
+            }
+        }
+    }
+}
+/// Screws every `pitch` along such a line.
+fn screws_along(m: &mut Mesh, mat: &Mat, line: &[(f32, f32)], pitch: f32, off: f32, r: f32) {
+    for sx in [-1.0f32, 1.0] {
+        let mut run = pitch * 0.5;
+        for k in 1..line.len() {
+            let ((a, _), (b, n)) = (hull(line[k - 1].0, line[k - 1].1, sx, off), hull(line[k].0, line[k].1, sx, off));
+            let l = (b - a).length();
+            while run < l {
+                m.screw(mat, a.lerp(b, run / l), n, r, run * 91.0 + k as f32);
+                run += pitch;
+            }
+            run -= l;
+        }
+    }
+}
+/// A bow across the cabin inside the hull at station z: `w` wide, `d` deep, its foot on the sills.
+fn bow(m: &mut Mesh, mat: &Mat, z: f32, w: f32, d: f32, off: f32) {
+    let n = 60;
+    let foot = fuse_th(z, SILL_Y);
+    let pn: Vec<(Vec3, Vec3)> = (0..=n).map(|k| { let u = 1.0 - k as f32 / n as f32 * 2.0; hull(z, u.abs() * foot, if u < 0.0 { -1.0 } else { 1.0 }, off) }).collect();
+    let path: Vec<Vec3> = pn.iter().map(|p| p.0).collect();
+    let inward: Vec<Vec3> = pn.iter().map(|p| (-p.1 * Vec3::new(1.0, 1.0, 0.0)).normalize()).collect();
+    sweep(m, mat, &path, &vec![Vec3::Z; n + 1], &inward, &rect_prof(-w * 0.5, w * 0.5, d));
 }
 
 fn canopy(b: &mut Builder) {
-    let (z0, z1) = (CANOPY[0] - 0.02, CANOPY[1] + 0.02);
-    let glass = |za: f32, zb: f32, nz: usize, grow: f32| -> Mesh {
-        let nu = 48;
-        let rows: Vec<Vec<SP>> = (0..=nz)
-            .map(|i| {
-                let z = za + (zb - za) * i as f32 / nz as f32;
-                (0..=nu).map(|k| { let p = canopy_pt(z, k as f32 / nu as f32 * 2.0); let p = Vec3::new(p.x * grow, p.y + (grow - 1.0) * 0.5, p.z); (p, [z, p.x], 0.0) }).collect()
-            })
-            .collect();
-        let mut g = Mesh::default();
-        g.grid(&mt(mat::GLASS, 0.0, 0.0, 0.0), &rows, false, false);
-        g
-    };
-    // The windscreen, fixed to the cowl deck, and the bubble behind it (a
-    // shade bigger, so it slides over the windscreen without touching it).
-    let k = b.fixed("windscreen", G_FUSE, glass(z0, SCREEN_Z, 30, 1.0));
-    b.pieces[k].glass = true;
-    b.pieces[k].occluder = false;
+    let skin = WHITE.pat(pat::FUSE);
+    // (Pattern 0: the canopy's own glass-fibre, not the fuselage's fabric.)
+    let shell = WHITE;
+    let black = mt(mat::BLACK, 0.014, 0.014, 0.015);
+    let ease = |a: f32, b: f32, n: usize| -> Vec<f32> { (0..=n).map(|k| a + (b - a) * (k as f32 / n as f32 * FRAC_PI_2).sin()).collect() };
+    let steps = |a: f32, b: f32, n: usize| -> Vec<f32> { (0..=n).map(|k| a + (b - a) * k as f32 / n as f32).collect() };
+    // Rows from the centreline down to the foot of the glass, close together
+    // where the edges curve.
+    let mut rows = ease(0.0, ROOF_V, 26);
+    rows.extend(steps(ROOF_V, 1.0, 16).into_iter().skip(1));
+    let (split, end) = (SPLIT_Z, CANOPY[1]);
+
+    // The sliding canopy's glass.
+    let mut g = Mesh::default();
+    sheet(&mut g, &mt(mat::GLASS, 0.0, 0.0, 0.0), &chart, &rows, 30, &glass_front, &glass_back, 0.001, false);
     let open = || Anim::slide(Drive::new(Input::Canopy, SLIDE), slide_dir());
-    let k = b.add("canopy", G_FUSE, glass(SCREEN_Z, z1, 64, GROW), open(), Vec3::ZERO, Vec3::Z, None);
+    let k = b.add("canopy", G_FUSE, g, open(), Vec3::ZERO, Vec3::Z, None);
     b.pieces[k].glass = true;
     b.pieces[k].occluder = false;
-    // The bubble's frame: a broad front bow with the handle, the rear bow,
-    // the rails along its lower edges and a latch either side.
+    // Its shell: the apron on the cowl, the roof and the rear bow, the strip
+    // along the sill; a little proud of the hull, so it slides over the cowl.
     let mut f = Mesh::default();
-    bow(&mut f, &FRAME, SCREEN_Z + 0.028, 0.05, 0.022, &bubble_pt);
-    bow(&mut f, &FRAME, CANOPY[1] - 0.06, 0.04, 0.02, &bubble_pt);
+    let off = 0.0045;
+    sheet(&mut f, &shell, &chart, &rows, 8, &|_| APRON_Z, &glass_front, off, false);
+    sheet(&mut f, &shell, &chart, &rows, 12, &glass_back, &|_| split, off, false);
+    let low = steps(0.0, 1.0, 4);
+    sheet(&mut f, &shell, &chart_low, &low, 48, &|_| APRON_Z, &|_| split, off, false);
+    // Inside: the headliner under the roof, the apron's dark back.
+    sheet(&mut f, &LINER, &chart, &rows, 12, &glass_back, &|_| split, -0.010, true);
+    sheet(&mut f, &black, &chart, &rows, 6, &|_| APRON_Z + 0.03, &glass_front, -0.004, true);
+    sheet(&mut f, &FRAME, &chart_low, &low[..3], 40, &|_| -0.98, &|_| split, -0.008, true);
+    let front: Vec<(f32, f32)> = rows.iter().map(|&v| (glass_front(v), chart(glass_front(v), v))).collect();
+    let back: Vec<(f32, f32)> = rows.iter().map(|&v| (glass_back(v), chart(glass_back(v), v))).collect();
+    let foot: Vec<(f32, f32)> = steps(glass_front(1.0), glass_back(1.0), 24).into_iter().map(|z| (z, th_foot(z))).collect();
+    for l in [&front, &back, &foot] {
+        bead(&mut f, &black, l, 0.0075, off, 0.0012);
+    }
+    // The front edge, the lower edge and the rear edge of the shell, turned under.
+    let lip: Vec<(f32, f32)> = rows.iter().map(|&v| (APRON_Z, chart(APRON_Z, v))).chain([(APRON_Z, fuse_th(APRON_Z, SILL_Y - 0.012))]).collect();
+    let under: Vec<(f32, f32)> = steps(APRON_Z, split, 40).into_iter().map(|z| (z, fuse_th(z, SILL_Y - 0.012))).collect();
+    for l in [&lip, &under] {
+        bead(&mut f, &black, l, 0.006, 0.0012, 0.0);
+    }
+    // The screws that hold the perspex: along the apron, the roof's edge and the sill.
+    let inset = |v: f32| glass_front(v) - 0.020;
+    let l: Vec<(f32, f32)> = rows.iter().map(|&v| (inset(v), chart(inset(v), v))).collect();
+    screws_along(&mut f, &SCREW_STEEL, &l, 0.070, off, 0.0042);
+    let l: Vec<(f32, f32)> = steps(-1.16, split - 0.03, 40).into_iter().map(|z| (z, fuse_th(z, SILL_Y + 0.012))).collect();
+    screws_along(&mut f, &SCREW_STEEL, &l, 0.085, off, 0.0042);
+    let l: Vec<(f32, f32)> = rows.iter().filter(|&&v| v > ROOF_V).map(|&v| (split - 0.018, chart(split - 0.018, v))).collect();
+    screws_along(&mut f, &SCREW_PAINT, &l, 0.075, off, 0.0036);
+    // The rear bow's tube inside, and the handles.
+    bow(&mut f, &FRAME, split - 0.022, 0.032, 0.020, -0.004);
     for sx in [-1.0f32, 1.0] {
-        edge(&mut f, &FRAME, sx, SCREEN_Z + 0.004, CANOPY[1] - 0.04, 0.03, 0.012);
-        let base = bubble_pt(SCREEN_Z + 0.12, if sx > 0.0 { 0.0 } else { 2.0 }) - Vec3::X * sx * 0.012 + Vec3::Y * 0.015;
+        let base = hull(split - 0.10, fuse_th(split - 0.10, SILL_Y + 0.01), sx, -0.014).0;
         f.rbox(&BLACK, base - Vec3::X * sx * 0.006, Vec3::new(0.006, 0.012, 0.018), 0.003, Quat::IDENTITY);
         f.tube(&BLACK, &[base - Vec3::X * sx * 0.01, base + Vec3::new(-sx * 0.02, 0.005, 0.06)], &|t| 0.006 - 0.001 * t, 8, true);
         f.dome(&BLACK, base + Vec3::new(-sx * 0.02, 0.005, 0.06), Vec3::Z, 0.0065, 0.005, 10, 0.0);
     }
-    let bow_in = |u: f32| -> Vec3 {
-        let z = SCREEN_Z + 0.028;
-        let p = bubble_pt(z, u);
-        let t = bubble_pt(z, u + 0.01) - bubble_pt(z, u - 0.01);
-        p + Vec3::Z.cross(t).normalize() * 0.022
-    };
-    let h = bow_in(1.0);
+    let h = Vec3::new(0.0, sec(HANDLE_Z).top - 0.012, HANDLE_Z);
     let hl = [h - Vec3::X * 0.065, h - Vec3::X * 0.065 - Vec3::Y * 0.03 + Vec3::Z * 0.008, h + Vec3::X * 0.065 - Vec3::Y * 0.03 + Vec3::Z * 0.008, h + Vec3::X * 0.065];
     f.tube(&BLACK, &hl, &|_| 0.0075, 10, true);
     for p in [hl[0], hl[3]] {
         f.rbox(&BLACK, p, Vec3::new(0.012, 0.004, 0.016), 0.003, Quat::IDENTITY);
         f.screw(&SCREW_BLACK, p - Vec3::Y * 0.004, Vec3::NEG_Y, 0.0022, p.x);
     }
+    // The outside air thermometer's stem through the roof.
+    let t = Vec3::new(0.0, sec(-0.50).top + off, -0.50);
+    f.lathe(&CHROME, t, Vec3::Y, &[[0.013, -0.002], [0.013, 0.004], [0.006, 0.007], [0.0045, 0.012], [0.0045, 0.052], [0.0, 0.055]], 16, true);
     let piece = b.add("canopy frame", G_FUSE, f, open(), Vec3::ZERO, Vec3::Z, None);
     b.pieces[piece].hotspot = Some(Hotspot::click((hl[1] + hl[2]) * 0.5, 0.034, "canopy"));
-    // Fixed: the windscreen's top edge and the rails on the sills.
+
+    // The fixed cabin behind: the roof running on into the spine, the rear windows in it.
+    let from = split + 0.008;
+    let mut side = vec![ROOF_V];
+    side.extend(ease(ROOF_V, ROOF_V + 0.10, 8).iter().map(|&v| 2.0 * ROOF_V + 0.10 - v).rev().skip(1));
+    side.extend(steps(ROOF_V + 0.10, 0.93, 10).into_iter().skip(1));
+    side.extend(ease(0.93, 1.0, 8).into_iter().skip(1));
+    let mut g = Mesh::default();
+    sheet(&mut g, &mt(mat::GLASS, 0.0, 0.0, 0.0), &chart, &side, 26, &|v| rear_window(v).0, &|v| rear_window(v).1, -0.002, false);
+    let k = b.fixed("rear windows", G_FUSE, g);
+    b.pieces[k].glass = true;
+    b.pieces[k].occluder = false;
     let mut r = Mesh::default();
-    let arc: Vec<Vec3> = (0..=40).map(|k| canopy_pt(SCREEN_Z - 0.004, k as f32 / 20.0) + Vec3::Y * 0.002).collect();
-    r.tube(&FRAME, &arc, &|_| 0.006, 8, true);
-    for sx in [-1.0f32, 1.0] {
-        let rail: Vec<Vec3> = (0..=30).map(|k| { let z = z0 + (z1 - z0) * k as f32 / 30.0; let s = sill(z); Vec3::new(sx * (s.x + 0.004), s.y + 0.006, z) }).collect();
-        r.tube(&CHROME, &rail, &|_| 0.007, 8, true);
+    let top = ease(0.0, ROOF_V, 26);
+    for (mat, off, inward) in [(&skin, 0.0, false), (&LINER, -0.012, true)] {
+        sheet(&mut r, mat, &chart, &top, 40, &|_| from, &|_| end, off, inward);
+        sheet(&mut r, mat, &chart, &side, 5, &|_| from, &|v| rear_window(v).0, off, inward);
+        sheet(&mut r, mat, &chart, &side, 5, &|v| rear_window(v).1, &|_| end, off, inward);
     }
-    b.fixed("canopy rails", G_FUSE, r);
+    // (Down to the sill and a little under it, over the skin's edge.)
+    sheet(&mut r, &skin, &chart_low, &[0.0, 0.5, 0.80], 40, &|_| from, &|_| end, 0.0, false);
+    sheet(&mut r, &LINER, &chart_low, &[0.0, 0.5, 0.80], 40, &|_| from, &|_| end, -0.012, true);
+    // The liner's return to the skin round the window, and the black rubber
+    // the perspex is bedded in, with its row of screws.
+    let mut ring: Vec<(f32, f32)> = side.iter().map(|&v| (rear_window(v).0, chart(rear_window(v).0, v))).collect();
+    let (a, b1) = rear_window(1.0);
+    ring.extend(steps(a, b1, 16).into_iter().skip(1).map(|z| (z, th_foot(z))));
+    ring.extend(side.iter().rev().skip(1).map(|&v| (rear_window(v).1, chart(rear_window(v).1, v))));
+    let (a, b1) = rear_window(ROOF_V);
+    ring.extend(steps(b1, a, 16).into_iter().skip(1).map(|z| (z, chart(z, ROOF_V))));
+    bead(&mut r, &black, &ring, 0.020, 0.0010, 0.0022);
+    bead(&mut r, &black, &ring, 0.016, -0.013, -0.001);
+    // The joint the canopy closes on: a rubber channel on the fixed bow.
+    let joint: Vec<(f32, f32)> = rows.iter().map(|&v| (split + 0.003, chart(split + 0.003, v))).chain([(split + 0.003, fuse_th(split, SILL_Y))]).collect();
+    bead(&mut r, &black, &joint, 0.020, -0.0045, 0.0);
+    bow(&mut r, &FRAME, split + 0.026, 0.030, 0.020, -0.006);
+    // The dark underside of the deck ahead of the glareshield.
+    sheet(&mut r, &black, &chart, &rows, 8, &|_| -1.44, &|_| CANOPY[0] - 0.001, -0.006, true);
+    // The rails the canopy runs on, along the inside of the sills.
+    for sx in [-1.0f32, 1.0] {
+        let rail: Vec<Vec3> = (0..=30).map(|k| { let z = -1.20 + (split + 1.20) * k as f32 / 30.0; Vec3::new(sx * (sill(z).x - 0.016), SILL_Y + 0.006, z) }).collect();
+        r.tube(&CHROME, &rail, &|_| 0.006, 8, true);
+    }
+    b.fixed("cabin roof", G_FUSE, r);
 }
 
 // ---------------------------------------------------------------- what the eye sees
@@ -1261,18 +1393,9 @@ pub fn sees_inside(eye: Vec3, d: Vec3) -> bool {
         if p.z < CANOPY[0] || p.z > CANOPY[1] {
             return p.y < sec(p.z).top;
         }
-        let s = sill(p.z);
-        if p.y < s.y {
-            if p.x.abs() > inner_x(p.z, p.y) {
-                return true;
-            }
-        } else {
-            // Out through the glass.
-            let top = canopy_top(p.z);
-            let u = ((p.y - s.y) / (top - s.y).max(1e-3)).clamp(0.0, 1.0);
-            if p.y > top || p.x.abs() > s.x * (1.0 - u * u).max(0.0).sqrt() {
-                return false;
-            }
+        if sec_f(p.z, p.x, p.y) > 0.0 {
+            // Out through the walls, the roof or the glass.
+            return p.y < SILL_Y + FOOT || painted(p.z, fuse_th(p.z, p.y) / th_foot(p.z));
         }
         t += 0.015 + t * 0.01;
     }

@@ -12,7 +12,7 @@ use crate::world::World;
 use std::sync::Arc;
 
 /// Flat ground at sea level (as plane.rs's tests have it).
-fn flat_world() -> World {
+pub(crate) fn flat_world() -> World {
     let dir = std::env::temp_dir().join("fablegame-test-cache");
     let src = Arc::new(crate::sources::Sources::new(crate::fetch::Fetcher::new(dir, true), String::new()));
     let mut w = World::new(crate::sources::Loader::new(src, 0), 14);

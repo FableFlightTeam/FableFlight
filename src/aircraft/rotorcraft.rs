@@ -30,7 +30,7 @@
 //!   `plane/heli/damage.rs`).
 
 /// How the blades are held at the hub.
-#[allow(dead_code)] // (the other heads, for other types than the H145)
+#[allow(dead_code)] // (the heads no type has yet)
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Head {
     /// two blades on a see-saw hinge (Robinson, Bell 206): no hub moment
@@ -81,6 +81,8 @@ pub struct MainRotor {
     pub collective: [f64; 2],
     /// cyclic pitch at full stick: longitudinal and lateral (rad)
     pub cyclic: [f64; 2],
+    /// how far a blade's tip sags at rest (m; drawn only)
+    pub sag: f64,
 }
 
 /// A blade section's aerodynamics.
@@ -94,7 +96,7 @@ pub struct Airfoil {
 }
 
 /// What keeps the fuselage from turning against the main rotor's torque.
-#[allow(dead_code)] // (the other kinds, for other types than the H145)
+#[allow(dead_code)] // (NOTAR: no type has it yet)
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AntiTorqueKind {
     /// an open tail rotor
@@ -208,6 +210,9 @@ pub struct Powerplant {
     /// a FADEC governs the power turbine (rotor) speed; without one the
     /// pilot's throttle (the collective's twist grip) sets the power
     pub fadec: bool,
+    /// the pilot holds the starter's trigger through the start, with the main
+    /// fuel switch on (`bits::PUMP_1`), where a FADEC does it all by itself
+    pub trigger: bool,
     /// the governor: proportional gain (fraction of total rated power per
     /// fraction of Nr error), integral gain (per second), and the collective
     /// anticipation (fraction of total rated power per unit of lever)
@@ -253,6 +258,10 @@ pub struct Limits {
     /// a blade's flap bending load past which it is overstressed: the root
     /// flap moment (N m)
     pub blade_moment: f64,
+    /// a teetering hub's static stops: the flapping angle (rad) at which the
+    /// hub's yoke strikes the mast (mast bumping). It takes the mast moment
+    /// limit's place (`HeliState::mast_frac`), as such a hub has no moment.
+    pub flap: Option<f64>,
 }
 
 /// The flight control system: the stability augmentation and the
@@ -264,12 +273,20 @@ pub struct Afcs {
     pub axes: u8,
     /// the series actuators' authority (fraction of the stick's travel)
     pub authority: f64,
+    /// how fast the trim takes over what the series actuators add (a second)
+    pub wash: f64,
     /// rate damping: pitch, roll, yaw (stick per rad/s)
     pub rate: [f64; 3],
     /// attitude hold: pitch, roll (stick per rad), heading hold (pedal per rad)
     pub attitude: [f64; 3],
     /// the trim's beep speed (fraction of the travel per second)
     pub beep: f64,
+    /// a stabiliser bar (Bell's two-bladed rotors): a mechanical rate damping
+    /// in the control linkage, always at work: pitch and roll (stick per
+    /// rad/s), and the lag it forgets a steady rate over (s)
+    pub bar: Option<[f64; 3]>,
+    /// pedal fed in with the collective, at low speed (pedal per lever travel)
+    pub collective_yaw: f64,
 }
 
 /// How it breaks (`plane/heli/damage.rs`): what strikes what, what gives way
@@ -295,6 +312,9 @@ pub struct Structure {
     /// the tail boom), as (z, y, half width) going aft (body frame): what a
     /// blade flapping down over the tail strikes
     pub boom: &'static [(f64, f64, f64)],
+    /// where the tail boom proper starts, aft of the cabin and cowlings (body z, m): aft
+    /// of it a strike takes the boom off, forward of it the cabin or the engines take it.
+    pub boom_from: f64,
     /// where the tail's mass is (body frame): what the fuselage loses with the boom
     pub tail_cg: glam::DVec3,
     /// each engine's air intake and exhaust (body frame)
@@ -526,9 +546,11 @@ pub fn blur_disc(mr: &MainRotor, r0: f32, col: Vec3, chord: f32) -> Mesh {
 /// anti-collision lights (the Archer's NAV LIGHT and STROB LIGHT bits, so
 /// the outside lights follow them, game/scene.rs), the generators.
 pub mod bits {
+    /// (with `Powerplant::trigger`, the main fuel switch)
     pub const PUMP_1: u8 = 0;
     pub const POS: u8 = 1;
     pub const ACOL: u8 = 2;
+    /// (the Huey's main inverter)
     pub const PUMP_2: u8 = 3;
     pub const GEN_1: u8 = 4;
     pub const GEN_2: u8 = 5;

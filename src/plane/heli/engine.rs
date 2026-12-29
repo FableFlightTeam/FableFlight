@@ -212,9 +212,9 @@ impl EngineState {
     /// One step. `demand` is the power the governor asks of this engine (W);
     /// `nr` the rotor speed and `nr_ref` the speed it governs to (fractions); `oei` that it is the only engine
     /// governing; `fuel` that there is fuel to burn; `elec` that the starter
-    /// has power. Returns the power it puts into the gearbox (W).
+    /// has power; `crank` that the starter is asked for (its trigger held, or a FADEC's start). Returns the power it puts into the gearbox (W).
     #[allow(clippy::too_many_arguments)]
-    pub fn step(&mut self, pp: &Powerplant, xm: &Transmission, dt: f64, demand: f64, nr: f64, nr_ref: f64, oei: bool, fuel: bool, elec: bool, amb: &Ambient) -> f64 {
+    pub fn step(&mut self, pp: &Powerplant, xm: &Transmission, dt: f64, demand: f64, nr: f64, nr_ref: f64, oei: bool, fuel: bool, elec: bool, crank: bool, amb: &Ambient) -> f64 {
         let can_run = !self.failed && fuel;
         // the switch and the start sequence
         match (self.switch, self.phase) {
@@ -222,7 +222,7 @@ impl EngineState {
                 self.phase = Phase::Off;
                 self.starter = false;
             }
-            (_, Phase::Off) if can_run && elec => {
+            (_, Phase::Off) if can_run && elec && crank => {
                 if pp.kind == crate::aircraft::rotorcraft::EngineKind::Piston {
                     // (a piston engine catches as soon as the starter turns it)
                     self.phase = Phase::Starting;
@@ -231,6 +231,8 @@ impl EngineState {
                 }
                 self.starter = true;
             }
+            // (the trigger let go before it lights: it runs down again)
+            (_, Phase::Cranking) if !crank => self.phase = Phase::Off,
             (_, Phase::Cranking) if self.ng >= pp.start[1] => self.phase = Phase::Starting,
             (_, Phase::Starting) if self.ng >= pp.ng_idle - 0.005 => self.phase = Phase::Idle,
             (Switch::Flight, Phase::Idle) => self.phase = Phase::Flight,

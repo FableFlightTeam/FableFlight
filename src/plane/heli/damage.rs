@@ -158,6 +158,8 @@ pub struct Harm {
     pub wrecked_side: bool,
     /// a rotor strike has been noted
     struck: bool,
+    /// the airframe has been shoved off a building's wall this step
+    pub(super) walled: bool,
     /// `Damage::engine` as last set here (a change from outside, a `--damage`
     /// spec or a hit, is shared out to the engines)
     engine_seen: f32,
@@ -211,6 +213,7 @@ impl Harm {
             wrecked: None,
             wrecked_side: false,
             struck: false,
+            walled: false,
             engine_seen: 1.0,
             fire_off: vec![0.0; ne],
             seed: 0x51_7cc1_b727_220a,
@@ -262,7 +265,7 @@ impl Plane {
         let mr = &rc.main;
         let w = hs.rotor.omega.max(0.0);
         let wc = 0.25 * mr.omega();
-        let sag = -0.06 * mr.radius / 5.4 / (1.0 + (w / wc).powi(2));
+        let sag = -mr.sag / (1.0 + (w / wc).powi(2));
         let Some(b) = hs.rotor.blades.get(k) else { return sag };
         let sign = if b.flap >= 0.04 { 1.0 } else { -1.0 };
         let over = 0.20 * (b.bend - 0.6).clamp(0.0, 3.0) * sign * mr.radius / 5.4;
@@ -945,7 +948,7 @@ impl Plane {
                         hs.harm.emit(pw, v, Fx::Sparks);
                     }
                     // the boom (thin, aft of the cowlings) is cut through; over the cowlings the engines take it
-                    let boom_from = rc.structure.boom.iter().find(|b| b.2 < 0.3).map_or(2.6, |b| b.0);
+                    let boom_from = rc.structure.boom_from;
                     if z >= boom_from && (fast > 0.3 || hs.harm.rand() < 0.5) {
                         self.lose_boom(hs, rc, z, "BLADE STRIKE");
                     } else if z < boom_from {

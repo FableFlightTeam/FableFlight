@@ -24,7 +24,7 @@
 //! latches, vents, screws and antennas are `details.rs`.
 
 use super::{at, bz, by, details};
-use crate::airframe::{lamp, mat, mt, pat, Anim, Builder, Curve, Drive, Input, Mat, Mesh, Role, SP, ALU, BLACK, G_ENGINE, G_FUSE, G_GEAR, G_TAIL, RUBBER, SCREW_PAINT, WHITE};
+use crate::airframe::{lamp, mat, mt, pat, Anim, Builder, Curve, Drive, Input, Mat, Mesh, Role, SP, ALU, BLACK, G_ENGINE, G_FUSE, G_GEAR, G_TAIL, RUBBER, SCREW_BLACK, SCREW_PAINT, WHITE};
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -39,18 +39,22 @@ pub type Key = [f32; 7];
 /// The pod: the nose and cabin, the cabin's aft end with the clamshell
 /// doors closing up into the boom. The heights are the side view's outlines;
 /// the widths the plan view's; the sides of the cabin are near vertical and
-/// flat (the cabin is 1.40 m wide inside [Vp]).
-pub const POD: [Key; 33] = [
-    [0.000, 0.120, 1.420, 1.340, 1.270, 2.0, 2.0], // the nose's blunt tip
-    [0.020, 0.250, 1.520, 1.335, 1.225, 2.0, 2.0],
-    [0.050, 0.340, 1.590, 1.333, 1.190, 2.1, 2.0],
-    [0.100, 0.450, 1.670, 1.333, 1.150, 2.2, 2.1],
-    [0.200, 0.555, 1.790, 1.335, 1.080, 2.3, 2.2],
-    [0.300, 0.620, 1.890, 1.340, 1.025, 2.4, 2.3],
-    [0.500, 0.700, 2.030, 1.355, 0.920, 2.5, 2.5],
-    [0.750, 0.760, 2.180, 1.375, 0.800, 2.6, 2.7],
-    [1.000, 0.800, 2.290, 1.395, 0.740, 2.7, 2.9],
-    [1.300, 0.830, 2.375, 1.415, 0.680, 2.9, 3.1],
+/// flat (the cabin is 1.40 m wide inside [Vp]). The nose (the first 0.75 m):
+/// the cap stands out under the windscreen as a blunt beak, the glass rising
+/// from it at some 40°, measured on [P1] and [P4] (`details`; about +-4 cm).
+pub const POD: [Key; 35] = [
+    [0.000, 0.060, 1.385, 1.340, 1.290, 2.0, 2.0], // the nose cap's blunt tip
+    [0.010, 0.105, 1.420, 1.337, 1.255, 2.0, 2.0],
+    [0.025, 0.150, 1.450, 1.335, 1.225, 2.0, 2.0],
+    [0.050, 0.200, 1.482, 1.333, 1.190, 2.0, 2.0],
+    [0.100, 0.268, 1.528, 1.333, 1.150, 2.1, 2.0],
+    [0.160, 0.340, 1.575, 1.334, 1.108, 2.2, 2.1],
+    [0.230, 0.430, 1.630, 1.337, 1.066, 2.2, 2.2],
+    [0.320, 0.540, 1.722, 1.342, 1.016, 2.3, 2.3],
+    [0.500, 0.672, 1.905, 1.355, 0.920, 2.4, 2.5],
+    [0.750, 0.755, 2.105, 1.375, 0.800, 2.5, 2.7],
+    [1.000, 0.800, 2.250, 1.395, 0.740, 2.7, 2.9],
+    [1.300, 0.830, 2.362, 1.415, 0.680, 2.9, 3.1],
     [1.500, 0.842, 2.395, 1.425, 0.650, 3.0, 3.2],
     [1.800, 0.852, 2.360, 1.435, 0.605, 3.1, 3.3],
     [2.200, 0.860, 2.345, 1.445, 0.565, 3.2, 3.4],
@@ -206,11 +210,19 @@ fn body_pt(k: &[Key], d: f32, th: f32) -> Vec3 {
 
 // ---------------------------------------------------------------- openings
 
-/// The front edge of the pilots' doors: the windscreen's pillar, sloping
-/// back from the chin to the roof ([R]: 0.52 m aft of the nose at the
-/// door's sill 0.94 m up, 1.645 m aft at the roof).
+/// The front edge of the pilots' doors above the belt: the windscreen's
+/// pillar, sloping back to the roof (1.03 m aft of the nose at the belt, 1.64
+/// at the roof: measured on [P1] and [P5], `details`, about +-4 cm).
 pub fn pillar(h: f32) -> f32 {
-    0.52 + (h - 0.94) * 0.827
+    1.03 + (h - 1.42) * 0.69
+}
+/// The pilots' door's front edge: the pillar's, and upright under the belt.
+pub fn door_front(h: f32) -> f32 {
+    pillar(h).max(0.97)
+}
+/// The pilots' door's sill, rising forward along the lower body.
+pub fn door_sill(d: f32) -> f32 {
+    1.10 - 0.17 * (d - 1.00)
 }
 /// Signed distance to a rounded rectangle whose straight edges run lo..hi.
 pub fn sd_rect(p: Vec2, lo: Vec2, hi: Vec2) -> f32 {
@@ -242,25 +254,28 @@ pub fn sd_poly(p: Vec2, v: &[Vec2]) -> f32 {
 }
 
 /// The windscreen's top edge (d at the centreline, how far it comes forward per square metre out).
-pub const SCREEN_TOP: [f32; 2] = [1.45, 0.35];
+pub const SCREEN_TOP: [f32; 2] = [1.45, 0.15];
 /// The frame between the windscreen and the chin windows: its height at the nose and its rise aft.
-pub const CHIN_FRAME: [f32; 2] = [1.30, 0.04];
-/// The pilots' door windows (d, h), forward edges parallel to the pillar.
-pub const DOOR_UPPER: [[f32; 2]; 4] = [[0.97, 1.38], [1.86, 1.34], [1.86, 2.10], [1.58, 2.12]];
-pub const DOOR_LOWER: [[f32; 2]; 4] = [[0.70, 1.00], [1.84, 1.00], [1.84, 1.26], [0.92, 1.27]];
+pub const CHIN_FRAME: [f32; 2] = [1.355, 0.0];
+// The windows' places are measured on [P1] and [P5] (`details`), along the
+// fuselage between the nose and the boom's splice, up between the belt's
+// lower edge and the doors' sills; about +-4 cm.
+/// The pilots' door windows (d, h), forward edges along the pillar.
+pub const DOOR_UPPER: [[f32; 2]; 5] = [[1.15, 1.44], [1.88, 1.44], [1.88, 2.05], [1.66, 2.09], [1.36, 1.75]];
+/// The chin windows, either side of the nose under the windscreen.
+pub const CHIN_WIN: [[f32; 2]; 5] = [[0.29, 1.21], [0.90, 1.27], [0.84, 1.10], [0.70, 0.985], [0.50, 0.975]];
 /// The rounded windows: d0, h0, d1, h1 of their straight edges, corner radius:
 /// the sliding doors' and the cabin's aft one each side.
-pub const SLIDE_WIN: [f32; 5] = [2.08, 1.18, 2.80, 1.98, 0.06];
-/// (the aft one 0.64 m long: measured on a photograph, `details` [P1])
-pub const AFT_WIN: [f32; 5] = [3.31, 1.55, 3.85, 1.95, 0.05];
+pub const SLIDE_WIN: [f32; 5] = [2.07, 1.45, 2.93, 1.95, 0.05];
+pub const AFT_WIN: [f32; 5] = [3.35, 1.46, 3.96, 1.83, 0.05];
 /// The trapezoid window ahead of the clamshells (its aft edge leaning).
-pub const TRAP_WIN: [[f32; 2]; 4] = [[4.20, 1.53], [4.42, 1.53], [4.57, 1.90], [4.20, 1.92]];
-/// The small oval window over the clamshell's hinge: centre, half axes.
-pub const OVAL_WIN: [f32; 4] = [4.73, 1.90, 0.075, 0.045];
-/// The clamshell doors' windows, a slanted parallelogram along the aft contour.
-pub const CLAM_WIN: [[f32; 2]; 4] = [[5.44, 1.24], [5.67, 1.23], [5.96, 1.70], [5.76, 1.71]];
+pub const TRAP_WIN: [[f32; 2]; 4] = [[4.27, 1.46], [4.47, 1.46], [4.62, 1.83], [4.27, 1.86]];
+/// The clamshell doors' windows, slanted along the aft contour.
+pub const CLAM_WIN: [[f32; 2]; 4] = [[5.28, 1.24], [5.66, 1.23], [5.95, 1.70], [5.55, 1.71]];
+/// The black window belt's lower edge (the rest of its outline is the shader's, `belt_h145`).
+pub const BELT_H: f32 = 1.36;
 
-fn v2(a: [[f32; 2]; 4]) -> [Vec2; 4] {
+fn v2<const N: usize>(a: [[f32; 2]; N]) -> [Vec2; N] {
     a.map(|p| Vec2::new(p[0], p[1]))
 }
 
@@ -271,25 +286,23 @@ pub fn window(p: Vec3) -> f32 {
     let h = p.y + 1.55;
     let ax = p.x.abs();
     let q = Vec2::new(d, h);
-    // The windscreen and the chin windows: everything ahead of the pillars
-    // above the lower nose, less the frames: the centre post, the frame
-    // between the windscreen and the chin windows, the nose's tip.
+    // The windscreen: everything ahead of the pillars over the belt's frame,
+    // less the nose cap and the centre post, which broadens down to the cap.
     let fwd = d - (pillar(h) - 0.05);
     let top = d - (SCREEN_TOP[0] - SCREEN_TOP[1] * p.x * p.x);
-    let mut w = fwd.max(top);
-    let post = 0.028 - ax;
-    let frame = 0.03 - (h - (CHIN_FRAME[0] + CHIN_FRAME[1] * d)).abs();
-    let chin_bottom = (1.30 - 0.6 * d).max(1.02) - h;
-    let tip = 0.06 - d;
-    w = w.max(post).max(frame).max(chin_bottom).max(tip);
+    let post = 0.042 + 0.10 * ((0.80 - d) / 0.55).clamp(0.0, 1.0).powi(2) - ax;
+    let frame = CHIN_FRAME[0] + 0.055 - h;
+    // (its upper corner rounded)
+    let r = (0.25 - (fwd - top).abs()).max(0.0);
+    let mut w = (fwd.max(top) + r * r).max(post).max(frame).max(0.27 - d);
+    if ax > 0.17 {
+        w = w.min(sd_poly(q, &v2(CHIN_WIN)) - 0.03);
+    }
     if ax > 0.40 {
         w = w.min(sd_poly(q, &v2(DOOR_UPPER)) - 0.04);
-        w = w.min(sd_poly(q, &v2(DOOR_LOWER)) - 0.03);
         w = w.min(sd_rect(q, Vec2::new(SLIDE_WIN[0], SLIDE_WIN[1]), Vec2::new(SLIDE_WIN[2], SLIDE_WIN[3])) - SLIDE_WIN[4]);
         w = w.min(sd_rect(q, Vec2::new(AFT_WIN[0], AFT_WIN[1]), Vec2::new(AFT_WIN[2], AFT_WIN[3])) - AFT_WIN[4]);
         w = w.min(sd_poly(q, &v2(TRAP_WIN)) - 0.035);
-        let o = (q - Vec2::new(OVAL_WIN[0], OVAL_WIN[1])) / Vec2::new(OVAL_WIN[2], OVAL_WIN[3]);
-        w = w.min((o.length() - 1.0) * OVAL_WIN[3]);
     }
     if ax > 0.10 {
         w = w.min(sd_poly(q, &v2(CLAM_WIN)) - 0.035);
@@ -307,10 +320,10 @@ pub enum Door {
     Clam,
 }
 /// The doors' outlines (d, h): the pilots' between the pillar and the
-/// sliding door; the sliding doors 1.97 to 3.02 m aft; the clamshells, the
+/// sliding door; the sliding doors 1.97 to 3.07 m aft; the clamshells, the
 /// whole aft end of the pod under 1.78 m behind their slanted front edges.
-pub const PILOT_DOOR: [f32; 4] = [0.94, 2.30, 1.955, 0.0];
-pub const SLIDE_DOOR: [f32; 4] = [1.965, 3.02, 0.88, 2.30];
+pub const PILOT_DOOR: [f32; 3] = [0.90, 2.17, 1.955];
+pub const SLIDE_DOOR: [f32; 4] = [1.965, 3.07, 0.88, 2.125];
 pub const CLAM_TOP: f32 = 1.78;
 /// The clamshells' front edge: upright under `CLAM_KNEE`, then leaning aft along the hinges.
 pub const CLAM_FRONT: [f32; 2] = [4.58, 4.98];
@@ -323,7 +336,7 @@ pub fn door_at(p: Vec3) -> Door {
     let d = p.z + 3.50;
     let h = p.y + 1.55;
     let ax = p.x.abs();
-    if ax > 0.45 && h > PILOT_DOOR[0] && h < PILOT_DOOR[1] && d < PILOT_DOOR[2] && d > pillar(h) {
+    if ax > 0.45 && h > door_sill(d) && h < PILOT_DOOR[1] && d < PILOT_DOOR[2] && d > door_front(h) {
         return Door::Pilot;
     }
     if ax > 0.45 && d > SLIDE_DOOR[0] && d < SLIDE_DOOR[1] && h > SLIDE_DOOR[2] && h < SLIDE_DOOR[3] {
@@ -348,13 +361,16 @@ const SOOT: Mat = mt(mat::EXHAUST, 0.030, 0.026, 0.023);
 /// The exhaust pipes: stainless steel browned by the heat.
 const PIPE: Mat = mt(mat::STEEL, 0.30, 0.245, 0.195);
 const SATIN_GREY: Mat = mt(mat::SATIN, 0.10, 0.10, 0.105);
+const SATIN_BLACK: Mat = mt(mat::SATIN, 0.018, 0.018, 0.020);
+/// The Fenestron's stators and the ring round its hub: bare metal, dulled.
+const VANE: Mat = mt(mat::STEEL, 0.34, 0.34, 0.35);
 const SKID_PAINT: Mat = mt(mat::SATIN, 0.035, 0.035, 0.037);
 const STEP_TREAD: Mat = mt(mat::BLACK, 0.02, 0.02, 0.022).pat(pat::TREAD);
 
 // ---------------------------------------------------------------- the pod
 
 /// Stations from `d0` to `d1`, closer where the shape turns quickly.
-fn stations(d0: f32, d1: f32, fine: &dyn Fn(f32) -> f32) -> Vec<f32> {
+pub(crate) fn stations(d0: f32, d1: f32, fine: &dyn Fn(f32) -> f32) -> Vec<f32> {
     let mut v = vec![d0];
     let mut d = d0;
     while d < d1 - 1e-4 {
@@ -388,7 +404,7 @@ fn half_rows(k: &[Key], ds: &[f32], nt: usize) -> Vec<Vec<SP>> {
 }
 
 /// Triangles of `m` sorted into `n` meshes by `which` of their middles.
-fn sort_tris(m: &Mesh, n: usize, which: impl Fn(Vec3) -> usize) -> Vec<Mesh> {
+pub(crate) fn sort_tris(m: &Mesh, n: usize, which: impl Fn(Vec3) -> usize) -> Vec<Mesh> {
     let mut out = vec![Mesh::default(); n];
     let mut remap = vec![vec![u32::MAX; m.v.len()]; n];
     for t in m.i.chunks(3) {
@@ -410,7 +426,7 @@ fn sort_tris(m: &Mesh, n: usize, which: impl Fn(Vec3) -> usize) -> Vec<Mesh> {
 }
 
 /// The left half from the right: mirrored, its surface coordinate negative.
-fn mirrored(m: &Mesh) -> Mesh {
+pub(crate) fn mirrored(m: &Mesh) -> Mesh {
     let mut l = m.mirror_x();
     for v in &mut l.v {
         v.uv[1] = -v.uv[1];
@@ -420,7 +436,7 @@ fn mirrored(m: &Mesh) -> Mesh {
 
 /// The pod's skin, its doors and its glass.
 fn pod(b: &mut Builder) {
-    let ds = stations(0.0, 6.175, &|d| if d < 0.12 { 0.01 } else if d < 1.6 { 0.025 } else if d > 5.9 { 0.012 } else { 0.03 });
+    let ds = stations(0.0, 6.175, &|d| if d < 0.05 { 0.005 } else if d < 0.36 { 0.010 } else if d < 1.6 { 0.025 } else if d > 5.9 { 0.012 } else { 0.03 });
     let rows = half_rows(&POD, &ds, 84);
     let mut right = Mesh::default();
     right.grid(&SKIN_FUSE, &rows, false, false);
@@ -454,7 +470,7 @@ fn pod(b: &mut Builder) {
 
     // ---- the doors (all opened together by the canopy key: Input::Canopy)
     // The pilots' doors: hinged on the pillar, swinging out 65°.
-    let (pa, pb) = (pod_at(pillar(0.94), 0.94, 1.0).0, pod_at(pillar(2.25), 2.25, 1.0).0);
+    let (pa, pb) = (pod_at(door_front(1.12), 1.12, 1.0).0, pod_at(door_front(2.15), 2.15, 1.0).0);
     let axis = (pb - pa).normalize();
     let door = parts[1].clone();
     let (l, r) = b.pair(["left pilot door", "right pilot door"], [G_FUSE, G_FUSE], door, |_| Anim::hinge(Drive::new(Input::Canopy, 1.13).smooth(0.0, 0.8)), (pa + pb) * 0.5 - Vec3::X * 0.01, axis, [None, None]);
@@ -504,16 +520,13 @@ fn door_glass(b: &mut Builder, right: &Mesh, parent: [usize; 2], names: [&'stati
     }
 }
 
-/// Fasteners that stand proud of the skin: the screws round the nose's
-/// access panel and the door handles (the seams themselves are drawn by the shader).
+/// Fasteners that stand proud of the skin: the screws that hold the nose
+/// cap at its joint (the joint itself is drawn by the shader).
 fn seams_and_fasteners(m: &mut Mesh) {
     for sx in [-1.0f32, 1.0] {
-        // the avionics bay's access panel in the nose, under the chin windows
-        for k in 0..7 {
-            let d = 0.22 + k as f32 * 0.06;
-            let h = 0.98 + (0.45 - d).max(0.0) * 0.5 - 0.04;
-            let (p, n) = pod_at(d, h, sx);
-            m.screw(&SCREW_PAINT, p + n * 0.0004, n, 0.0045, d * 31.0 + sx);
+        for k in 0..6 {
+            let (p, n) = pod_th(0.222, 0.35 + k as f32 * 0.46, sx);
+            m.screw(&SCREW_BLACK, p + n * 0.0004, n, 0.0045, k as f32 * 3.1 + sx);
         }
     }
 }
@@ -630,7 +643,8 @@ fn intakes_exhausts(m: &mut Mesh) {
         // (the small opening in the fairing ahead of the gearbox, [P2] and [P3] in `details`)
         louvred(m, sx, [2.36, 2.54, 2.50, 2.60], 0.030);
         // The exhaust: a round steel pipe out of a fairing in the cowling's
-        // flank, aimed out, up and aft, its rolled lip standing 0.30 m clear. (The skin leans
+        // flank, aimed out, up and aft, 0.33 m across (against the boom on [P4]'s
+        // photograph, `details`), its rolled lip standing 0.27 m clear. (The skin leans
         // some 50° to the pipe, so it crosses the pipe up to 0.17 m out: the dark
         // end of the bore stands just past that.)
         let (c, _) = deck_at(5.27, 2.50, sx);
@@ -642,7 +656,7 @@ fn intakes_exhausts(m: &mut Mesh) {
             side * (a.cos() * r) + upp * (a.sin() * r)
         };
         let base = c - dir * 0.16;
-        let tip = c + dir * 0.30;
+        let tip = c + dir * 0.27;
         let segs = 40;
         let len = (tip - base).length();
         let mut body = |mt_: &Mat, prof: &[(f32, f32)], inner: bool| {
@@ -653,15 +667,15 @@ fn intakes_exhausts(m: &mut Mesh) {
             m.grid(mt_, &rows, true, inner);
         };
         // the fairing it comes out of (painted), then the pipe, heat-browned, and its sooty bore
-        body(&SKIN_COWL, &[(0.0, 0.250), (0.35, 0.225), (0.58, 0.192), (0.61, 0.180), (0.60, 0.150)], false);
-        body(&PIPE, &[(0.30, 0.150), (0.80, 0.148), (0.955, 0.150), (0.975, 0.156), (0.992, 0.156), (1.0, 0.150)], false);
-        body(&SOOT, &[(1.0, 0.150), (0.97, 0.143), (0.78, 0.138)], true);
-        let o = base.lerp(tip, 0.78);
-        let back: Vec<Vec3> = (0..segs).map(|k| o + ring(0.138, k, segs)).collect();
+        body(&SKIN_COWL, &[(0.0, 0.275), (0.35, 0.246), (0.56, 0.212), (0.60, 0.200), (0.605, 0.192), (0.59, 0.165)], false);
+        body(&PIPE, &[(0.30, 0.166), (0.80, 0.164), (0.950, 0.166), (0.970, 0.172), (0.992, 0.172), (1.0, 0.166)], false);
+        body(&SOOT, &[(1.0, 0.166), (0.97, 0.160), (0.80, 0.153)], true);
+        let o = base.lerp(tip, 0.80);
+        let back: Vec<Vec3> = (0..segs).map(|k| o + ring(0.153, k, segs)).collect();
         m.fan(&mt(mat::BLACK, 0.006, 0.006, 0.006), o, &back, dir);
         // the clamp round the pipe
-        let o = base.lerp(tip, 0.72);
-        m.lathe(&mt(mat::STEEL, 0.40, 0.40, 0.41), o, dir, &[[0.149, -0.011], [0.154, -0.011], [0.154, 0.011], [0.149, 0.011]], segs, false);
+        let o = base.lerp(tip, 0.68);
+        m.lathe(&mt(mat::STEEL, 0.46, 0.42, 0.36), o, dir, &[[0.164, -0.024], [0.177, -0.022], [0.177, -0.008], [0.172, -0.005], [0.172, 0.005], [0.177, 0.008], [0.177, 0.022], [0.164, 0.024]], segs, false);
     }
 }
 
@@ -684,14 +698,26 @@ fn door_fittings(m: &mut Mesh, which: Door) {
     };
     match which {
         Door::Pilot => {
-            handle(1.80, 1.303, 0.13);
-            details::window_screws(m, &v2(DOOR_UPPER), 0.04, 0.13);
-            details::window_screws(m, &v2(DOOR_LOWER), 0.03, 0.13);
+            handle(1.850, BELT_H, 0.11);
+            // The window's two crossbars, the frame of the small sliding pane
+            // between them, and that pane's upright ([P1], [P5]).
+            let on = |d: f32, h: f32| { let (p, n) = pod_at(d, h, 1.0); p + n * 0.004 };
+            let front = |h: f32| if h < 1.75 { 1.11 + (h - 1.44) * 0.70 } else { 1.325 + (h - 1.75) * 0.90 };
+            for h in [1.655f32, 1.86] {
+                let (a, b) = (front(h), 1.92);
+                let pts: Vec<Vec3> = (0..=14).map(|i| on(a + (b - a) * i as f32 / 14.0, h)).collect();
+                m.tube(&SATIN_BLACK, &pts, &|_| 0.0085, 8, true);
+            }
+            m.tube(&SATIN_BLACK, &[on(1.62, 1.655), on(1.62, 1.76), on(1.62, 1.86)], &|_| 0.0065, 8, true);
         }
         Door::Slide => {
-            handle(2.16, 1.06, 0.15);
-            let [d0, h0, d1, h1, r] = SLIDE_WIN;
-            details::window_screws(m, &[Vec2::new(d0, h0), Vec2::new(d1, h0), Vec2::new(d1, h1), Vec2::new(d0, h1)], r, 0.15);
+            handle(2.960, BELT_H, 0.11);
+            // the window's emergency release over it: a red pull and its placard ([P1])
+            let (p, n) = pod_at(2.47, 2.062, 1.0);
+            let q = details::seat(n);
+            m.rbox(&mt(mat::SATIN, 0.45, 0.02, 0.015), p + n * 0.006, Vec3::new(0.014, 0.006, 0.040), 0.005, q);
+            let (p, n) = pod_at(2.59, 2.062, 1.0);
+            m.rbox(&mt(mat::SATIN, 0.70, 0.68, 0.62), p + n * 0.0008, Vec3::new(0.011, 0.0010, 0.060), 0.0008, details::seat(n));
         }
         Door::Clam => details::clamshell(m),
         Door::None => {
@@ -700,24 +726,27 @@ fn door_fittings(m: &mut Mesh, which: Door) {
             details::window_screws(m, &[Vec2::new(d0, h0), Vec2::new(d1, h0), Vec2::new(d1, h1), Vec2::new(d0, h1)], r, 0.13);
             details::window_screws(m, &v2(TRAP_WIN), 0.035, 0.13);
             // the pilots' doors' two hinges on the pillar
-            for h in [1.12f32, 1.86] {
-                let (p, n) = pod_at(pillar(h) - 0.018, h, 1.0);
-                let ax = (pod_at(pillar(h + 0.05), h + 0.05, 1.0).0 - pod_at(pillar(h - 0.05), h - 0.05, 1.0).0).normalize();
+            for h in [1.24f32, 1.86] {
+                let (p, n) = pod_at(door_front(h) - 0.018, h, 1.0);
+                let ax = (pod_at(door_front(h + 0.05), h + 0.05, 1.0).0 - pod_at(door_front(h - 0.05), h - 0.05, 1.0).0).normalize();
                 m.tube(&SKIN, &[p + n * 0.006 - ax * 0.045, p + n * 0.010, p + n * 0.006 + ax * 0.045], &|_| 0.012, 10, true);
                 m.tube(&steel, &[p + n * 0.010 - ax * 0.052, p + n * 0.010 + ax * 0.052], &|_| 0.005, 8, true);
             }
-            // the sliding door's rails aft of its frame: a channel, the track in it
-            for (h, d0, d1) in [(1.385f32, 3.05f32, 4.12f32), (2.17, 3.05, 4.02)] {
+            // the sliding door's rails aft of its frame: a channel, the track in
+            // it; the lower one under the belt, the upper along the belt's top edge
+            for (h0, h1, d0, d1) in [(1.300f32, 1.245f32, 3.09f32, 4.36f32), (2.125, 2.075, 3.09, 4.15)] {
+                let line = |d: f32| h0 + (h1 - h0) * (d - d0) / (d1 - d0);
                 for (w, out, mt_) in [(0.021f32, 0.0016f32, GRILLE), (0.008, 0.0045, steel)] {
                     m.patch(&mt_, 24, 2, true, |u, v| {
-                        let (p, n) = pod_at(d0 + (d1 - d0) * u, h + (v - 0.5) * 2.0 * w, 1.0);
+                        let d = d0 + (d1 - d0) * u;
+                        let (p, n) = pod_at(d, line(d) + (v - 0.5) * 2.0 * w, 1.0);
                         (p + n * out, [u, v], 0.0)
                     });
                 }
                 for k in 0..9 {
                     let d = d0 + (d1 - d0) * (k as f32 + 0.5) / 9.0;
                     for s in [-1.0f32, 1.0] {
-                        let (p, n) = pod_at(d, h + s * 0.030, 1.0);
+                        let (p, n) = pod_at(d, line(d) + s * 0.030, 1.0);
                         m.screw(&SCREW_PAINT, p + n * 0.0006, n, 0.0045, d * 13.0 + s);
                     }
                 }
@@ -737,7 +766,8 @@ fn door_fittings(m: &mut Mesh, which: Door) {
     }
 }
 
-/// The windscreens' wipers, parked up the centre post (est. from photographs).
+/// The windscreens' wipers, parked up the centre post from their spindles
+/// on the nose cap ([P5]).
 fn wipers(m: &mut Mesh) {
     for sx in [-1.0f32, 1.0] {
         let p = |d: f32, x: f32| -> (Vec3, Vec3) {
@@ -751,15 +781,36 @@ fn wipers(m: &mut Mesh) {
             let h = sec_pt(&s, a).y;
             on_body(&POD, d, h, sx)
         };
-        // (the spindle at the glass's foot, beside the nose's frame)
-        let (a, an) = p(0.085, 0.20);
-        let (b, bn) = p(0.40, 0.14);
-        let (c, cn) = p(0.74, 0.085);
-        let (e, en) = p(0.17, 0.085);
-        let (f, fng) = p(0.44, 0.085);
-        m.lathe(&SATIN_GREY, a, an, &[[0.0, 0.034], [0.014, 0.034], [0.020, 0.026], [0.022, 0.0]], 14, true);
-        m.tube(&SATIN_GREY, &[a + an * 0.026, b + bn * 0.030, f + fng * 0.018], &|t| 0.007 - 0.003 * t, 8, true);
-        m.tube(&RUBBER, &[e + en * 0.008, f + fng * 0.010, c + cn * 0.008], &|_| 0.0055, 8, true);
+        let on = |d: f32, x: f32, out: f32| { let (q, n) = p(d, x); q + n * out };
+        let (a, an) = p(0.255, 0.115);
+        m.lathe(&SATIN_BLACK, a, an, &[[0.0, 0.040], [0.016, 0.040], [0.022, 0.030], [0.026, 0.0]], 16, true);
+        // the arm, sprung over the glass, and the thinner one that keeps the blade upright
+        let bow = |a: [f32; 3], z: [f32; 3], out: f32| -> Vec<Vec3> {
+            // (a smooth curve in space, not the skin's every change of slope)
+            let c = on((a[0] + z[0]) * 0.5, (a[1] + z[1]) * 0.5, (a[2] + z[2]) * 0.5 + out);
+            let (a, z) = (on(a[0], a[1], a[2]), on(z[0], z[1], z[2]));
+            let c = c * 2.0 - (a + z) * 0.5;
+            (0..=14).map(|k| {
+                let t = k as f32 / 14.0;
+                a.lerp(c, t).lerp(c.lerp(z, t), t)
+            }).collect()
+        };
+        m.tube(&SATIN_BLACK, &bow([0.255, 0.115, 0.034], [0.86, 0.103, 0.022], 0.022), &|t| 0.0085 - 0.0035 * t, 8, true);
+        m.tube(&SATIN_BLACK, &bow([0.285, 0.150, 0.018], [0.80, 0.112, 0.026], 0.016), &|_| 0.0038, 6, true);
+        // the blade on its yoke: along the glass, its small changes of slope smoothed out,
+        // and far enough off it that the glass's flat triangles do not cut through it
+        let run = |out: f32| -> Vec<Vec3> {
+            let mut v: Vec<Vec3> = (0..=24).map(|k| on(0.50 + 0.72 * k as f32 / 24.0, 0.108 - 0.012 * k as f32 / 24.0, out)).collect();
+            for _ in 0..40 {
+                let w = v.clone();
+                for k in 1..v.len() - 1 {
+                    v[k] = (w[k - 1] + w[k] * 2.0 + w[k + 1]) * 0.25;
+                }
+            }
+            v
+        };
+        m.tube(&SATIN_BLACK, &run(0.021), &|_| 0.0050, 6, true);
+        m.tube(&RUBBER, &run(0.012), &|_| 0.0060, 6, true);
     }
 }
 
@@ -843,11 +894,29 @@ fn tail_t(d: f32, h: f32) -> f32 {
     shroud.max(fin)
 }
 
+/// The half thickness at (d, h), which lies `s` inside the outline's point
+/// `rim` (d, h): `tail_t` brought in to the edge, which is rounded along the
+/// front and underneath, thin along the fin's trailing edge, and a broad flat
+/// face behind the shroud, where the white light is ([P2]'s crop).
+fn tail_half(d: f32, h: f32, rim: Vec2, s: f32) -> f32 {
+    let step = |a: f32, b: f32, x: f32| { let t = ((x - a) / (b - a)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
+    let t = tail_t(d, h);
+    let round = t * (1.0 - (1.0 - (s / 0.11).clamp(0.0, 1.0)).powi(2)).max(0.0).sqrt();
+    let thin = t.min(0.007 + 0.27 * s);
+    let flat = t.min(0.105 + 0.55 * s);
+    let aft = step(11.12, 11.30, rim.x);
+    // (the fin's trailing edge runs straight into the shroud's flat back)
+    let behind = flat + (thin - flat) * step(2.78, 3.00, rim.y);
+    round + (behind - round) * aft * step(1.52, 1.68, rim.y)
+}
+
 /// The shroud's or the fin's side at (d, h), and its outward normal (as `shroud` builds it).
 pub fn shroud_at(d: f32, h: f32, sx: f32) -> (Vec3, Vec3) {
     let x = |d: f32, h: f32| {
-        let q = Vec2::new(d - FAN_DH[0], h - FAN_DH[1]);
-        tail_t(d, h).min((outline_r(q.y.atan2(q.x)) - q.length()) * 0.9 + 0.006).max(0.0)
+        let c = Vec2::new(FAN_DH[0], FAN_DH[1]);
+        let q = Vec2::new(d, h) - c;
+        let ro = outline_r(q.y.atan2(q.x));
+        tail_half(d, h, c + q.normalize_or_zero() * ro, (ro - q.length()).max(0.0))
     };
     let e = 0.004;
     let n = Vec3::new(1.0, -(x(d, h + e) - x(d, h - e)) / (2.0 * e), -(x(d + e, h) - x(d - e, h)) / (2.0 * e)).normalize();
@@ -859,7 +928,7 @@ pub fn shroud_at(d: f32, h: f32, sx: f32) -> (Vec3, Vec3) {
 /// duct's wall with its lips).
 fn shroud(b: &mut Builder) {
     let c = Vec2::new(FAN_DH[0], FAN_DH[1]);
-    let na = 220;
+    let na = 288;
     let mut rows: Vec<Vec<SP>> = Vec::new();
     for i in 0..=na {
         let a = i as f32 / na as f32 * TAU;
@@ -879,17 +948,20 @@ fn shroud(b: &mut Builder) {
             let t = k as f32 / 5.0 * FRAC_PI_2;
             row.push((pt(DUCT_R + lip * 1.6 * (1.0 - t.cos()), tw - lip + lip * t.sin()), [a, tw - lip + t * lip], 0.0));
         }
-        let nf = 12;
+        // (closer together toward the rim, where it turns)
+        let nf = 18;
         let r0 = DUCT_R + lip * 1.6;
-        let face = |r: f32| -> f32 { let q = c + dir * r; tail_t(q.x, q.y).min((ro - r) * 0.9 + 0.006).max(0.0) };
+        let rk = |k: usize| { let t = 1.0 - k as f32 / nf as f32; r0 + (ro - r0) * (1.0 - t * t) };
+        let face = |r: f32| -> f32 { let q = c + dir * r; tail_half(q.x, q.y, c + dir * ro, ro - r) };
         for k in 1..nf {
-            let r = r0 + (ro - r0) * k as f32 / nf as f32;
-            row.push((pt(r, face(r)), [a, 1.0 + r], 0.0));
+            row.push((pt(rk(k), face(rk(k))), [a, 1.0 + rk(k)], 0.0));
         }
-        row.push((pt(ro, 0.0), [a, 1.0 + ro], 0.0));
+        let edge = face(ro).max(0.004);
+        for x in [0.97f32, 0.80, 0.0, -0.80, -0.97] {
+            row.push((pt(ro, edge * x), [a, (1.0 + ro) * if x < 0.0 { -1.0 } else { 1.0 }], 0.0));
+        }
         for k in (1..nf).rev() {
-            let r = r0 + (ro - r0) * k as f32 / nf as f32;
-            row.push((pt(r, -face(r)), [a, -1.0 - r], 0.0));
+            row.push((pt(rk(k), -face(rk(k))), [a, -1.0 - rk(k)], 0.0));
         }
         // the outlet's lip (left), back to the duct's wall
         for k in (0..=5).rev() {
@@ -927,10 +999,8 @@ fn stators(b: &mut Builder) {
         let a = k as f32 / 8.0 * TAU;
         m.screw(&SCREW_PAINT, Vec3::new(-0.101, fan.y + a.cos() * 0.170, fan.z + a.sin() * 0.170), Vec3::new(0.0, a.cos(), a.sin()), 0.006, a);
     }
-    // The fan gearbox's fairing: a cone pointing out of the outlet, and its
-    // short drum on the inlet side round the fan's hub.
+    // The fan gearbox's fairing: a cone pointing out of the outlet.
     m.lathe(&SKIN_TAIL, Vec3::new(-0.05, fan.y, fan.z), Vec3::NEG_X, &[[0.17, 0.0], [0.17, 0.05], [0.15, 0.09], [0.10, 0.12], [0.0, 0.13]], 24, true);
-    m.lathe(&SATIN_GREY, Vec3::new(0.05, fan.y, fan.z), Vec3::X, &[[0.0, 0.0], [0.10, 0.0], [0.11, 0.03], [0.11, 0.05]], 24, true);
     // Ten vanes from it out to the duct's wall, set at a stagger to take the
     // swirl out of the fan's wake (est. 25°), and leaning round against the
     // fan's turning (est. 12°), as photographs show them.
@@ -943,7 +1013,7 @@ fn stators(b: &mut Builder) {
         let rot = Quat::from_rotation_x(mid) * Quat::from_rotation_z(0.0) * Quat::from_rotation_y(0.44) * Quat::from_rotation_x(0.0);
         // (radial along local y, chord along local x, thickness along local z)
         let len = (r1 - r0) * 0.5 / (lean * 0.5).cos();
-        m.rbox(&SATIN_GREY, c, Vec3::new(0.048, len, 0.007), 0.005, rot);
+        m.rbox(&VANE, c, Vec3::new(0.048, len, 0.007), 0.005, rot);
     }
     let k = b.fixed("fenestron stators", G_TAIL, m);
     b.role(k, Role::TailRotor);
@@ -1065,16 +1135,34 @@ pub const TOE_SWEEP: f32 = FRAC_PI_2 * 0.9;
 /// up; est.): the outer half bends about here, as the tubes do under load.
 pub const ROOT_X: f32 = 0.55;
 pub const ROOT_H: f32 = 0.553;
-/// The cross tube's height over the ground at `x` across: upright at the
-/// skids, flat across the belly.
+/// The cross tube's height over the ground at `x` across: flat across the
+/// belly, then a bend and a straight leg splayed some 26° out to the skid
+/// ([P5], [P6] in `details`).
 pub fn cross_h(x: f32) -> f32 {
-    let ax = (x.abs() / SKID_X).min(1.0);
-    SKID_R + (0.56 - SKID_R) * (1.0 - ax.powi(6)).max(0.0).powf(0.5)
+    let (flat, leg) = (0.56f32, SKID_R + (SKID_X - x.abs()).max(0.0) * 2.05);
+    let k = 0.22;
+    let e = (k - (flat - leg).abs()).max(0.0) / k;
+    flat.min(leg) - e * e * k * 0.25
+}
+/// The long step's tube along each side, on the cross tubes' legs: its
+/// place across, its height, radius and ends ([P1], [P5]: about 8 cm thick).
+pub const STEP_X: f32 = 1.005;
+pub const STEP_H: f32 = 0.495;
+pub const STEP_R: f32 = 0.038;
+pub const STEP_D: [f32; 2] = [1.50, 4.16];
+/// The toe as drawn: `k` (0..1) round its bend (0.25 m radius through 45°)
+/// from the skid's flat run, and `s` m on up the straight past it.
+fn toe_bend(sx: f32, k: f32) -> Vec3 {
+    let a = k * FRAC_PI_2 * 0.5;
+    at(sx * SKID_X, SKID_D[0] - a.sin() * 0.25, SKID_R + (1.0 - a.cos()) * 0.25)
+}
+pub fn toe(sx: f32, s: f32) -> Vec3 {
+    toe_bend(sx, 1.0) + Vec3::new(0.0, 1.0, -1.0) * (s * std::f32::consts::FRAC_1_SQRT_2)
 }
 /// One cross tube from `x0` to `x1` across, at station `d`.
 fn cross_tube(m: &mut Mesh, d: f32, x0: f32, x1: f32) {
-    let pts: Vec<Vec3> = (0..=12).map(|k| {
-        let x = x0 + (x1 - x0) * k as f32 / 12.0;
+    let pts: Vec<Vec3> = (0..=20).map(|k| {
+        let x = x0 + (x1 - x0) * k as f32 / 20.0;
         at(x, d, cross_h(x))
     }).collect();
     m.tube(&SKID_PAINT, &pts, &|_| 0.042, 14, true);
@@ -1099,7 +1187,7 @@ fn skids(b: &mut Builder) {
     for d in CROSS_D {
         cross_tube(&mut fixed, d, -ROOT_X - 0.04, ROOT_X + 0.04);
         for sx in [-1.0f32, 1.0] {
-            fixed.rbox(&SKIN, at(sx * ROOT_X, d, 0.53), Vec3::new(0.16, 0.05, 0.11), 0.04, Quat::IDENTITY);
+            fixed.rbox(&SATIN_BLACK, at(sx * ROOT_X, d, 0.545), Vec3::new(0.115, 0.050, 0.075), 0.025, Quat::IDENTITY);
         }
     }
     details::cross_mounts(&mut fixed);
@@ -1115,10 +1203,11 @@ fn skids(b: &mut Builder) {
         b.role(mount, Role::Gear(side));
         // the skid tube itself, pitched by the difference between its ends
         let mut m = Mesh::default();
-        let mut pts = Vec::new();
+        // (the toe: a bend, then straight up at 45°, [P5]; within 7 cm of the
+        // rounder one the ground contact points are on, `TOE_R` and `TOE_SWEEP`)
+        let mut pts = vec![toe(sx, 0.150), toe(sx, 0.07)];
         for k in (0..=8).rev() {
-            let a = k as f32 / 8.0 * TOE_SWEEP;
-            pts.push(at(x, SKID_D[0] - a.sin() * TOE_R, SKID_R + (1.0 - a.cos()) * TOE_R));
+            pts.push(toe_bend(sx, k as f32 / 8.0));
         }
         for k in 1..=6 {
             pts.push(at(x, SKID_D[0] + (SKID_D[1] - SKID_D[0]) * k as f32 / 6.0, SKID_R));
@@ -1128,15 +1217,11 @@ fn skids(b: &mut Builder) {
         for d in CROSS_D {
             m.tube(&SKID_PAINT, &[at(x, d - 0.07, SKID_R + 0.012), at(x, d + 0.07, SKID_R + 0.012)], &|_| 0.052, 14, true);
         }
-        // the long step, clamped on the cross tubes where they turn down, and
-        // braced from its outer edge to their knees
-        let sh = 0.50;
-        let sxs = sx * (SKID_X - 0.17);
-        m.rbox(&STEP_TREAD, at(sxs, mid, sh), Vec3::new(0.07, 0.012, 1.25), 0.006, Quat::IDENTITY);
-        for d in CROSS_D {
-            let knee = SKID_X - 0.04;
-            m.tube(&SKID_PAINT, &[at(sxs + sx * 0.055, d + 0.045, sh - 0.014), at(sx * knee, d + 0.045, cross_h(knee) + 0.02)], &|_| 0.011, 8, true);
-        }
+        // the long step: a round tube clamped on the cross tubes' legs, a
+        // non-slip strip along its top
+        let sc = 0.5 * (STEP_D[0] + STEP_D[1]);
+        m.tube(&SKID_PAINT, &[at(sx * STEP_X, STEP_D[0], STEP_H), at(sx * STEP_X, sc, STEP_H), at(sx * STEP_X, STEP_D[1], STEP_H)], &|_| STEP_R, 18, true);
+        m.rbox(&STEP_TREAD, at(sx * STEP_X, sc, STEP_H + STEP_R - 0.002), Vec3::new(0.024, 0.005, 0.5 * (STEP_D[1] - STEP_D[0]) - 0.04), 0.004, Quat::IDENTITY);
         details::skid(&mut m, sx);
         let tube = b.add(["left skid", "right skid"][side as usize], G_GEAR, m, Anim::hinge2(Drive::new(rear, 1.0 / span), Drive::new(front, -1.0 / span)), at(x, mid, SKID_R), Vec3::NEG_X, Some(mount));
         b.role(tube, Role::Gear(side));
@@ -1163,8 +1248,26 @@ fn lights_antennas(b: &mut Builder) {
     let mut belly = Mesh::default();
     belly.dome(&mt(mat::LAMP, 0.9, 0.08, 0.05).x(lamp::BEACON), at(0.0, 3.30, 0.468), Vec3::NEG_Y, 0.035, 0.045, 14, 0.0);
     // The landing light (and searchlight) under the nose, behind the chin.
-    belly.lathe(&ALU, at(0.32, 1.10, 0.64), Vec3::NEG_Y, &[[0.0, 0.0], [0.10, 0.0], [0.11, 0.06], [0.10, 0.10]], 20, false);
-    belly.disc(&mt(mat::LAMP, 0.95, 0.95, 0.9).x(lamp::LANDING), at(0.32, 1.10, 0.535), Vec3::new(0.0, -0.6, -0.8), Vec3::Z, 0.085, 20);
+    // (a shallow housing on the skin, painted, the lens in a steel ring facing ahead and down)
+    {
+        let mut th = (0.5 * PI, PI);
+        for _ in 0..24 {
+            let k = 0.5 * (th.0 + th.1);
+            if pod_th(1.10, k, 1.0).0.x > 0.32 { th.0 = k } else { th.1 = k }
+        }
+        let (c, n) = pod_th(1.10, th.0, 1.0);
+        let ax = (n + Vec3::new(0.0, -0.10, -0.45)).normalize();
+        belly.lathe(&SKIN, c - ax * 0.03, ax, &[[0.112, 0.0], [0.108, 0.050], [0.096, 0.066], [0.088, 0.068]], 28, true);
+        belly.lathe(&ALU, c - ax * 0.03, ax, &[[0.088, 0.066], [0.086, 0.073], [0.078, 0.073], [0.074, 0.060]], 28, false);
+        belly.lathe(&GRILLE, c - ax * 0.03, ax, &[[0.080, 0.058], [0.0, 0.050]], 24, false);
+        belly.disc(&mt(mat::LAMP, 0.95, 0.95, 0.9).x(lamp::LANDING), c + ax * 0.030, ax, Vec3::X, 0.075, 24);
+    }
+    // The boarding steps under the pilots' doors: a black bracket raked forward to its pad ([P5]).
+    for sx in [-1.0f32, 1.0] {
+        let (a, b, c) = (at(sx * 0.60, 1.52, 0.66), at(sx * 0.74, 1.47, 0.50), at(sx * 0.80, 1.30, 0.425));
+        belly.tube(&SATIN_BLACK, &[a, a.lerp(b, 0.6), b, b.lerp(c, 0.5), c], &|t| 0.024 - 0.008 * t, 10, true);
+        belly.rbox(&STEP_TREAD, c + Vec3::new(0.0, 0.006, -0.01), Vec3::new(0.050, 0.009, 0.045), 0.006, Quat::from_rotation_x(0.12));
+    }
     // Blade antennas under the cabin (positions est. from photographs).
     for (d, h, up) in [(2.70f32, 0.53, -1.0f32), (4.90, 0.62, -1.0)] {
         let base = at(0.0, d, h);
@@ -1175,12 +1278,12 @@ fn lights_antennas(b: &mut Builder) {
     m.dome(&mt(mat::SATIN, 0.75, 0.75, 0.73), at(0.0, 4.55, 2.95), Vec3::Y, 0.06, 0.025, 16, 0.0);
     // The wire strike protection: the upper cutter over the windscreen, the
     // lower one under the chin (typical on HEMS and police D-3s; fitted here).
-    m.tube(&SATIN_GREY, &[at(0.0, 1.42, 2.40), at(0.0, 1.18, 2.58), at(0.0, 1.10, 2.62)], &|t| 0.014 - 0.008 * t, 8, true);
-    m.slab(&SATIN_GREY, &[Vec2::new(1.42, 2.40), Vec2::new(1.62, 2.53), Vec2::new(1.62, 2.58), Vec2::new(1.13, 2.61)].map(|p| Vec2::new(bz(p.x), by(p.y))), &[], Vec3::X * 0.006, Vec3::Z, Vec3::Y, 0.012);
-    belly.slab(&SATIN_GREY, &[Vec2::new(0.42, 0.97), Vec2::new(0.80, 0.80), Vec2::new(0.86, 0.80), Vec2::new(0.36, 0.95)].map(|p| Vec2::new(bz(p.x), by(p.y))), &[], Vec3::X * 0.006, Vec3::Z, Vec3::Y, 0.012);
-    // The pitot tubes either side of the nose, over the chin windows.
+    m.tube(&SATIN_BLACK, &[at(0.0, 1.42, 2.40), at(0.0, 1.18, 2.58), at(0.0, 1.10, 2.62)], &|t| 0.014 - 0.008 * t, 8, true);
+    m.slab(&SATIN_BLACK, &[Vec2::new(1.42, 2.40), Vec2::new(1.62, 2.53), Vec2::new(1.62, 2.58), Vec2::new(1.13, 2.61)].map(|p| Vec2::new(bz(p.x), by(p.y))), &[], Vec3::X * 0.006, Vec3::Z, Vec3::Y, 0.012);
+    belly.slab(&SATIN_BLACK, &[Vec2::new(0.42, 0.97), Vec2::new(0.80, 0.80), Vec2::new(0.86, 0.80), Vec2::new(0.36, 0.95)].map(|p| Vec2::new(bz(p.x), by(p.y))), &[], Vec3::X * 0.006, Vec3::Z, Vec3::Y, 0.012);
+    // The pitot tubes either side of the nose, on the frame over the chin windows ([P5]).
     for sx in [-1.0f32, 1.0] {
-        let (p, n) = pod_at(0.62, 1.62, sx);
+        let (p, n) = pod_at(0.74, CHIN_FRAME[0], sx);
         m.tube(&mt(mat::STEEL, 0.6, 0.6, 0.62), &[p - n * 0.01, p + n * 0.06, p + n * 0.06 + Vec3::new(0.0, 0.0, -0.12)], &|_| 0.008, 8, true);
     }
     details::belly(&mut belly);

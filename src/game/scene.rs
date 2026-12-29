@@ -17,11 +17,11 @@ impl Game {
         // (The Archer's NAV LIGHT and STROB LIGHT rockers switch its own:
         // `Plane::switches`; and its landing lights have a switch too.)
         // (The H145's POS and ACOL switches likewise: the same bits.)
-        let archer = matches!(p.spec.id, 17 | 18);
+        let archer = matches!(p.spec.id, 17 | 18 | 19);
         let lit = if archer && p.switches & 2 == 0 { 0.0 } else { lit };
         let strobe = if archer && p.switches & 4 == 0 { 0.0 } else { strobe };
         g[0][1] += self.radios.alt_error_ft(self.wx.qnh) as f32;
-        if matches!(p.spec.id, 9 | 12 | 13 | 15 | 18) && p.sys.powered() {
+        if matches!(p.spec.id, 9 | 12 | 13 | 15 | 18 | 19) && p.sys.powered() {
             // The G650's (and the A350's, the A320's, the A380's and the H145's AHRS) attitude and heading come from its inertial reference
             // units, not the vacuum gyro and DG the gauges model: the aircraft's
             // own, as soon as the bus is powered (the IRS alignment is not simulated).
@@ -95,7 +95,7 @@ impl Game {
             g[2],
             g[3],
             [g[4][0], local as f32, p.gear as f32, p.flap_deg() as f32],
-            [lit + card.rem_euclid(360.0), strobe * pw, beacon as f32 * pw, if (if matches!(self.spec.id, 0 | 10 | 17 | 18) { p.landing_lights } else { p.gear_down }) && p.sys.powered() { 1.0 } else { 0.0 }],
+            [lit + card.rem_euclid(360.0), strobe * pw, beacon as f32 * pw, if (if matches!(self.spec.id, 0 | 10 | 17 | 18 | 19) { p.landing_lights } else { p.gear_down }) && p.sys.powered() { 1.0 } else { 0.0 }],
         ]
     }
 
@@ -137,8 +137,10 @@ impl Game {
         let mut beam: [(Vec3, f32); 2] = [(Vec3::ZERO, 0.0); 2];
         let mut beam_dir = Vec3::ZERO;
         let bend = self.plane.wing_bend();
+        // (the 172RG's landing lights are in its nose cap, not out on a wing)
+        let off = if self.spec.id == 0 { -1.0 } else { 0.5 };
         let mid = {
-            let xs: Vec<f32> = self.lamps.iter().filter(|l| l.id == lamp::LANDING as u32 && l.at.x.abs() > 0.5).map(|l| l.at.x).collect();
+            let xs: Vec<f32> = self.lamps.iter().filter(|l| l.id == lamp::LANDING as u32 && l.at.x.abs() > off).map(|l| l.at.x).collect();
             xs.iter().sum::<f32>() / xs.len().max(1) as f32
         };
         for l in &self.lamps {
@@ -173,7 +175,7 @@ impl Game {
                 lamp::BEACON => (160.0 * p5[2], L_RED, Vec3::ZERO, 0.0),
                 _ => (if big { 6000.0 } else { 3000.0 } * p5[3], L_WHITE, fwd, 0.86),
             };
-            if l.id == lamp::LANDING as u32 && p5[3] > 0.0 && l.at.x.abs() > 0.5 {
+            if l.id == lamp::LANDING as u32 && p5[3] > 0.0 && l.at.x.abs() > off {
                 let k = (l.at.x > mid) as usize;
                 beam[k].0 += at;
                 beam[k].1 += 1.0;
@@ -333,6 +335,11 @@ impl Game {
         if p.spec.id == 18 {
             // The H145's Helionix displays (deck145.wgsl): rows 12-21.
             aircraft::h145::cockpit::globals(p, agl, &mut data);
+        }
+        if p.spec.id == 19 {
+            // The Huey's instruments (deckuh1.wgsl): rows 12-16.
+            let local = (self.utc + lon.to_degrees() / 15.0).rem_euclid(24.0) * 3600.0;
+            aircraft::uh1::cockpit::globals(p, self.gauges.readings(p).0[3][0], local, &mut data);
         }
         if p.spec.id == 17 {
             // The Archer's fuel pressure gauge (psi): the engine-driven pump

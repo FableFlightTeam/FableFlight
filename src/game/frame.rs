@@ -166,11 +166,15 @@ impl Game {
         // Released once the ground under the wheels is there in full detail.
         if let Some((lat, lon, until)) = self.hold_spot {
             let fine = self.world.ground_zoom(lat, lon).is_some_and(|z| z >= self.world.max_zoom.min(16));
-            if (fine && self.real > until - 28.0) || self.real > until {
-                if let Some(gr) = self.world.ground(lat, lon) {
+            let ground = self.world.ground(lat, lon).map(|g| g.h);
+            // (or on the roof it was saved on, once that building is there)
+            let on = ground.and_then(|g| crate::flightsave::stand_on(self.hold_roof, g, self.world.building(lat, lon).map(|b| b.top)));
+            if (fine && self.real > until - 28.0 && (on.is_some() || self.hold_roof.is_none())) || self.real > until {
+                if let Some(h) = on.or(ground) {
                     let up = self.plane.pos.normalize();
-                    self.plane.pos = up * (geo::R + gr.h + self.plane.stand_height());
+                    self.plane.pos = up * (geo::R + h + self.plane.stand_height());
                 }
+                self.hold_roof = None;
                 self.plane.hold = false;
                 self.plane.t = 2.0;
                 self.hold_spot = None;

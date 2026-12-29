@@ -28,11 +28,6 @@ pub(super) fn render_wing() -> Foil {
 /// Where the outer wings' skins start (span station): inboard of it the
 /// centre section, which stays with the fuselage when a wing breaks.
 const X0: f32 = WING_ROOT_X - 0.3;
-/// The leading-edge sections: the hot-air anti-iced leading edge is a row
-/// of removable sections (chord fraction they reach back to; their span
-/// joints) [est].
-const LE_XC: f32 = 0.12;
-const LE_JOINTS: [f32; 9] = [X0, 3.9, 6.1, 8.9, 11.3, 13.6, 15.7, 17.8, SPAN - 0.3];
 /// The flap tracks (span stations) [est: three under each flap, one of them
 /// in line with the nacelle]. They are inside the wing: the C-130 has no
 /// track fairings under it (its underside behind the nacelles is clean in
@@ -71,12 +66,12 @@ pub(super) fn wings(b: &mut Builder) {
     let ctrl = SKIN.pat(pat::CTRL);
     let one = |_: f32| 1.0;
     let zero = |_: f32| 0.0;
-    let le = |_: f32| LE_XC;
 
     // The centre section, over the fuselage between the two outer wings.
     let mut cs = Mesh::default();
-    f.skin(&mut cs, &skin, 0.0, X0, 6, &zero, &le, 16, false);
-    f.skin(&mut cs, &skin, 0.0, X0, 6, &le, &one, 30, false);
+    // (One sheet from the leading edge back: two, joined behind the leading-edge
+    // sections, showed a string of specks along the join.)
+    f.skin(&mut cs, &skin, 0.0, X0, 6, &zero, &one, 44, false);
     let cs = { let l = mirrored(&cs); let mut m = cs; m.append(&l); m };
     b.fixed("wing centre section", G_FUSE, cs);
 
@@ -84,42 +79,19 @@ pub(super) fn wings(b: &mut Builder) {
     // Skin, leaving the trailing edge open where the flaps and the aileron are.
     let spans = [(X0, FLAP_IB[0], 1.0), (FLAP_IB[0], FLAP_IB[1], XF_FLAP), (FLAP_IB[1], FLAP_OB[0], 1.0), (FLAP_OB[0], FLAP_OB[1], XF_FLAP), (FLAP_OB[1], AILERON[0], 1.0), (AILERON[0], AILERON[1], XF_AIL), (AILERON[1], SPAN, 1.0)];
     for &(s0, s1, x1) in &spans {
-        let ns = ((s1 - s0) * 2.5).ceil().max(1.0) as usize;
-        f.skin(&mut w, &skin, s0, s1, ns, &zero, &le, 18, false);
-        f.skin(&mut w, &skin, s0, s1, ns, &le, &|_| x1, 26, false);
+        // (the rounded tip in finer steps)
+        let ns = if s1 == SPAN { 14 } else { ((s1 - s0) * 2.5).ceil().max(1.0) as usize };
+        f.skin(&mut w, &skin, s0, s1, ns, &zero, &|_| if x1 < 1.0 { x1 + SHROUD } else { 1.0 }, 42, false);
         if x1 < 1.0 {
-            f.web(&mut w, &WELL_MAT, s0, s1, ns, &|_| x1);
-            f.cap(&mut w, &WELL_MAT, s0, x1, 1.0, false);
-            f.cap(&mut w, &WELL_MAT, s1, x1, 1.0, false);
+            f.web(&mut w, &GAP_MAT, s0, s1, ns, &|_| x1);
+            f.cap(&mut w, &GAP_MAT, s0, x1, 1.0, false);
+            f.cap(&mut w, &GAP_MAT, s1, x1, 1.0, false);
         }
     }
     f.cap(&mut w, &skin, SPAN, 0.0, 1.0, false);
-    // The leading-edge sections' fasteners: rows along their back edges, up
-    // and under, and across at the joints.
-    for side in [1.0f32, -1.0] {
-        let mut s = X0 + 0.1;
-        let mut row = Vec::new();
-        while s < SPAN - 0.35 {
-            row.push(foil_frame(&f, s, LE_XC, side));
-            s += 0.16;
-        }
-        screw_row(&mut w, &row, 0.0042, side * 7.0);
-    }
-    for &s in &LE_JOINTS[1..LE_JOINTS.len() - 1] {
-        let row: Vec<(Vec3, Vec3)> = (0..=14).map(|k| { let t = k as f32 / 14.0 * 2.0 - 1.0; foil_frame(&f, s, LE_XC * t.abs().max(0.004), t.signum()) }).collect();
-        screw_row(&mut w, &row, 0.0042, s);
-    }
-    // Front and rear spar fastener rows on the upper skin, the fuel filler
-    // caps and the inspection plates underneath.
-    for (xc, side) in [(0.16, 1.0f32), (0.62, 1.0)] {
-        let mut s = X0 + 0.2;
-        let mut row = Vec::new();
-        while s < SPAN - 0.6 {
-            row.push(foil_frame(&f, s, xc, side));
-            s += 0.30;
-        }
-        screw_row(&mut w, &row, 0.0042, xc * 31.0 + side);
-    }
+    // The fuel filler caps and the inspection plates underneath. (The rows of
+    // fasteners along the leading-edge sections and the spars are the
+    // shader's, relief_c130.)
     for s in [3.6f32, 7.9, 12.0, 16.4] {
         let (p, n) = foil_frame(&f, s, 0.34, 1.0);
         w.lathe(&mt(mat::LIVERY, 0.20, 0.22, 0.22), p - n * 0.003, n, &[[0.075, 0.0], [0.075, 0.008], [0.06, 0.012], [0.0, 0.012]], 18, false);
@@ -191,11 +163,11 @@ pub(super) fn wings(b: &mut Builder) {
     let (s0, s1) = (AILERON[0] + 0.02, AILERON[1] - 0.02);
     for (a, c, x1) in [(s0, AIL_TAB[0], 1.0), (AIL_TAB[0], AIL_TAB[1], TAB_XC - 0.004), (AIL_TAB[1], s1, 1.0)] {
         let ns = ((c - a) * 2.5).ceil().max(1.0) as usize;
-        f.skin(&mut al, &ctrl, a, c, ns, &|_| XF_AIL + 0.006, &|_| x1, 12, true);
+        f.skin(&mut al, &ctrl, a, c, ns, &|_| XF_AIL + 0.006, &|_| if x1 < 1.0 { x1 + 0.02 } else { 1.0 }, 12, true);
         if x1 < 1.0 {
-            f.web(&mut al, &WELL_MAT, a, c, ns, &|_| x1);
-            f.cap(&mut al, &WELL_MAT, a, x1, 1.0, false);
-            f.cap(&mut al, &WELL_MAT, c, x1, 1.0, false);
+            f.web(&mut al, &GAP_MAT, a, c, ns, &|_| x1);
+            f.cap(&mut al, &GAP_MAT, a, x1, 1.0, false);
+            f.cap(&mut al, &GAP_MAT, c, x1, 1.0, false);
         }
     }
     f.cap(&mut al, &ctrl, s0, XF_AIL + 0.006, 1.0, true);

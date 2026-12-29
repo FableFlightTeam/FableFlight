@@ -74,10 +74,11 @@ pub fn spawn(exe: &Path, args: &[String], history: &[(String, u64)], ctx: Option
     let err = child.stderr.take();
     let child = Arc::new(parking_lot::Mutex::new(child));
     let tl = Arc::new(parking_lot::Mutex::new(Timeline::new(history)));
+    let mut readers = Vec::new();
     if let Some(out) = out {
         let tx = tx.clone();
         let tl = tl.clone();
-        std::thread::spawn(move || {
+        readers.push(std::thread::spawn(move || {
             for line in BufReader::new(out).lines().map_while(Result::ok) {
                 if let Some(stage) = line.strip_prefix("@fable-progress ") {
                     let (stage, at) = (stage.trim().to_string(), started.elapsed());
@@ -94,11 +95,11 @@ pub fn spawn(exe: &Path, args: &[String], history: &[(String, u64)], ctx: Option
                     let _ = tx.send(Event::Log(line));
                 }
             }
-        });
+        }));
     }
     if let Some(err) = err {
         let tx = tx.clone();
-        std::thread::spawn(move || {
+        readers.push(std::thread::spawn(move || {
             let path = log_path();
             if let Some(d) = path.parent() {
                 let _ = std::fs::create_dir_all(d);
@@ -110,30 +111,37 @@ pub fn spawn(exe: &Path, args: &[String], history: &[(String, u64)], ctx: Option
                 }
                 let _ = tx.send(Event::Log(line));
             }
-        });
+        }));
     }
     {
         let child = child.clone();
-        std::thread::spawn(move || waiter(child, tx));
+        std::thread::spawn(move || waiter(child, readers, tx));
     }
     Ok(Running { child, rx, started, tl })
 }
 
-fn waiter(child: Arc<parking_lot::Mutex<Child>>, tx: Sender<Event>) {
-    loop {
+/// Waits for the game to go, then for its stdout and stderr to be read to
+/// the end, and only then sends `Exit`: so `Exit` is always the last event,
+/// after the last stage, the graphics test's figures and the last log lines
+/// (the launcher drops the run at `Exit`).
+fn waiter(child: Arc<parking_lot::Mutex<Child>>, readers: Vec<std::thread::JoinHandle<()>>, tx: Sender<Event>) {
+    let code = loop {
         match child.lock().try_wait() {
-            Ok(Some(status)) => {
-                let _ = tx.send(Event::Exit(status.code()));
-                return;
-            }
+            Ok(Some(status)) => break status.code(),
             Ok(None) => {}
-            Err(_) => {
-                let _ = tx.send(Event::Exit(None));
-                return;
-            }
+            Err(_) => break None,
         }
         std::thread::sleep(Duration::from_millis(100));
+    };
+    // The pipes close when the game goes, unless a child of the game still
+    // holds them: wait a little for the readers, never forever.
+    let until = Instant::now() + Duration::from_secs(2);
+    for r in readers {
+        while !r.is_finished() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
+    let _ = tx.send(Event::Exit(code));
 }
 
 /// The stages of a start in order (src/progress.rs), the four batches of
@@ -325,7 +333,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
         let r = spawn(&exe, &[], &[], None, Some("dx12")).unwrap();
-        // (not stopping at the exit: it can come in before the stderr line is read)
+        // (the exit now comes after the last log line; waiting for the line keeps the test independent of that)
         let mut log = Vec::new();
         let until = std::time::Instant::now() + Duration::from_secs(5);
         while !log.iter().any(|l: &String| l.starts_with("WGPU_BACKEND=")) && std::time::Instant::now() < until {

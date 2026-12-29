@@ -267,18 +267,31 @@ fn lining(m: &mut Mesh) {
     let lo = |z: f32| ang_at(z, FLOOR - 0.03);
     let hi = |z: f32| PI - ang_at(z, FLOOR - 0.03);
     // Under the windscreen: the side walls up to its sill.
-    band(m, Z0, WS_Z[1], &lo, &|_| WS_A, 22, 8);
-    band(m, Z0, WS_Z[1], &|_| PI - WS_A, &hi, 22, 8);
-    // Behind it, all the way over the crown, but for the side windows.
+    // (Cut at the same angles as the lining behind, which it meets edge to edge.)
+    band(m, Z0, WS_Z[1], &lo, &|_| SW_A[0], 22, 6);
+    band(m, Z0, WS_Z[1], &|_| SW_A[0], &|_| WS_A, 22, 4);
+    band(m, Z0, WS_Z[1], &|_| PI - WS_A, &|_| PI - SW_A[0], 22, 4);
+    band(m, Z0, WS_Z[1], &|_| PI - SW_A[0], &hi, 22, 6);
+    // Behind it, all the way over the crown, but for the side windows. (Cut round
+    // the section where the windows' bands are, so that no crack opens between them.)
+    let full = |m: &mut Mesh, z0: f32, z1: f32, nz: usize| {
+        band(m, z0, z1, &lo, &|_| SW_A[0], nz, 6);
+        band(m, z0, z1, &|_| SW_A[0], &|_| WS_A, nz, 4);
+        band(m, z0, z1, &|_| WS_A, &|_| SW_A[1], nz, 1);
+        band(m, z0, z1, &|_| SW_A[1], &|_| PI - SW_A[1], nz, 22);
+        band(m, z0, z1, &|_| PI - SW_A[1], &|_| PI - WS_A, nz, 1);
+        band(m, z0, z1, &|_| PI - WS_A, &|_| PI - SW_A[0], nz, 4);
+        band(m, z0, z1, &|_| PI - SW_A[0], &hi, nz, 6);
+    };
     let mut z = WS_Z[1];
     for w in SW_Z {
-        band(m, z, w[0], &lo, &hi, 3, 40);
+        full(m, z, w[0], 3);
         band(m, w[0], w[1], &lo, &|_| SW_A[0], 4, 6);
         band(m, w[0], w[1], &|_| SW_A[1], &|_| PI - SW_A[1], 4, 22);
         band(m, w[0], w[1], &|_| PI - SW_A[0], &hi, 4, 6);
         z = w[1];
     }
-    band(m, z, Z1, &lo, &hi, 16, 40);
+    full(m, z, Z1, 16);
     // The openings' edges.
     let mid = Vec3::new(0.0, 0.55, -24.5);
     for s in [0.0f32, 1.0] {

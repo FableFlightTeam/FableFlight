@@ -9,3 +9,4 @@ assets/blender/ebaw/*.blend1
 # relay/autoupdate.sh's log, lock and skip files
 relay/autoupdate.log
 relay/.autoupdate.*
+.DS_Store

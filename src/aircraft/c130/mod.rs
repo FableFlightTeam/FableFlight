@@ -59,8 +59,8 @@
 //!   cargo floor and the ramp's floor; `pat::TREAD`: tyres.
 //!
 //! Materials: `mat::LIVERY` for everything painted in the scheme
-//! (including the painted-over screw heads along the leading-edge sections,
-//! spars and the radome's joint, which are small domes, no pattern);
+//! (including the painted-over screw heads round the radome's joint, which
+//! are small domes, no pattern);
 //! `mat::PROP` for the propeller blades' painted grey section (uv.x is
 //! r × 0.4 so the shader's light-aircraft tip band stays off: the 54H60's
 //! black root cuffs and black tips are geometry of their own, `mat::PAINT`);
@@ -118,6 +118,12 @@ use dims::*;
 const SKIN: Mat = mt(mat::LIVERY, 0.20, 0.22, 0.22);
 /// Wells, bays and the insides of doors: primer.
 const WELL_MAT: Mat = mt(mat::SATIN, 0.30, 0.31, 0.29);
+/// How far (chord fraction) the fixed skin reaches back over a control
+/// surface's rounded nose, so that its hinge shows as a slot, not a groove;
+/// further, and the nose would come through it at full deflection [est].
+const SHROUD: f32 = 0.032;
+/// The spars' faces behind the control surfaces' gaps: grimed and in shadow.
+const GAP_MAT: Mat = mt(mat::SATIN, 0.055, 0.055, 0.053);
 const DARK: Mat = mt(mat::BLACK, 0.02, 0.02, 0.022);
 /// The landing gear's paint (gloss light grey).
 const STRUT: Mat = mt(mat::PAINT, 0.55, 0.56, 0.56);
@@ -275,10 +281,77 @@ fn blade_antenna(m: &mut Mesh, p: Vec3, n: Vec3, fwd: Vec3, h: f32, c: f32, mat:
     let n = n.normalize();
     let ax = (-fwd - n * (-fwd).dot(n)).normalize();
     let side = n.cross(ax);
-    let pts = [Vec2::new(-c * 0.5, 0.0), Vec2::new(c * 0.5, 0.0), Vec2::new(c * 0.15, h), Vec2::new(-c * 0.12, h)];
-    m.slab(mat, &pts, &[], p - n * 0.01 + side * 0.009, ax, n, 0.018);
+    let pts = [Vec2::new(-c * 0.5, 0.0), Vec2::new(-c * 0.12, h), Vec2::new(c * 0.15, h), Vec2::new(c * 0.5, 0.0)];
+    m.slab(mat, &pts, &[], p - n * 0.01 - side * 0.009, ax, n, 0.018);
     // its base plate and screws
     m.rbox(mat, p, Vec3::new(0.025, 0.006, c * 0.55).max(Vec3::splat(0.006)), 0.004, Quat::from_mat3(&glam::Mat3::from_cols(side, n, ax)));
+}
+
+/// `Mesh::grid`, its faces turned so that at grid point `at` they look along `toward`.
+fn grid_to(m: &mut Mesh, mat: &Mat, rows: &[Vec<SP>], wrap: bool, at: (usize, usize), toward: Vec3) {
+    let mut g = Mesh::default();
+    g.grid(mat, rows, wrap, false);
+    let k = at.0 * rows[0].len() + at.1;
+    if Vec3::from(g.v[k].nrm).dot(toward) < 0.0 {
+        for v in &mut g.v {
+            v.nrm = v.nrm.map(|x| -x);
+        }
+        for t in g.i.chunks_mut(3) {
+            t.swap(1, 2);
+        }
+    }
+    m.append(&g);
+}
+
+/// An oval outline (a superellipse, half axes a across and b up, squareness n).
+fn oval(a: f32, b: f32, n: f32) -> impl Fn(f32) -> Vec2 {
+    move |t: f32| {
+        let (s, c) = t.sin_cos();
+        let e = |v: f32| v.signum() * v.abs().powf(2.0 / n);
+        Vec2::new(a * e(c), b * e(s))
+    }
+}
+/// A flat oval plate facing `n`.
+fn oval_plate(m: &mut Mesh, mat: &Mat, c: Vec3, n: Vec3, up: Vec3, a: f32, b: f32, sq: f32) {
+    let n = n.normalize();
+    let y = (up - n * up.dot(n)).normalize();
+    let x = y.cross(n);
+    let f = oval(a, b, sq);
+    let ring: Vec<Vec3> = (0..28).map(|k| { let q = f(k as f32 / 28.0 * std::f32::consts::TAU); c + x * q.x + y * q.y }).collect();
+    m.fan(mat, c, &ring, n);
+}
+/// An air inlet's or outlet's mouth facing `n`: a rounded lip of radius `r`
+/// round the outline `path` (its outer face running back `run`), and a dark
+/// duct behind it, narrowing, `depth` deep.
+#[allow(clippy::too_many_arguments)]
+fn mouth(m: &mut Mesh, lip: &Mat, c: Vec3, n: Vec3, up: Vec3, path: &dyn Fn(f32) -> Vec2, r: f32, run: f32, depth: f32) {
+    const NA: usize = 32;
+    let n = n.normalize();
+    let y = (up - n * up.dot(n)).normalize();
+    let x = y.cross(n);
+    let at = |k: usize, off: f32, h: f32, shrink: f32| -> Vec3 {
+        // (half a step on, clear of the superellipse's poles)
+        let a = (k as f32 + 0.5) / NA as f32 * std::f32::consts::TAU;
+        let p = path(a);
+        let t = path(a + 0.04) - path(a - 0.04);
+        let o = Vec2::new(t.y, -t.x).normalize_or_zero();
+        let q = (p + o * off) * shrink;
+        c + x * q.x + y * q.y + n * h
+    };
+    let mut prof = vec![[r, -run]];
+    for k in 0..=6 {
+        let (s, co) = (k as f32 / 6.0 * PI).sin_cos();
+        prof.push([r * co, r * (s - 1.0)]);
+    }
+    prof.push([-r, -2.5 * r]);
+    let rows: Vec<Vec<SP>> = prof.iter().map(|p| (0..=NA).map(|k| (at(k, p[0], p[1], 1.0), [k as f32 * 0.05, p[1]], 0.0)).collect()).collect();
+    grid_to(m, lip, &rows, true, (4, 0), n);
+    let duct = mt(mat::SATIN, 0.10, 0.105, 0.10);
+    let rows: Vec<Vec<SP>> = (0..=4).map(|i| { let u = i as f32 / 4.0; (0..=NA).map(|k| (at(k, -r, -2.5 * r - (depth - 2.5 * r) * u, 1.0 - 0.18 * u), [k as f32 * 0.05, u], 0.0)).collect() }).collect();
+    let inward = c - n * depth - at(0, -r, -depth, 0.82);
+    grid_to(m, &duct, &rows, true, (2, 0), inward);
+    let ring: Vec<Vec3> = (0..NA).map(|k| at(k, -r, -depth, 0.82)).collect();
+    m.fan(&DARK, c - n * depth, &ring, n);
 }
 
 /// Pieces whose name is one of a left/right pair (the side's index).
@@ -310,7 +383,8 @@ mod tests {
         let len = h.z * 2.0;
         let span = h.x * 2.0;
         let top = c.y + h.y + YG;
-        println!("C-130: {} pieces, {nv} vertices, {:.1} s; length {len:.2} m, span {span:.2} m, height {top:.2} m", m.pieces.len(), t0.elapsed().as_secs_f64());
+        let nt: usize = m.pieces.iter().map(|p| p.mesh.i.len() / 3).sum();
+        println!("C-130: {} pieces, {nv} vertices, {nt} triangles, {:.1} s; length {len:.2} m, span {span:.2} m, height {top:.2} m", m.pieces.len(), t0.elapsed().as_secs_f64());
         let mut big: Vec<(usize, &str)> = m.pieces.iter().map(|p| (p.mesh.i.len() / 3, p.name)).collect();
         big.sort_by(|a, b| b.0.cmp(&a.0));
         println!("largest pieces (triangles): {:?}", &big[..12]);
@@ -383,6 +457,9 @@ mod tests {
         }
         let (lo, _) = world_box(&m, &down, "nose wheels");
         assert!((lo.y - (by(0.0) + NOSE_SQUAT)).abs() < 0.03, "nose wheels {lo}");
+        let (_, nhi) = world_box(&m, &down, "nose wheels");
+        let (dlo, _) = world_box(&m, &down, "right aft nose door");
+        assert!(dlo.x > nhi.x + 0.005, "nose gear door {dlo} cuts the tyre {nhi}");
         let (lo, hi) = world_box(&m, &up, "nose wheels");
         println!("nose wheels up: {lo:.2} .. {hi:.2}");
         assert!(lo.y > sec((lo.z + hi.z) * 0.5).bot - 0.02 && hi.y < DECK_FLOOR_Y && lo.z > NOSE_WELL[0] - 0.05 && hi.z < NOSE_WELL[1] + 0.05, "nose wheels stowed outside their well");

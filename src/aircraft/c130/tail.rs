@@ -23,17 +23,19 @@ fn render_stab() -> Foil {
         camber: 0.0,
     }
 }
-/// The fin as drawn: `dims::fin_sect`, a rounded cap on top [est].
+/// The fin as drawn: `dims::fin_sect`, its top rounded off, the leading
+/// edge's corner on a long curve [est, from the side views of 84-0210 and
+/// 46707 listed in mod.rs].
 fn render_fin() -> Foil {
     Foil {
         at: Box::new(|s: f32| {
             let mut k = fin_sect(s);
-            let r = 0.22;
+            let r = 0.62;
             if s > FIN_H - r {
                 let u = ((s - (FIN_H - r)) / r).min(1.0);
                 let q = 1.0 - (1.0 - u * u).max(0.0).sqrt();
-                k.le += k.cdir * (k.c * 0.05 * q);
-                k.c -= k.c * 0.10 * q;
+                k.le += k.cdir * (k.c * 0.27 * q);
+                k.c -= k.c * 0.34 * q;
                 k.tf *= (1.0 - u * u).max(0.03).sqrt();
             }
             k
@@ -61,17 +63,18 @@ pub(super) fn tail(b: &mut Builder) {
     let mut m = Mesh::default();
     for sgn in [1.0f32, -1.0] {
         let (a, c) = if sgn > 0.0 { (0.0, STAB_SPAN) } else { (-STAB_SPAN, 0.0) };
-        stab.skin(&mut m, &grey, a, c, 34, &zero, &|_| ELEV_HINGE - 0.004, 22, false);
-        stab.web(&mut m, &WELL_MAT, a, c, 12, &|_| ELEV_HINGE - 0.004);
+        // (the rounded tip in finer steps)
+        let r = sgn * (STAB_SPAN - 0.32);
+        for (s0, s1, n) in [(sgn * 0.0, r, 32), (r, sgn * STAB_SPAN, 10)] {
+            stab.skin(&mut m, &grey, s0.min(s1), s0.max(s1), n, &zero, &|_| ELEV_HINGE + SHROUD, 22, false);
+        }
+        stab.web(&mut m, &GAP_MAT, a, c, 12, &|_| ELEV_HINGE - 0.004);
         // the tip, outboard of the elevator
         let t = sgn * STAB_SPAN;
         let e = sgn * (STAB_SPAN - 0.05);
         let (a, c) = if sgn > 0.0 { (e, t) } else { (t, e) };
         stab.skin(&mut m, &grey, a, c, 3, &|_| ELEV_HINGE - 0.004, &one, 8, false);
         stab.cap(&mut m, &grey, t, 0.0, 1.0, false);
-        // leading-edge sections' fasteners
-        let row: Vec<(Vec3, Vec3)> = (0..60).flat_map(|k| { let s = sgn * (0.6 + k as f32 * 0.12); [foil_frame(&stab, s, 0.10, 1.0), foil_frame(&stab, s, 0.10, -1.0)] }).filter(|(p, _)| p.x.abs() < STAB_SPAN - 0.3).collect();
-        screw_row(&mut m, &row, 0.005, sgn);
     }
     let k = b.fixed("stabiliser", G_TAIL, m);
     b.role(k, Role::Stab);
@@ -80,11 +83,11 @@ pub(super) fn tail(b: &mut Builder) {
     let mut el = Mesh::default();
     let (x0, x1) = (ELEV_ROOT, STAB_SPAN - 0.06);
     for (a, c, xt) in [(x0, ELEV_TAB[0], 1.0), (ELEV_TAB[0], ELEV_TAB[1], TAB_XC - 0.004), (ELEV_TAB[1], x1, 1.0)] {
-        stab.skin(&mut el, &ctrl, a, c, ((c - a) * 3.0).ceil() as usize, &|_| ELEV_HINGE + 0.004, &|_| xt, 10, true);
+        stab.skin(&mut el, &ctrl, a, c, ((c - a) * 3.0).ceil() as usize, &|_| ELEV_HINGE + 0.004, &|_| if xt < 1.0 { xt + 0.02 } else { 1.0 }, 10, true);
         if xt < 1.0 {
-            stab.web(&mut el, &WELL_MAT, a, c, 6, &|_| xt);
-            stab.cap(&mut el, &WELL_MAT, a, xt, 1.0, false);
-            stab.cap(&mut el, &WELL_MAT, c, xt, 1.0, false);
+            stab.web(&mut el, &GAP_MAT, a, c, 6, &|_| xt);
+            stab.cap(&mut el, &GAP_MAT, a, xt, 1.0, false);
+            stab.cap(&mut el, &GAP_MAT, c, xt, 1.0, false);
         }
     }
     stab.cap(&mut el, &ctrl, x0, ELEV_HINGE + 0.004, 1.0, true);
@@ -110,14 +113,12 @@ pub(super) fn tail(b: &mut Builder) {
     // The fin: below, beside and above the rudder; its cap.
     let mut fm = Mesh::default();
     fin.skin(&mut fm, &grey, -0.4, RUDDER_SPAN[0], 4, &zero, &one, 26, false);
-    fin.skin(&mut fm, &grey, RUDDER_SPAN[0], RUDDER_SPAN[1], 34, &zero, &|_| RUDDER_HINGE - 0.004, 26, false);
-    fin.web(&mut fm, &WELL_MAT, RUDDER_SPAN[0], RUDDER_SPAN[1], 12, &|_| RUDDER_HINGE - 0.004);
-    fin.cap(&mut fm, &WELL_MAT, RUDDER_SPAN[0], RUDDER_HINGE - 0.004, 1.0, false);
-    fin.cap(&mut fm, &WELL_MAT, RUDDER_SPAN[1], RUDDER_HINGE - 0.004, 1.0, false);
-    fin.skin(&mut fm, &grey, RUDDER_SPAN[1], FIN_H, 6, &zero, &one, 26, false);
+    fin.skin(&mut fm, &grey, RUDDER_SPAN[0], RUDDER_SPAN[1], 34, &zero, &|_| RUDDER_HINGE + SHROUD, 26, false);
+    fin.web(&mut fm, &GAP_MAT, RUDDER_SPAN[0], RUDDER_SPAN[1], 12, &|_| RUDDER_HINGE - 0.004);
+    fin.cap(&mut fm, &GAP_MAT, RUDDER_SPAN[0], RUDDER_HINGE - 0.004, 1.0, false);
+    fin.cap(&mut fm, &GAP_MAT, RUDDER_SPAN[1], RUDDER_HINGE - 0.004, 1.0, false);
+    fin.skin(&mut fm, &grey, RUDDER_SPAN[1], FIN_H, 16, &zero, &one, 26, false);
     fin.cap(&mut fm, &grey, FIN_H, 0.0, 1.0, false);
-    let row: Vec<(Vec3, Vec3)> = (0..56).flat_map(|k| { let s = 0.3 + k as f32 * 0.12; [foil_frame(&fin, s, 0.10, 1.0), foil_frame(&fin, s, 0.10, -1.0)] }).filter(|(p, _)| p.y < by(HEIGHT) - 0.3).collect();
-    screw_row(&mut fm, &row, 0.005, 9.0);
     // The long dorsal fillet: a low ridge rising off the crown from behind
     // the wing to run into the fin's leading edge [est, from photographs and
     // the three-views].
@@ -133,6 +134,14 @@ pub(super) fn tail(b: &mut Builder) {
         camber: 0.0,
     };
     fillet.skin(&mut fm, &grey, -0.25, 1.15, 10, &zero, &one, 20, false);
+    // The VOR/localiser aerials: a thin blade out of each side of the fin,
+    // 9.2 m up [est: place from the head-on photograph of 85-1080].
+    for sx in [-1.0f32, 1.0] {
+        let s = 9.20 - FIN_ROOT_H;
+        let p = fin.pt(s, 0.30, sx, -1.0);
+        let pts = [Vec2::new(0.0, -0.01), Vec2::new(0.16, 0.13), Vec2::new(0.42, 0.13), Vec2::new(0.46, -0.01)];
+        fm.slab(&mt(mat::LIVERY, 0.20, 0.22, 0.22), &pts, &[], p + Vec3::Y * 0.009, Vec3::Z, Vec3::X * sx, 0.018);
+    }
     // the fin tip's fairing and its static discharger
     wick(&mut fm, fin.pt(FIN_H - 0.35, 1.0, 0.0, -1.0), Vec3::Z);
     let k = b.fixed("fin", G_TAIL, fm);
@@ -141,11 +150,11 @@ pub(super) fn tail(b: &mut Builder) {
     // The rudder, its tab let into its trailing edge low down.
     let mut ru = Mesh::default();
     for (a, c, xt) in [(RUDDER_SPAN[0], RUDDER_TAB[0], 1.0), (RUDDER_TAB[0], RUDDER_TAB[1], TAB_XC - 0.004), (RUDDER_TAB[1], RUDDER_SPAN[1], 1.0)] {
-        fin.skin(&mut ru, &ctrl, a, c, ((c - a) * 3.0).ceil().max(1.0) as usize, &|_| RUDDER_HINGE + 0.004, &|_| xt, 12, true);
+        fin.skin(&mut ru, &ctrl, a, c, ((c - a) * 3.0).ceil().max(1.0) as usize, &|_| RUDDER_HINGE + 0.004, &|_| if xt < 1.0 { xt + 0.02 } else { 1.0 }, 12, true);
         if xt < 1.0 {
-            fin.web(&mut ru, &WELL_MAT, a, c, 6, &|_| xt);
-            fin.cap(&mut ru, &WELL_MAT, a, xt, 1.0, false);
-            fin.cap(&mut ru, &WELL_MAT, c, xt, 1.0, false);
+            fin.web(&mut ru, &GAP_MAT, a, c, 6, &|_| xt);
+            fin.cap(&mut ru, &GAP_MAT, a, xt, 1.0, false);
+            fin.cap(&mut ru, &GAP_MAT, c, xt, 1.0, false);
         }
     }
     fin.cap(&mut ru, &ctrl, RUDDER_SPAN[0], RUDDER_HINGE + 0.004, 1.0, true);
