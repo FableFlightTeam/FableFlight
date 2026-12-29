@@ -66,10 +66,8 @@
 //!   the pilots' eyes: a former RAF Hercules pilot,
 //!   https://www.twz.com/air/confessions-of-a-c-130-hercules-pilot); their
 //!   places and the nose's heights read off the three-view and photographs
-//!   (`WINDOWS`, `FUSE`). `WINDOWS` cuts 18 of them (nine a side: the
-//!   windshield's centre and corner panes and the small pane under the
-//!   corner, two of the upper row's three, two of the side row's three, the
-//!   two chin windows), so five of the real panes are not modelled. The
+//!   (`WINDOWS`, `FUSE`). `WINDOWS` cuts 21 of them (the windshield's centre
+//!   pane, and ten a side: see there), so two of the real panes are not modelled. The
 //!   floor (`DECK_FLOOR_H`) is put level with the chin windows' sills and
 //!   the eye 1.20 m over it.
 //! - Known departures of the flight-deck envelope (`DECK_*`, `OVHD_*`,
@@ -337,17 +335,22 @@ pub fn fuse_bottom_y(z: f32, x: f32) -> Option<f32> {
 /// as a fairing of their own rather than in `sec`: `sec` stays the clean
 /// pressure hull (what `Spec::fuse`, the damage model and the hole use) and
 /// the sponson is a body joined to its side. Each section is a superellipse
-/// quadrant (squareness `SPON_N`) from an inner edge buried in the fuselage
-/// (`SPON_XI`) out to `SPON_XO`, between `SPON_BOT` and `SPON_TOP`, its
-/// ends rounded off over `SPON_D`. [est, from photographs: they reach from
-/// about the cargo floor up to above mid-height, ahead of and behind the
-/// tandem wheels]
-pub const SPON_D: [f32; 2] = [9.90, 17.20];
+/// quadrant (squareness `SPON_NT` over its shoulder, `SPON_N` below) from an
+/// inner edge buried in the fuselage (`SPON_XI`) out to `SPON_XO`, between
+/// `SPON_BOT` and `SPON_TOP`. Ahead of the wheels it draws in to a blunt
+/// round nose over about 3 m, behind them it runs out along the side in
+/// about 2.5 m. [est, from photographs: the side view of 84-0210 (its nose
+/// stands clear of the fuselage 9.3-9.5 m back) and the main gear of 85-1080
+/// (rounded shoulder, no box corner), listed in mod.rs]
+pub const SPON_D: [f32; 2] = [8.70, 17.30];
 pub const SPON_XI: f32 = 1.20;
 pub const SPON_XO: f32 = 2.66;
 pub const SPON_TOP_H: f32 = 2.70;
 pub const SPON_BOT_H: f32 = 0.78;
-pub const SPON_N: f32 = 4.0;
+pub const SPON_N: f32 = 3.6;
+pub const SPON_NT: f32 = 2.8;
+/// How long the sponson's nose and tail take to draw in (m).
+const SPON_ENDS: [f32; 2] = [2.95, 2.60];
 
 /// How full the sponson's section is at station z (1 in the middle, 0 at its ends).
 fn spon_fill(z: f32) -> f32 {
@@ -355,8 +358,9 @@ fn spon_fill(z: f32) -> f32 {
     if d <= SPON_D[0] || d >= SPON_D[1] {
         return 0.0;
     }
-    let u = (2.0 * d - SPON_D[0] - SPON_D[1]) / (SPON_D[1] - SPON_D[0]);
-    (1.0 - u.abs().powi(4)).max(0.0).sqrt()
+    let a = 1.0 - ((d - SPON_D[0]) / SPON_ENDS[0]).min(1.0);
+    let b = 1.0 - ((SPON_D[1] - d) / SPON_ENDS[1]).min(1.0);
+    (1.0 - a.powf(2.4)).max(0.0).powf(0.62) * (1.0 - b * b).max(0.0).powf(0.7)
 }
 /// Point on the right sponson at station z, t from 0 (top, inner edge) round
 /// the outside to 1 (bottom, inner edge).
@@ -364,10 +368,11 @@ pub fn spon_pt(z: f32, t: f32) -> Vec3 {
     let f = spon_fill(z);
     let a = (SPON_XO - SPON_XI) * f;
     let ym = by(0.5 * (SPON_TOP_H + SPON_BOT_H));
-    let bb = 0.5 * (SPON_TOP_H - SPON_BOT_H) * f.sqrt();
+    let bb = 0.5 * (SPON_TOP_H - SPON_BOT_H) * f.powf(0.7);
     let ph = t.clamp(0.0, 1.0) * PI;
     let (sn, cs) = ph.sin_cos();
-    let e = |v: f32| v.signum() * v.abs().powf(2.0 / SPON_N);
+    let n = if cs > 0.0 { SPON_NT } else { SPON_N };
+    let e = |v: f32| v.signum() * v.abs().powf(2.0 / n);
     Vec3::new(SPON_XI + a * e(sn), ym + bb * e(cs), z)
 }
 /// Height of the sponson's underside at (z, |x|), if it is there.
@@ -379,7 +384,7 @@ pub fn spon_bottom_y(z: f32, x: f32) -> Option<f32> {
         return None;
     }
     let ym = by(0.5 * (SPON_TOP_H + SPON_BOT_H));
-    let bb = 0.5 * (SPON_TOP_H - SPON_BOT_H) * f.sqrt();
+    let bb = 0.5 * (SPON_TOP_H - SPON_BOT_H) * f.powf(0.7);
     Some(ym - bb * (1.0 - (x / a).powf(SPON_N)).max(0.0).powf(1.0 / SPON_N))
 }
 /// The lowest skin at (z, x): the fuselage's or a sponson's.
@@ -678,27 +683,33 @@ pub const SIDE: u8 = 1;
 pub const TOP: u8 = 2;
 /// The windows' corner radius (m).
 pub const WIN_R: f32 = 0.035;
-/// The flight deck's windows, each side: the windshield's centre and
-/// corner panes, the small pane under the corner pane, two panes of the
-/// upper row over the side windows, two side windows beside the pilot, the
-/// two lower ("chin") windows by the rudder pedals. [est: read off the
+/// The flight deck's windows: the windshield's one centre pane (across the
+/// centreline, not a pair with a post between them) and on each side of it
+/// the pilot's pane and a corner pane, the small pane under them, three
+/// panes of the upper row over the side windows, two side windows beside the
+/// pilot, the two lower ("chin") windows by the rudder pedals: 21 of the
+/// real 23. [est: the panes across the front are read off the head-on
+/// photograph of KC-130H 85-1080 listed in mod.rs, whose centre pane is 0.5 m
+/// wide and whose outer panes lean in toward the top; the rest off the
 /// three-view's side view (side windows 2.62-3.76 m back, 3.47-3.92 m high;
 /// the upper row 2.84-3.76 m, 3.98-4.27 m; the chin windows 2.31-2.89 m,
 /// 2.41-3.02 m; the corner pane 2.20-2.73 m, 3.47-4.00 m), checked against
 /// the photographs listed in mod.rs (the chin windows 2.47-3.11 m high, the
 /// windshield's lower edge about 0.45 m above the radome's top: here 0.35,
-/// so that the view over the glareshield meets glass). The real
-/// side and upper rows have three panes each: here two.]
-pub const WINDOWS: [Win; 9] = [
-    Win { view: FRONT, pts: [[0.07, 3.40], [0.68, 3.40], [0.66, 4.00], [0.07, 4.04]], gate: [1.55, 2.70] },
-    Win { view: FRONT, pts: [[0.76, 3.40], [1.16, 3.40], [1.13, 3.80], [0.76, 3.96]], gate: [1.55, 2.70] },
-    Win { view: FRONT, pts: [[0.66, 3.07], [0.98, 3.07], [0.98, 3.31], [0.70, 3.31]], gate: [1.55, 2.70] },
-    Win { view: SIDE, pts: [[2.88, 4.02], [3.24, 4.02], [3.24, 4.25], [2.92, 4.25]], gate: [0.7, 0.0] },
-    Win { view: SIDE, pts: [[3.32, 4.02], [3.68, 4.02], [3.68, 4.25], [3.32, 4.25]], gate: [0.7, 0.0] },
-    Win { view: SIDE, pts: [[2.72, 3.47], [3.12, 3.47], [3.12, 3.88], [2.76, 3.88]], gate: [1.0, 0.0] },
-    Win { view: SIDE, pts: [[3.20, 3.47], [3.68, 3.47], [3.68, 3.88], [3.20, 3.88]], gate: [1.0, 0.0] },
-    Win { view: SIDE, pts: [[2.14, 2.50], [2.42, 2.48], [2.42, 3.06], [2.14, 3.08]], gate: [0.5, 0.0] },
-    Win { view: SIDE, pts: [[2.50, 2.48], [2.80, 2.46], [2.80, 3.04], [2.50, 3.06]], gate: [0.5, 0.0] },
+/// so that the view over the glareshield meets glass); the chin windows from
+/// the side photograph of 05-1085's nose (2.16-2.42 m and 2.49-2.84 m back).]
+pub const WINDOWS: [Win; 11] = [
+    Win { view: FRONT, pts: [[-0.25, 3.40], [0.25, 3.40], [0.25, 4.03], [-0.25, 4.03]], gate: [1.55, 2.70] },
+    Win { view: FRONT, pts: [[0.36, 3.40], [0.74, 3.41], [0.67, 3.98], [0.36, 4.02]], gate: [1.55, 2.70] },
+    Win { view: FRONT, pts: [[0.85, 3.42], [1.16, 3.42], [1.08, 3.82], [0.78, 3.94]], gate: [1.55, 2.70] },
+    Win { view: FRONT, pts: [[0.60, 3.07], [0.92, 3.07], [0.88, 3.31], [0.66, 3.31]], gate: [1.55, 2.70] },
+    Win { view: SIDE, pts: [[2.70, 4.05], [2.92, 4.05], [2.94, 4.23], [2.82, 4.22]], gate: [0.60, 0.00] },
+    Win { view: SIDE, pts: [[3.01, 4.02], [3.29, 4.02], [3.29, 4.24], [3.03, 4.24]], gate: [0.70, 0.00] },
+    Win { view: SIDE, pts: [[3.38, 4.02], [3.68, 4.02], [3.68, 4.24], [3.38, 4.24]], gate: [0.70, 0.00] },
+    Win { view: SIDE, pts: [[2.74, 3.47], [3.12, 3.47], [3.12, 3.88], [2.80, 3.88]], gate: [1.00, 0.00] },
+    Win { view: SIDE, pts: [[3.21, 3.47], [3.68, 3.47], [3.68, 3.88], [3.21, 3.88]], gate: [1.00, 0.00] },
+    Win { view: SIDE, pts: [[2.16, 2.50], [2.39, 2.49], [2.39, 3.08], [2.16, 3.09]], gate: [0.50, 0.00] },
+    Win { view: SIDE, pts: [[2.49, 2.49], [2.81, 2.48], [2.81, 3.08], [2.49, 3.08]], gate: [0.50, 0.00] },
 ];
 /// Signed distance to the nearest window opening (negative inside), body
 /// frame. Keep in step with `window_c130` in plane.wgsl.
@@ -966,7 +977,7 @@ mod tests {
         assert!(sec(bz(RADOME_JOINT[1])).top + YG < RADOME_JOINT[2]);
         // The windshield is above the radome, the chin windows above the deck floor.
         assert!(WINDOWS[0].pts[0][1] - RADOME_JOINT[2] > 0.3);
-        assert!(WINDOWS[7].pts[1][1] > DECK_FLOOR_H - 0.05);
+        assert!(WINDOWS[9].pts[1][1] > DECK_FLOOR_H - 0.05);
     }
 
     #[test]

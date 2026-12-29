@@ -6,7 +6,19 @@
 //! sits where its wheelbase (25.60 m), wing gear track (11.00 m) and body gear
 //! track (3.84 m) put it, the engines at 11.68 m and 21.0 m out.
 //!
-//! The flight deck is in `deck.rs`.
+//! The flight deck is in `deck.rs`; the close-up finish of the skin (joints,
+//! door bands, window shades, bare metal, stencils) in `skin747.wgsl`.
+//!
+//! What the drawings do not show was modelled from photographs on Wikimedia
+//! Commons, and is an estimate wherever no figure is given: the wheels, legs,
+//! links and hoses (N472MC_(40860028301).jpg,
+//! Ba_b747-400_g-civx_maingeardetail_arp.jpg), the PW4056's inlet lip, cowls
+//! and pylon (Final_747_Flight_and_Nuptials_(39498015891).jpg,
+//! Airindia_nose_b747-400_vt-aic_arp.jpg, and PH-BFM taxiing at Schiphol,
+//! 18may2014, pic-5, whose CF6 shares the pylon's form), the flaps and
+//! spoilers (Massive_747-400_wing_with_flaps_deployed_(7747239584)_(2).jpg).
+//! Simplified: the triple-slotted flaps move as two elements, not three; the
+//! gear's side and drag braces turn with the leg instead of folding.
 //!
 //! Body frame: the origin is the centre of gravity, 31.6 m behind the nose
 //! (about 20% of the mean aerodynamic chord) and 5.0 m above the ground with
@@ -583,10 +595,12 @@ fn fuselage(b: &mut Builder) {
     body.append(&fr);
     body.append(&fl);
 
-    // Lights: red beacons on top behind the wing and under the belly, a white
+    // Lights: red beacons on top of the upper deck and under the belly, a white
     // light and a strobe on the tail cone.
     let beacon = mt(mat::LAMP, 0.9, 0.06, 0.03).x(lamp::BEACON);
-    let top = Vec3::new(0.0, sec(bz(34.0)).top, bz(34.0));
+    // (The upper one stands on the upper deck, about 11 m back: scaled from
+    // the photograph of PH-BFI cited at `WSHIELD`.)
+    let top = Vec3::new(0.0, sec(bz(11.0)).top, bz(11.0));
     body.lathe(&beacon, top, Vec3::Y, &[[0.09, 0.0], [0.09, 0.04], [0.06, 0.11], [0.0, 0.13]], 16, true);
     let bot = Vec3::new(0.0, sec(bz(25.0)).bot, bz(25.0));
     body.lathe(&beacon, bot, Vec3::NEG_Y, &[[0.09, 0.0], [0.09, 0.04], [0.06, 0.11], [0.0, 0.13]], 16, true);
@@ -602,15 +616,20 @@ fn fuselage(b: &mut Builder) {
         let z = bz(d);
         let s = sec(z);
         let (y, dir) = if up { (s.top, 1.0) } else { (s.bot, -1.0) };
-        let o = Vec2::new(-0.18, 0.0);
-        let pts = [o, Vec2::new(0.18, 0.0), Vec2::new(0.06, h * dir), Vec2::new(-0.04, h * dir)];
-        m.slab(&DARK, &pts, &[], Vec3::new(0.012, y, z), Vec3::Z, Vec3::Y, 0.024);
+        // (Painted white, swept back, as on every 747-400 photographed.)
+        let pts = [Vec2::new(-0.20, -0.02 * dir), Vec2::new(0.16, -0.02 * dir), Vec2::new(0.24, h * dir), Vec2::new(0.11, h * dir)];
+        m.slab(&mt(mat::PAINT, 0.74, 0.74, 0.73), &pts, &[], Vec3::new(0.014, y, z), Vec3::Z, Vec3::Y, 0.028);
     };
     for (d, up, h) in [(14.0, true, 0.32), (19.0, true, 0.28), (39.0, true, 0.30), (44.0, true, 0.25), (20.0, false, 0.22), (45.0, false, 0.22), (12.0, false, 0.16)] {
         blade(if d > D_CONE { &mut cone } else { &mut body }, d, up, h);
     }
     let z = bz(33.0);
-    body.rbox(&mt(mat::PAINT, 0.80, 0.80, 0.78), Vec3::new(0.0, sec(z).top + 0.05, z), Vec3::new(0.35, 0.10, 0.9), 0.09, Quat::IDENTITY);
+    // (A long low blister.)
+    body.patch(&mt(mat::PAINT, 0.80, 0.80, 0.78), 24, 16, true, |u, v| {
+        let (a, t) = (u * PI, v * PI);
+        let r = a.sin().max(0.0).powf(0.6);
+        (Vec3::new(-0.34 * t.cos() * r, sec(z).top - 0.03 + 0.17 * t.sin() * r, z - 1.15 * a.cos()), [u, v], 0.0)
+    });
     // Pitot probes and the angle-of-attack vanes on the nose.
     for sx in [-1.0f32, 1.0] {
         for (d, y) in [(3.6, -0.55), (4.0, -0.85)] {
@@ -866,7 +885,7 @@ fn canoe(wf: &Foil, fixed: &mut Mesh, flap: Option<&mut Mesh>, s: f32, xf: f32, 
     let side = k.cdir.cross(k.up).normalize();
     let (xs, xe) = (0.42f32, 1.0 + tail / k.c);
     let dm = (0.068 * k.c).clamp(0.35, 0.85);
-    let wm = 0.16 + 0.22 * dm;
+    let wm = 0.17 + 0.26 * dm;
     // Fullness along it: an ogive out of the skin, parallel, then drawn to a point.
     let fullness = |xc: f32| -> f32 {
         let u = ((xc - xs) / (xe - xs)).clamp(0.0, 1.0);
@@ -876,7 +895,7 @@ fn canoe(wf: &Foil, fixed: &mut Mesh, flap: Option<&mut Mesh>, s: f32, xf: f32, 
             1.0
         } else {
             let v = (u - 0.62) / 0.38;
-            1.0 - v * v
+            1.0 - v.powf(2.3)
         }
     };
     // The line it hangs from: the lower skin, then the trailing edge carried on aft.
@@ -985,17 +1004,19 @@ fn wings(b: &mut Builder) {
         let mut fl = Mesh::default();
         let (s0, s1) = (span[0] + 0.03, span[1] - 0.03);
         let ns = ((s1 - s0) * 2.0).ceil() as usize;
-        f.skin(&mut fl, &ctrl, s0, s1, ns, &|_| xf + 0.004, &one, 16, true);
-        f.cap(&mut fl, &ctrl, s0, xf + 0.004, 1.0, true);
-        f.cap(&mut fl, &ctrl, s1, xf + 0.004, 1.0, true);
-        // The vane slots: dark lines across the flap's upper surface.
-        for xs in [xf + 0.07, xf + 0.17] {
-            fl.patch(&DARK, ns, 1, false, |a, bb| {
-                let s = s0 + (s1 - s0) * a;
-                let (p, n) = foil_frame(&f, s, xs + bb * 0.006, 1.0);
-                (p + n * 0.004, [s, bb], 0.0)
-            });
-        }
+        // The main flap back to `xa`, then the aft flap, which slides back and
+        // droops further out of it as they run out (the slot between them is
+        // what a 747's flaps show on the approach). The fore flap ahead of
+        // the main one is not modelled apart.
+        let xa = xf + 0.62 * (1.0 - xf);
+        f.skin(&mut fl, &ctrl, s0, s1, ns, &|_| xf + 0.004, &|_| xa, 16, true);
+        f.web(&mut fl, &WELL, s0, s1, ns, &|_| xa);
+        f.cap(&mut fl, &ctrl, s0, xf + 0.004, xa, true);
+        f.cap(&mut fl, &ctrl, s1, xf + 0.004, xa, true);
+        let mut af = Mesh::default();
+        f.skin(&mut af, &ctrl, s0, s1, ns, &|_| xa + 0.0015, &one, 12, true);
+        f.cap(&mut af, &ctrl, s0, xa + 0.0015, 1.0, true);
+        f.cap(&mut af, &ctrl, s1, xa + 0.0015, 1.0, true);
         for t in tracks {
             canoe(&f, &mut w, Some(&mut fl), t, xf, 0.2 * wing_sect(t).c + 0.4);
         }
@@ -1004,6 +1025,11 @@ fn wings(b: &mut Builder) {
         let axis = (f.pt(s1, xf, 0.0, -1.0) - f.pt(s0, xf, 0.0, -1.0)).normalize();
         let pivot = f.pt(sm, xf + 0.05, -1.0, -1.0) - k.up * (0.11 * k.c);
         let (l, r) = b.pair(name, [G_LWING, G_RWING], fl, |_| Anim::hinge(Drive::new(Input::Flaps, 30f32.to_radians())), pivot, axis, [None, None]);
+        b.role(l, Role::Flap(0)).role(r, Role::Flap(1));
+        let aft = if xf == XF[0] { ["left inboard aft flap", "right inboard aft flap"] } else { ["left outboard aft flap", "right outboard aft flap"] };
+        let hinge = f.pt(sm, xa, -1.0, -1.0);
+        let run = k.cdir * (0.035 * k.c);
+        let (l, r) = b.pair(aft, [G_LWING, G_RWING], af, |s| Anim::turn_slide(Drive::new(Input::Flaps, 17f32.to_radians()), Drive::new(Input::Flaps, 1.0), run * Vec3::new(s, 1.0, 1.0)), hinge, axis, [Some(l), Some(r)]);
         b.role(l, Role::Flap(0)).role(r, Role::Flap(1));
     }
     // A fairing under each engine pylon's back end, ending at the trailing
@@ -1069,10 +1095,12 @@ fn wings(b: &mut Builder) {
     for (k, &(s0, s1)) in kruegers.iter().enumerate() {
         let mut kr = Mesh::default();
         let (x0, x1) = (0.006, 0.115);
-        kr.patch(&ALU, 8, 5, true, |a, c| {
+        // (Painted wing grey, like the skin round them.)
+        kr.patch(&skin, 8, 5, true, |a, c| {
             let s = s0 + (s1 - s0) * a;
-            let (p, n) = foil_frame(&f, s, x0 + (x1 - x0) * c, -1.0);
-            (p + n * 0.008, [s, c], 0.2)
+            let xc = x0 + (x1 - x0) * c;
+            let (p, n) = foil_frame(&f, s, xc, -1.0);
+            (p + n * 0.008, [s, -xc * wing_sect(s).c], 0.0)
         });
         kr.patch(&WELL, 8, 5, false, |a, c| {
             let s = s0 + (s1 - s0) * a;
@@ -1186,9 +1214,11 @@ fn engine(e: [f32; 3], f: &Foil) -> (Mesh, Mesh, Mesh, Vec3) {
     let cowl = SKIN.pat(pat::NACELLE);
     let mut m = Mesh::default();
     // Inlet: the acoustic liner inside, the polished lip, the fan cowl outside.
-    m.lathe(&LINER, c, ax, &[[1.195, 1.30], [1.19, 1.0], [1.16, 0.6], [1.10, 0.22], [1.088, 0.12]], 48, true);
-    m.lathe(&mt(mat::ALU, 0.80, 0.81, 0.83), c, ax, &[[1.088, 0.12], [1.10, 0.035], [1.135, 0.004], [1.18, 0.0], [1.225, 0.025], [1.255, 0.09], [1.27, 0.20]], 48, true);
-    m.lathe(&cowl, c, ax, &[[1.27, 0.20], [1.285, 0.45], [1.292, 0.9], [1.292, 1.9]], 48, true);
+    // (The lip's bare metal, a satin aluminium, reaches well back inside and
+    // out: plane.wgsl `lip747`. Photographs of a Delta 747-400's PW4056s:
+    // https://commons.wikimedia.org/wiki/File:Final_747_Flight_and_Nuptials_(39498015891).jpg)
+    m.lathe(&LINER, c, ax, &[[1.195, 1.30], [1.19, 1.0], [1.16, 0.6], [1.125, 0.36]], 72, true);
+    m.lathe(&cowl, c, ax, &[[1.125, 0.36], [1.10, 0.22], [1.088, 0.12], [1.091, 0.07], [1.102, 0.032], [1.118, 0.013], [1.136, 0.003], [1.158, 0.0], [1.18, 0.002], [1.203, 0.011], [1.225, 0.028], [1.242, 0.056], [1.255, 0.095], [1.264, 0.145], [1.27, 0.20], [1.279, 0.32], [1.285, 0.45], [1.292, 0.9], [1.292, 1.9]], 72, true);
     // Behind the fan: the dark duct and the core's intake.
     m.disc(&DARK, c + ax * 1.48, Vec3::NEG_Z, Vec3::Y, 1.19, 40);
     // The core's splitter lip, and the ring of outlet guide vanes behind the fan.
@@ -1212,8 +1242,9 @@ fn engine(e: [f32; 3], f: &Foil) -> (Mesh, Mesh, Mesh, Vec3) {
     m.lathe(&DARK, c, ax, &[[1.27, 1.88], [1.27, 2.5]], 48, false);
     m.lathe(&mt(mat::SATIN, 0.15, 0.15, 0.16), c, ax, &[[1.15, 2.95], [1.17, 2.2], [1.19, 1.48]], 48, true);
     // Core cowl, primary nozzle and plug.
-    m.lathe(&mt(mat::SATIN, 0.42, 0.43, 0.45), c, ax, &[[0.62, 1.5], [0.86, 2.2], [0.88, 2.97], [0.82, 3.8], [0.70, 4.8], [0.56, 5.94]], 40, true);
-    m.lathe(&NOZZLE, c, ax, &[[0.56, 5.94], [0.53, 5.96], [0.50, 5.80]], 40, false);
+    // (Bare metal, heat-stained toward the nozzle: `core747` in skin747.wgsl.)
+    m.lathe(&cowl, c, ax, &[[0.62, 1.5], [0.86, 2.2], [0.885, 2.6], [0.88, 2.97], [0.855, 3.4], [0.82, 3.8], [0.765, 4.3], [0.70, 4.8], [0.63, 5.4], [0.56, 5.94]], 56, true);
+    m.lathe(&NOZZLE, c, ax, &[[0.56, 5.94], [0.53, 5.96], [0.50, 5.80]], 56, false);
     m.lathe(&NOZZLE, c, ax, &[[0.47, 5.70], [0.47, 5.94], [0.38, 6.4], [0.20, 6.95], [0.02, 7.27], [0.0, 7.28]], 40, true);
     // Cowl latches along the bottom, and the pylon.
     for k in 0..5 {
@@ -1224,29 +1255,69 @@ fn engine(e: [f32; 3], f: &Foil) -> (Mesh, Mesh, Mesh, Vec3) {
     // over the fan cowl and back along the core to under the wing.
     let wk = wing_sect(e[0]);
     let wing_lo = f.pt(e[0], 0.25, -1.0, -1.0).y;
-    let (y0, y1) = (c.y + 1.10, wing_lo + 0.35);
+    let y1 = wing_lo + 0.35;
     let (f0, f1) = (c.z + 0.85, wk.le.z - 0.6);
     let (b0, b1) = (c.z + 6.0, wk.le.z + 0.62 * wk.c);
-    let pylon = Foil {
-        at: Box::new(move |s: f32| {
-            let u = s.clamp(0.0, 1.0);
-            let le = Vec3::new(e[0], y0 + (y1 - y0) * u, f0 + (f1 - f0) * u);
-            let c = (b0 + (b1 - b0) * u) - le.z;
-            Sect { le, c, cdir: Vec3::Z, up: Vec3::X, tf: 1.0 }
-        }),
-        t: 0.11,
-        camber: 0.0,
+    // A slab-sided box about 0.5 m wide with a rounded nose, drawn in to an
+    // edge over its last third (width estimated from the photographs cited
+    // above and of PH-BFM's wing at Schiphol, Wikimedia Commons). Its foot
+    // follows the fan cowl's top, then goes down through the fan duct into
+    // the core cowl, and rises again behind the nozzle.
+    let low = |z: f32| -> f32 {
+        let e = z - c.z;
+        c.y + 1.24 - 0.70 * smoothstep(1.6, 2.3, e) + 0.75 * smoothstep(4.7, 6.6, e)
     };
-    pylon.skin(&mut m, &SKIN.pat(pat::NACELLE), 0.0, 1.0, 10, &|_| 0.0, &|_| 1.0, 18, false);
+    // Its rounded back rises from the cowl's top to the wing's leading edge
+    // and goes into the wing.
+    let ridge = |z: f32| -> f32 {
+        let t = ((z - f0) / (f1 - f0)).clamp(0.0, 1.0);
+        let top = c.y + 1.27;
+        (top + (y1 - top) * (t * 0.72 + 0.28 * smoothstep(0.0, 1.0, t))).max(low(z) + 0.02)
+    };
+    const NT: usize = 34;
+    let rows: Vec<Vec<SP>> = (0..=16)
+        .map(|i| {
+            // v 0..0.8 up the flat side, 0.8..1 over the back.
+            let v = if i <= 8 { 0.8 * i as f32 / 8.0 } else { 0.8 + 0.2 * (FRAC_PI_2 * (i - 8) as f32 / 8.0).sin() };
+            let z1 = b0 + (b1 - b0) * v;
+            (0..=2 * NT)
+                .map(|j| {
+                    let (side, q) = if j <= NT { (1.0f32, 1.0 - j as f32 / NT as f32) } else { (-1.0, (j - NT) as f32 / NT as f32) };
+                    // (bunched at the nose)
+                    let t = q.powf(1.6);
+                    let z = f0 + (z1 - f0) * t;
+                    let nose = 1.0 - (1.0 - ((z - f0) / 1.5).min(1.0)).powi(2);
+                    let round = (1.0 - ((v - 0.8) / 0.2).max(0.0).powi(2)).max(0.0).sqrt();
+                    let w = 0.25 * nose.max(0.0).sqrt() * (1.0 - smoothstep(0.60, 1.0, t)).max(0.03) * round;
+                    let (lo, hi) = (low(z), ridge(z));
+                    // The back's rounding keeps its own radius however tall the side is.
+                    let h = (hi - lo).max(0.02);
+                    let cap = (0.30f32).min(h * 0.5);
+                    let y = if v <= 0.8 { lo + (h - cap) * v / 0.8 } else { hi - cap * (1.0 - (v - 0.8) / 0.2) };
+                    (Vec3::new(e[0] + side * w, y, z), [v, side * t], 0.0)
+                })
+                .collect()
+        })
+        .collect();
+    let pm = SKIN.pat(pat::NACELLE);
+    let flip = {
+        let mut t = Mesh::default();
+        t.grid(&pm, &rows, false, false);
+        t.v[6 * (2 * NT + 1) + NT / 2].nrm[0] < 0.0
+    };
+    m.grid(&pm, &rows, false, flip);
+    // The drain mast under the fan cowl.
+    let dm = [Vec2::new(-0.10, 0.02), Vec2::new(0.10, 0.02), Vec2::new(0.16, -0.13), Vec2::new(0.07, -0.13)];
+    m.slab(&mt(mat::PAINT, 0.62, 0.62, 0.62), &dm, &[], c + Vec3::new(0.013, -1.292, 1.72), Vec3::Z, Vec3::Y, 0.026);
     // The reverser sleeve.
     let mut rev = Mesh::default();
-    rev.lathe(&cowl, c, ax, &[[1.292, 1.9], [1.29, 2.3], [1.265, 2.7], [1.225, 2.97]], 48, true);
-    rev.lathe(&mt(mat::SATIN, 0.5, 0.5, 0.52), c, ax, &[[1.225, 2.97], [1.20, 2.98], [1.15, 2.95]], 48, false);
+    rev.lathe(&cowl, c, ax, &[[1.292, 1.9], [1.291, 2.1], [1.286, 2.3], [1.277, 2.5], [1.263, 2.7], [1.245, 2.85], [1.225, 2.97]], 72, true);
+    rev.lathe(&mt(mat::SATIN, 0.5, 0.5, 0.52), c, ax, &[[1.225, 2.97], [1.20, 2.98], [1.15, 2.95]], 72, false);
     // The fan: spinner and 38 blades.
     let mut fan = Mesh::default();
     // (tip first, so the lathe's normals face out)
     let sp: Vec<[f32; 2]> = (0..=14).map(|k| { let u = k as f32 / 14.0; [0.44 * (1.0 - (1.0 - u).powf(2.2)).max(0.0).sqrt(), 0.72 + 0.42 * u] }).collect();
-    fan.lathe(&mt(mat::SATIN, 0.20, 0.20, 0.21).pat(pat::SPINNER), c, ax, &sp, 32, true);
+    fan.lathe(&mt(mat::SATIN, 0.20, 0.20, 0.21).pat(pat::SPINNER), c, ax, &sp, 48, true);
     fan.disc(&mt(mat::SATIN, 0.20, 0.20, 0.21), c + ax * 1.14, Vec3::Z, Vec3::Y, 0.44, 32);
     for k in 0..38 {
         let a0 = k as f32 / 38.0 * TAU;
@@ -1265,8 +1336,10 @@ fn engine(e: [f32; 3], f: &Foil) -> (Mesh, Mesh, Mesh, Vec3) {
             t: 0.06,
             camber: 0.03,
         };
-        blade.skin(&mut fan, &TITANIUM, 0.45, 1.175, 6, &|_| 0.0, &|_| 1.0, 6, false);
+        blade.skin(&mut fan, &TITANIUM, 0.45, 1.175, 8, &|_| 0.0, &|_| 1.0, 6, false);
     }
+    // The blades' part-span shrouds, meeting in a ring two thirds of the way out.
+    fan.lathe(&TITANIUM, c, ax, &[[0.905, 1.09], [0.905, 1.03], [0.912, 1.022], [0.920, 1.03], [0.920, 1.09]], 76, false);
     (m, rev, fan, c)
 }
 
@@ -1424,12 +1497,79 @@ fn tail(b: &mut Builder) {
 
 // ---------------------------------------------------------------- landing gear
 
+/// Forged wheel alloy under its grey paint and brake dust.
+const HUB: Mat = mt(mat::SATIN, 0.34, 0.34, 0.33);
+/// The flange round the rim, rubbed bright by the tyre fitters.
+const FLANGE: Mat = mt(mat::SATIN, 0.50, 0.50, 0.49);
+
+/// One of the 747's wheels, its outer face towards `axis`: a fat-shouldered
+/// tyre (H49 x 19 on a 22 in rim), and a forged wheel whose outer half is
+/// pierced by eighteen slots, dark between the spokes, round a hub with its
+/// bearing cap and axle nut. Counted and proportioned from
+/// https://commons.wikimedia.org/wiki/File:N472MC_(40860028301).jpg and
+/// https://commons.wikimedia.org/wiki/File:Ba_b747-400_g-civx_maingeardetail_arp.jpg.
+fn wheel747(m: &mut Mesh, c: Vec3, axis: Vec3, r: f32, half_w: f32, rim: f32) {
+    let ax = axis.normalize();
+    let tyre: Vec<[f32; 2]> = [(0.0f32, -0.76f32), (0.10, -0.90), (0.28, -0.985), (0.45, -1.0), (0.62, -0.97), (0.77, -0.88), (0.89, -0.73), (0.965, -0.54), (0.995, -0.30), (1.0, 0.0), (0.995, 0.30), (0.965, 0.54), (0.89, 0.73), (0.77, 0.88), (0.62, 0.97), (0.45, 1.0), (0.28, 0.985), (0.10, 0.90), (0.0, 0.76)]
+        .iter()
+        .map(|&(a, b)| [rim + (r - rim) * a, b * half_w])
+        .collect();
+    m.lathe(&RUBBER.pat(pat::TREAD), c, ax, &tyre, 60, true);
+    // Outer half: the flange, the barrel going in, the dark behind the slots.
+    let h = |k: f32| k * half_w;
+    m.lathe(&FLANGE, c, ax, &[[rim + 0.012, h(0.72)], [rim + 0.016, h(0.86)], [rim + 0.010, h(0.90)], [rim - 0.006, h(0.89)], [rim - 0.018, h(0.80)]], 48, true);
+    m.lathe(&HUB, c, ax, &[[rim - 0.018, h(0.80)], [rim - 0.034, h(0.40)]], 48, false);
+    m.disc(&DARK, c + ax * h(0.40), ax, ax.any_orthonormal_vector(), rim - 0.033, 40);
+    let u = ax.any_orthonormal_vector();
+    let w = ax.cross(u);
+    let quad = |m: &mut Mesh, p: [Vec3; 4], n: Vec3| {
+        let q = if (p[1] - p[0]).cross(p[2] - p[0]).dot(n) < 0.0 { [p[3], p[2], p[1], p[0]] } else { p };
+        m.quad(&HUB, q);
+    };
+    let (r0, r1) = (0.105f32, rim - 0.024);
+    for k in 0..18 {
+        let a = k as f32 / 18.0 * TAU;
+        let (rad, tan) = (u * a.cos() + w * a.sin(), w * a.cos() - u * a.sin());
+        let at = |r: f32, s: f32, z: f32| c + rad * r + tan * s + ax * z;
+        let (w0, w1, z0, z1) = (0.0125f32, 0.0185f32, h(0.70), h(0.64));
+        quad(m, [at(r0, -w0, z0), at(r1, -w1, z1), at(r1, w1, z1), at(r0, w0, z0)], ax);
+        for sg in [-1.0f32, 1.0] {
+            quad(m, [at(r0, sg * w0, z0), at(r1, sg * w1, z1), at(r1, sg * w1, h(0.40)), at(r0, sg * w0, h(0.40))], tan * sg);
+        }
+    }
+    // Hub, bearing cap and axle nut.
+    m.lathe(&HUB, c, ax, &[[0.118, h(0.40)], [0.118, h(0.70)], [0.106, h(0.735)], [0.078, h(0.75)], [0.074, h(0.96)], [0.062, h(1.0)], [0.030, h(1.0)]], 28, false);
+    m.lathe(&STEEL, c, ax, &[[0.030, h(1.0)], [0.030, h(1.06)], [0.0, h(1.06)]], 6, false);
+    // Inner half: a closed face behind the brake.
+    m.lathe(&HUB, c, ax, &[[0.0, h(-0.66)], [rim * 0.78, h(-0.68)], [rim - 0.012, h(-0.84)], [rim + 0.010, h(-0.88)], [rim + 0.014, h(-0.72)]], 36, false);
+}
+
+/// A torque link: two arms coming together from `a` (spread `wa` either side
+/// along `x`) to the apex `b`, tied across near the wide end.
+fn scissor(m: &mut Mesh, a: Vec3, b: Vec3, x: Vec3, wa: f32, wb: f32, r: f32) {
+    for sg in [-1.0f32, 1.0] {
+        m.tube(&STRUT, &[a + x * (sg * wa), b + x * (sg * wb)], &|t| r * (1.15 - 0.3 * t), 10, true);
+    }
+    let t = 0.35;
+    let (q, wq) = (a.lerp(b, t), wa + (wb - wa) * t);
+    m.tube(&STRUT, &[q - x * wq, q + x * wq], &|_| r * 0.7, 8, true);
+    m.tube(&STEEL, &[a - x * (wa + 0.03), a + x * (wa + 0.03)], &|_| r * 0.8, 10, true);
+}
+/// A hydraulic cylinder from `a`, its polished rod reaching on to `b`.
+fn jack(m: &mut Mesh, a: Vec3, b: Vec3, r: f32) {
+    let q = a.lerp(b, 0.58);
+    m.tube(&STRUT, &[a, q], &|_| r, 12, true);
+    let d = (b - a).normalize();
+    m.lathe(&STEEL, q, d, &[[r * 1.18, -0.05], [r * 1.18, 0.0], [r * 0.7, 0.02], [r * 0.5, 0.02]], 12, false);
+    m.tube(&CHROME, &[q, b], &|_| r * 0.52, 10, true);
+}
+
 /// A truck's four wheels on two axles: the front pair, the rear pair (each one mesh).
 fn wheel_pair(axle: Vec3, half_w: f32, rim: f32) -> Mesh {
     let mut m = Mesh::default();
     for sx in [-1.0f32, 1.0] {
         let c = axle + Vec3::X * (sx * TRUCK_W * 0.5);
-        wheel(&mut m, c, Vec3::X * sx, TYRE_R, half_w, rim, true);
+        wheel747(&mut m, c, Vec3::X * sx, TYRE_R, half_w, rim);
     }
     m.tube(&STRUT, &[axle - Vec3::X * (TRUCK_W * 0.5 - 0.2), axle + Vec3::X * (TRUCK_W * 0.5 - 0.2)], &|_| 0.08, 12, true);
     // Carbon brake stacks inboard of each wheel: the housing with its ring of
@@ -1477,6 +1617,22 @@ fn main_gear(b: &mut Builder, names: [[&'static str; 2]; 5], pivot: Vec3, axle: 
         let rr = 0.24 - 0.04 * t;
         leg.lathe(&STRUT, p, down, &[[rr + 0.005, -0.025], [rr + 0.035, -0.02], [rr + 0.035, 0.02], [rr + 0.005, 0.025]], 18, false);
     }
+    // The gland housing at the cylinder's foot with the yellow band above it,
+    // the hinge line's second brace, the lugs its links pin to.
+    let fat = |r: f32| r + 0.004;
+    leg.lathe(&STRUT, low, down, &[[fat(0.205), -0.52], [0.232, -0.48], [0.232, -0.16], [fat(0.205), -0.13], [fat(0.205), -0.05], [0.240, -0.03], [0.240, 0.05], [0.17, 0.07]], 24, false);
+    leg.lathe(&mt(mat::PAINT, 0.55, 0.36, 0.02), low, down, &[[0.2335, -0.24], [0.2345, -0.235], [0.2345, -0.19], [0.2335, -0.185]], 24, false);
+    let brace_b = pivot + down * (len * 0.40);
+    leg.tube(&STRUT, &[brace_b, pivot + axis * 0.42 + down * 0.02], &|t| 0.075 - 0.015 * t, 10, true);
+    leg.tube(&STRUT, &[brace_b, pivot - axis * 0.42 + down * 0.02], &|t| 0.075 - 0.015 * t, 10, true);
+    leg.rbox(&STRUT, brace_b, Vec3::new(0.27, 0.14, 0.27), 0.05, Quat::from_rotation_arc(Vec3::Y, -down));
+    jack(&mut leg, pivot + side * 0.55 + down * 0.05, pivot + down * (len * 0.52) + side * 0.24, 0.07);
+    // More of the plumbing: a bundle of lines down the cylinder's back, tied at the clamps.
+    for k in 0..4 {
+        let a = 0.5 + k as f32 * 0.13;
+        let o = (axis * a.cos() - side * a.sin()).normalize() * -1.0;
+        leg.tube(if k % 2 == 0 { &HOSE } else { &PIPE }, &[top + o * 0.265, top.lerp(low, 0.5) + o * (0.250 + 0.01 * (k % 2) as f32), low + o * 0.262], &|_| 0.010 + 0.003 * (k % 3) as f32, 6, true);
+    }
     // The slot door: flush with the skin when stowed, so modelled there and
     // carried back to where it sits with the gear down.
     if slot.len() >= 4 {
@@ -1513,10 +1669,20 @@ fn main_gear(b: &mut Builder, names: [[&'static str; 2]; 5], pivot: Vec3, axle: 
     // Torque links in front of the strut.
     let fwd = Vec3::NEG_Z;
     let mid = (low + axle) * 0.5 + fwd * 0.28;
-    oleo.tube(&STRUT, &[low + fwd * 0.12, mid], &|_| 0.05, 8, true);
-    oleo.tube(&STRUT, &[mid, axle - down * 0.25 + fwd * 0.1], &|_| 0.045, 8, true);
-    oleo.tube(&STEEL, &[mid - Vec3::X * 0.07, mid + Vec3::X * 0.07], &|_| 0.03, 10, true);
+    scissor(&mut oleo, low + fwd * 0.20, mid, Vec3::X, 0.17, 0.05, 0.048);
+    scissor(&mut oleo, axle - down * 0.25 + fwd * 0.16, mid, Vec3::X, 0.16, 0.05, 0.045);
+    oleo.tube(&STEEL, &[mid - Vec3::X * 0.10, mid + Vec3::X * 0.10], &|_| 0.034, 12, true);
+    // The fork over the truck's pivot, and the pivot pin through it.
+    oleo.lathe(&STRUT, axle, -down, &[[0.24, 0.0], [0.25, 0.10], [0.21, 0.24], [0.175, 0.34], [0.165, 0.36]], 20, true);
+    oleo.tube(&STEEL, &[axle - Vec3::X * 0.25, axle + Vec3::X * 0.25], &|_| 0.075, 16, true);
+    // The truck positioner: a jack from the piston's foot to the beam's front.
+    jack(&mut oleo, axle - down * 0.62 + fwd * 0.17, axle + fwd * (TRUCK_L * 0.40) - down * 0.10, 0.052);
     // The brake hoses looping down to the truck.
+    for k in 0..3 {
+        let q = (axis * (0.75 - 0.3 * k as f32) + side * (0.5 + 0.25 * k as f32)).normalize();
+        let bow = 0.34 + 0.05 * k as f32;
+        oleo.tube(&HOSE, &[low + q * 0.23 - down * 0.10, low + q * bow + down * 0.16, low.lerp(axle, 0.55) + q * (bow + 0.03), axle - down * 0.42 + q * 0.28, axle - down * 0.20 + q * 0.16], &|_| 0.014, 7, true);
+    }
     let q = (axis * 0.8 + side * 0.6).normalize();
     oleo.tube(&HOSE, &[low + q * 0.22 - down * 0.25, low + q * 0.30 + down * 0.25, axle - down * 0.3 + q * 0.2], &|_| 0.016, 8, true);
     let up = -down;
@@ -1586,11 +1752,22 @@ fn gear(b: &mut Builder) {
     nl.tube(&STRUT, &[NOSE_PIVOT - down * 0.08, low], &|t| 0.17 - 0.02 * t, 16, true);
     nl.tube(&STEEL, &[NOSE_PIVOT - Vec3::X * 0.4, NOSE_PIVOT + Vec3::X * 0.4], &|_| 0.1, 12, true);
     // The drag brace forward to the well's front, and the taxi lights on the strut.
-    nl.tube(&STRUT, &[NOSE_PIVOT + down * 1.1, NOSE_PIVOT + Vec3::new(0.0, 0.05, -1.45)], &|_| 0.07, 10, true);
-    for sx in [-0.12f32, 0.12] {
-        let c = NOSE_PIVOT + down * 1.35 + Vec3::new(sx, 0.0, -0.2);
-        nl.rbox(&STRUT, c, Vec3::new(0.06, 0.07, 0.06), 0.02, Quat::IDENTITY);
-        nl.disc(&mt(mat::LAMP, 0.95, 0.92, 0.85).x(lamp::LANDING), c + Vec3::new(0.0, 0.0, -0.062), Vec3::NEG_Z, Vec3::Y, 0.05, 14);
+    for sx in [-1.0f32, 1.0] {
+        nl.tube(&STRUT, &[NOSE_PIVOT + down * 1.1 + Vec3::X * (sx * 0.12), NOSE_PIVOT + Vec3::new(sx * 0.42, 0.05, -1.45)], &|_| 0.055, 10, true);
+        // The trunnion's own side stays.
+        nl.tube(&STRUT, &[NOSE_PIVOT + down * 0.95 + Vec3::X * (sx * 0.13), NOSE_PIVOT + Vec3::X * (sx * 0.40)], &|_| 0.05, 10, true);
+    }
+    nl.lathe(&STRUT, NOSE_PIVOT + down * 1.1, down, &[[0.165, -0.14], [0.215, -0.10], [0.215, 0.10], [0.165, 0.14]], 20, false);
+    for sx in [-0.21f32, 0.21] {
+        let c = NOSE_PIVOT + down * 1.42 + Vec3::new(sx, 0.0, -0.16);
+        nl.lathe(&STRUT, c, Vec3::NEG_Z, &[[0.0, -0.10], [0.06, -0.08], [0.088, -0.01], [0.092, 0.05], [0.082, 0.055]], 20, true);
+        nl.disc(&mt(mat::LAMP, 0.95, 0.92, 0.85).x(lamp::LANDING), c + Vec3::new(0.0, 0.0, -0.05), Vec3::NEG_Z, Vec3::Y, 0.083, 20);
+        nl.tube(&STRUT, &[c, NOSE_PIVOT + down * 1.42], &|_| 0.022, 8, true);
+    }
+    // The steering jacks either side of the collar.
+    for sx in [-1.0f32, 1.0] {
+        jack(&mut nl, low - down * 0.02 + Vec3::new(sx * 0.27, 0.0, 0.26), low - down * 0.02 + Vec3::new(sx * 0.20, 0.0, -0.24), 0.052);
+        nl.rbox(&STRUT, low - down * 0.02 + Vec3::new(sx * 0.22, 0.0, 0.20), Vec3::new(0.09, 0.045, 0.05), 0.015, Quat::IDENTITY);
     }
     for o in [0.0f32, 0.04] {
         let q = Vec3::new(0.19, 0.0, 0.0) + Vec3::Z * (0.08 + o);
@@ -1602,7 +1779,11 @@ fn gear(b: &mut Builder) {
     // Steering collar, then the oleo, then the wheels.
     let mut st = Mesh::default();
     st.lathe(&STEEL, low + down * 0.05, down, &[[0.22, 0.0], [0.22, 0.12], [0.18, 0.15]], 18, false);
-    st.tube(&STRUT, &[low + down * 0.2 + Vec3::Z * 0.2, low + down * 0.55 + Vec3::Z * 0.32, NOSE_AXLE - down * 0.3 + Vec3::Z * 0.18], &|_| 0.045, 8, true);
+    // (The torque links ahead of the strut, as PH-BFI's photograph shows.)
+    let knee = low + down * 0.52 - Vec3::Z * 0.42;
+    scissor(&mut st, low + down * 0.12 - Vec3::Z * 0.18, knee, Vec3::X, 0.13, 0.04, 0.036);
+    scissor(&mut st, NOSE_AXLE - down * 0.14 - Vec3::Z * 0.12, knee, Vec3::X, 0.12, 0.04, 0.034);
+    st.tube(&STEEL, &[knee - Vec3::X * 0.08, knee + Vec3::X * 0.08], &|_| 0.026, 10, true);
     let steer = b.add("nose steering", G_GEAR, st, Anim::hinge(Drive::new(Input::Steer, 1.0)), NOSE_AXLE, down, Some(leg));
     b.role(steer, Role::Gear(0));
     let mut ol = Mesh::default();
@@ -1612,7 +1793,7 @@ fn gear(b: &mut Builder) {
     b.role(oleo, Role::Gear(0));
     let mut nw = Mesh::default();
     for sx in [-1.0f32, 1.0] {
-        wheel(&mut nw, NOSE_AXLE + Vec3::X * (sx * NOSE_TRACK), Vec3::X * sx, TYRE_R, 0.215, 0.254, false);
+        wheel747(&mut nw, NOSE_AXLE + Vec3::X * (sx * NOSE_TRACK), Vec3::X * sx, TYRE_R, 0.215, 0.254);
     }
     let k = b.add("nose wheels", G_GEAR, nw, Anim::hinge(Drive::new(Input::Wheel(0), -1.0)), NOSE_AXLE, Vec3::X, Some(oleo));
     b.role(k, Role::Gear(0));

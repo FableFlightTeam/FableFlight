@@ -31,7 +31,7 @@ pub mod loads;
 pub mod rotor;
 pub mod trim;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 #[cfg(test)]
 mod damage_tests;
 
@@ -196,8 +196,6 @@ impl HeliState {
 const HAND: DVec3 = DVec3::new(0.50, 0.65, 0.70);
 /// The collective's speed under the keys (of its travel a second), going up.
 const LEVER_RATE: f64 = 0.22;
-/// The pedals' trim for the collective's whole travel in the hover (stick units).
-const COLLECTIVE_YAW: f64 = 1.3;
 
 /// The blade pitches for a collective lever position (0..1) and the cyclic
 /// and pedals (stick units). The cyclic is phased so a fore-and-aft stick
@@ -318,10 +316,10 @@ impl Plane {
         let (Some(rc), Some(h)) = (self.spec.rotor, self.heli()) else { return [[0.0; 4]; 3] };
         let mr = &rc.main;
         let w = h.rotor.omega.max(0.0);
-        // The sag at rest (est. 6 cm at the tip of a 5.4 m composite blade),
+        // The sag at rest (`MainRotor::sag`),
         // straightened as the blades spin up (centrifugal stiffening).
         let wc = 0.25 * mr.omega();
-        let sag = -0.06 * mr.radius / 5.4 / (1.0 + (w / wc).powi(2));
+        let sag = -mr.sag / (1.0 + (w / wc).powi(2));
         match role {
             Role::Blade(k) => {
                 let Some(b) = h.rotor.blades.get(k as usize) else { return [[0.0; 4]; 3] };
@@ -418,6 +416,9 @@ impl Plane {
             8 => sw(0),
             9 => sw(1),
             10 => h.show_fan,
+            15 => h.afcs.sas as u8 as f64,
+            16 => h.engines.iter().any(|e| e.starter) as u8 as f64,
+            17 => self.anti_ice as u8 as f64,
             // how far each cross tube's end is pushed up (m): left front,
             // right front, left aft, right aft, the lasting sag and the bend
             11..=14 => {
@@ -505,7 +506,7 @@ impl Plane {
             e.ng = engine_ng(rc, 90_000.0, &amb);
             e.tot = engine::tot_at(&rc.power, e.ng, &amb);
         }
-        hs.gov_i = 2.0 * 90_000.0;
+        hs.gov_i = rc.power.count as f64 * 90_000.0;
         self.heli = Some(hs);
         (self.throttle, self.charge, self.power) = (0.0, 0.0, 0.1);
         (self.running, self.ignition, self.mixture) = (true, true, 1.0);
@@ -660,14 +661,13 @@ impl Plane {
             hs.trim.z += c.beep[1] * rc.afcs.beep * dt;
         }
         // The collective's torque taken by the pedals with it, while the feet are
-        // off them (the AFCS's yaw axis; the slope from the hover trims, where the
-        // fan's pedal goes 1.3 left for the lever's whole travel)
+        // off them (the AFCS's yaw axis: `Afcs::collective_yaw`)
         if hs.afcs.sas && rc.afcs.axes >= 3 && !sense.on_ground && hs.dev.y.abs() < 0.04 {
             let slow = 1.0 - smooth(20.0, 40.0, ias);
-            hs.trim.y -= COLLECTIVE_YAW * mr.direction * (0.4 + 0.6 * slow) * (self.throttle - lever0);
+            hs.trim.y -= rc.afcs.collective_yaw * mr.direction * (0.4 + 0.6 * slow) * (self.throttle - lever0);
         }
         hs.trim = (hs.trim + hs.afcs.trim_rate * dt).clamp(DVec3::splat(-1.0), DVec3::splat(1.0));
-        hs.controls = (hs.trim + hs.dev + hs.afcs.series).clamp(DVec3::splat(-1.0), DVec3::splat(1.0));
+        hs.controls = (hs.trim + hs.dev + hs.afcs.series + hs.afcs.bar).clamp(DVec3::splat(-1.0), DVec3::splat(1.0));
         self.stick = hs.controls;
         hs.pitches = pitches(rc, self.throttle, hs.controls);
 
@@ -702,7 +702,9 @@ impl Plane {
         let amb = self.heli_ambient(h);
         let pp = &rc.power;
         let elec = self.sys.powered();
-        let fuel_ok = self.fuel > 0.0;
+        // (a type started by hand: its main fuel switch, and the starter's trigger)
+        let fuel_ok = self.fuel > 0.0 && (!pp.trigger || self.switches >> crate::aircraft::rotorcraft::bits::PUMP_1 & 1 != 0);
+        let crank = !pp.trigger || c.starter || hs.auto;
         let dead = self.dmg.engine <= 0.0;
         if dead {
             for e in hs.engines.iter_mut() {
@@ -741,7 +743,7 @@ impl Plane {
         let mut p_eng = 0.0;
         let mut ffl = 0.0;
         for e in hs.engines.iter_mut() {
-            p_eng += e.step(pp, &rc.xmsn, dt, per, nr, hs.nr_ref, oei, fuel_ok, elec, &amb);
+            p_eng += e.step(pp, &rc.xmsn, dt, per, nr, hs.nr_ref, oei, fuel_ok, elec, crank, &amb);
             ffl += e.fuel_flow;
         }
         let w_eff = omega.max(0.08 * w0);
@@ -836,7 +838,12 @@ impl Plane {
             self.notes.push("ROTOR OVERSPEED".to_string());
         }
         hs.mast_moment = hs.rotor.hub_moment.length();
-        hs.mast_frac = hs.mast_moment / lim.mast;
+        // (a teetering hub: how near its flapping is to the stops)
+        hs.mast_frac = match lim.flap {
+            Some(stop) if nr > 0.3 => hs.rotor.beta1c.hypot(hs.rotor.beta1s) / stop,
+            Some(_) => 0.0,
+            None => hs.mast_moment / lim.mast,
+        };
         w.mast = hs.mast_frac > 1.0;
         hs.over.mast += (hs.mast_frac - 1.0).max(0.0) * dt;
         for b in hs.rotor.blades.iter_mut() {
@@ -906,6 +913,7 @@ impl Plane {
         self.on_ground = false;
         hs.skid_load = 0.0;
         hs.skid_flex = [[0.0; 2]; 2];
+        hs.harm.walled = false;
         // The ground further over the CG than it could have flown into it in a
         // step: terrain that has just loaded in finer than the guess it was
         // flying over (or was started on). It is put back over the ground,
@@ -923,27 +931,49 @@ impl Plane {
         }
         // the blades against the ground, buildings, trees, water and the tail boom
         self.heli_strikes(hs, rc, world, cg, 1.0 / 180.0);
+        let reach = 2.0 * rc.main.radius + 10.0;
         let near = {
             let (la, lo, _) = geo::pos_to_lla(self.pos);
-            world.ground(la, lo).is_some_and(|g| h - g.h < 2.0 * rc.main.radius + 10.0)
+            world.ground(la, lo).is_some_and(|g| h - g.h < reach)
         };
-        if !near {
+        // a building beside it or under it, as far out as the airframe reaches
+        // (flown level into a wall, the nose is in it before the CG is over it)
+        let near_bld = !near && {
+            let span = spec.contacts.iter().map(|c| DVec3::from(c.0)).chain(spec.tail_pts.iter().map(|p| DVec3::from(*p))).map(|p| (p - cg).length()).fold(0.0, f64::max);
+            let (e, nn, _) = geo::enu(self.pos);
+            [DVec3::ZERO, e, -e, nn, -nn].iter().any(|d| {
+                let (la, lo, _) = geo::pos_to_lla(self.pos + *d * span);
+                world.building(la, lo).is_some_and(|b| h < b.top + reach && h > b.base - reach)
+            })
+        };
+        if !near && !near_bld {
             return Ok(());
         }
+        // How deep a point is in what is under it (m; < 0: clear), whether that
+        // is water, the height of its surface, and the building, if it is one:
+        // a roof (or a bridge's deck) is stood on as the ground is, and a point
+        // more than `WALL` under it is inside the walls (`heli_wall`).
         let height = |p: DVec3| {
             let (la, lo, ph) = geo::pos_to_lla(p);
-            world.ground(la, lo).map(|g| (g.h - ph, g.water, g.h))
+            let g = world.ground(la, lo)?;
+            if let Some(b) = world.building(la, lo) {
+                if b.top > g.h && ph < b.top && ph > b.base - if b.bridge { 0.0 } else { 3.0 } {
+                    return Some((b.top - ph, false, b.top, Some((b.tile, b.idx))));
+                }
+            }
+            Some((g.h - ph, g.water, g.h, None))
         };
         let world_at = |p: DVec3| self.pos + self.rot * (p - cg);
         let up_b = self.rot.inverse() * upw;
         // the fan, the lowest thing aft: into the ground or the water, it is destroyed
         let fan_low = rc.anti.at - DVec3::Y * rc.anti.radius * 1.15;
-        if let Some((pen, water, _)) = height(world_at(fan_low)) {
+        if let Some((pen, water, _, bld)) = height(world_at(fan_low)) {
             let pv = self.vel + self.rot * self.omega.cross(fan_low - cg);
-            if pen > 0.0 && (pv.dot(upw) < -2.5 || water || pv.length() > 6.0) {
-                self.lose_fan(hs, rc, if water { "WATER" } else { "GROUND STRIKE" });
+            if pen > 0.0 && (pv.dot(upw) < -2.5 || water || pv.length() > 6.0 || (bld.is_some() && pen > WALL)) {
+                self.lose_fan(hs, rc, if water { "WATER" } else if bld.is_some() { "BUILDING" } else { "GROUND STRIKE" });
             }
         }
+        let boom_from = rc.structure.boom.iter().find(|b| b.2 < 0.3).map_or(f64::INFINITY, |b| b.0);
         // The skids: points along each tube's flat run, between its front and
         // rear legs, and up its toe, each a share of the cross tubes' spring.
         // What touches is the tube's underside (the leg's `at` is its centre).
@@ -1004,7 +1034,11 @@ impl Plane {
         for (at, k, cc, leg, side) in pts {
             let r = at - cg;
             let p = self.pos + self.rot * r - upw * legs[leg].wheel_r;
-            let Some((pen, water, gh)) = height(p) else { continue };
+            let Some((pen, water, gh, bld)) = height(p) else { continue };
+            if let Some(b) = bld.filter(|_| pen > WALL) {
+                self.heli_wall(hs, rc, r, at.z, boom_from, p, b)?;
+                continue;
+            }
             if side >= 0 {
                 depth[side as usize].push((at.z, pen));
             }
@@ -1093,13 +1127,16 @@ impl Plane {
                 }
             }
         }
-        let boom_from = rc.structure.boom.iter().find(|b| b.2 < 0.3).map_or(f64::INFINITY, |b| b.0);
         // the belly and the tail boom
         for (at, _) in spec.contacts.iter() {
             let r = DVec3::from(*at) - cg;
             let p = self.pos + self.rot * r;
-            let Some((pen, water, gh)) = height(p) else { continue };
+            let Some((pen, water, gh, bld)) = height(p) else { continue };
             if pen <= 0.0 {
+                continue;
+            }
+            if let Some(b) = bld.filter(|_| pen > WALL) {
+                self.heli_wall(hs, rc, r, at[2] as f64, boom_from, p, b)?;
                 continue;
             }
             let pv = self.vel + self.rot * self.omega.cross(r);
@@ -1108,7 +1145,7 @@ impl Plane {
                 return Err((Impact { pos: p, vel: self.vel, water, ground_h: gh, building: None }, "water"));
             }
             // (square onto the slope: flown level into a hillside it is the hill it hits)
-            let into = if water || pv.length() < rc.structure.hull_sink { vn } else {
+            let into = if water || bld.is_some() || pv.length() < rc.structure.hull_sink { vn } else {
                 let (la, lo, _) = geo::pos_to_lla(p);
                 vn.min(pv.dot(world.ground_normal(la, lo)))
             };
@@ -1131,6 +1168,21 @@ impl Plane {
             *force_w += f;
             *torque_b += r.cross(self.rot.inverse() * f);
         }
+        // the tail boom and the fin against a building's walls (a boom already
+        // broken off has nothing aft of its break left to strike)
+        for at in spec.tail_pts.iter() {
+            let at = DVec3::from(*at);
+            if self.dmg.tail.is_some() && at.z > boom_from {
+                continue;
+            }
+            let r = at - cg;
+            let p = self.pos + self.rot * r;
+            if let Some((pen, _, _, Some(b))) = height(p) {
+                if pen > WALL {
+                    self.heli_wall(hs, rc, r, at.z, boom_from, p, b)?;
+                }
+            }
+        }
         // over on its side, or no rotor left to fly on: a wreck (it plays out, then ends)
         if self.on_ground && hs.harm.wrecked.is_none() {
             let gone: f64 = self.dmg.blades.iter().take(rc.main.blades).map(|b| 1.0 - *b as f64).sum();
@@ -1151,7 +1203,50 @@ impl Plane {
         }
         Ok(())
     }
+
+    /// A point of the airframe (`r` from the CG, at body station `z`) inside a
+    /// building's walls, more than `WALL` under its roof: flown into the side
+    /// of it. The tail boom breaks off there; the cabin, at more than
+    /// `WALL_CRASH`, is crushed against it (the crash, the building with it);
+    /// slower, drifting into it, it is dented and shoved back off the wall.
+    #[allow(clippy::too_many_arguments)]
+    fn heli_wall(&mut self, hs: &mut HeliState, rc: &'static Rotorcraft, r: DVec3, z: f64, boom_from: f64, p: DVec3, b: (geo::TileId, usize)) -> Result<(), (Impact, &'static str)> {
+        let upw = self.pos.normalize();
+        let pv = self.vel + self.rot * self.omega.cross(r);
+        let sp = pv.length();
+        if z > boom_from {
+            if !self.dmg.tail.is_some() && sp > 3.0 {
+                self.lose_boom(hs, rc, z, "BUILDING");
+                self.vel *= 0.9;
+                return Ok(());
+            }
+            if self.dmg.tail.is_some() {
+                return Ok(());
+            }
+        } else if sp > WALL_CRASH {
+            let (_, _, ph) = geo::pos_to_lla(p);
+            return Err((Impact { pos: p, vel: self.vel, water: false, ground_h: ph, building: Some(b) }, "building"));
+        }
+        // (once a step, whichever point found the wall first)
+        if hs.harm.walled {
+            return Ok(());
+        }
+        hs.harm.walled = true;
+        self.dmg.hull = (self.dmg.hull + sp as f32 * 0.03).min(1.0);
+        self.dmg.vibe += 2.0;
+        let flat = pv - upw * pv.dot(upw);
+        let back = flat.normalize_or_zero();
+        self.pos -= back * 0.25;
+        self.vel -= flat * 1.15;
+        self.omega *= 0.4;
+        Ok(())
+    }
 }
+
+/// How far under a building's roof a point is inside its walls (m), not on it.
+const WALL: f64 = 1.0;
+/// The speed into a wall (m/s) the cabin is crushed at; slower, it bounces off.
+const WALL_CRASH: f64 = 6.0;
 
 /// The gas generator speed that gives `p` (W) from one engine (for air starts).
 fn engine_ng(rc: &Rotorcraft, p: f64, amb: &engine::Ambient) -> f64 {

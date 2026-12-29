@@ -74,8 +74,10 @@ fn aircraft_meet_the_basic_standard() {
         let crew = crewed(spec, &model.pieces);
         if let Some(rc) = spec.rotor {
             // a helicopter's width is its main rotor's disc
-            if (half.x as f64 - rc.main.radius).abs() > 0.1 * rc.main.radius {
-                fail(format!("model is {:.2} m wide each side but the main rotor's radius is {:.2} m", half.x, rc.main.radius));
+            // (a two-blader stands with its blades fore and aft: their reach from the mast, whichever way they lie)
+            let reach = model.pieces.iter().filter(|p| matches!(p.role, crate::airframe::Role::Blade(_))).flat_map(|p| p.mesh.v.iter().map(|v| (v.pos[0] as f64 - rc.main.hub.x).hypot(v.pos[2] as f64 - rc.main.hub.z))).fold(0.0, f64::max);
+            if (reach - rc.main.radius).abs() > 0.1 * rc.main.radius {
+                fail(format!("the blades reach {reach:.2} m but the main rotor's radius is {:.2} m", rc.main.radius));
             }
         } else if crew {
             // the wings reach the tip station the flight model uses
@@ -95,8 +97,10 @@ fn aircraft_meet_the_basic_standard() {
             }
         }
         let nose = spec.hard[0].as_vec3();
-        if (nose.z - lo.z).abs() > 0.1 * length + 0.3 {
-            fail(format!("nose hard point z {:.2} is far from the model's nose {:.2}", nose.z, lo.z));
+        // (a helicopter's blades may lie ahead of its nose)
+        let front = model.pieces.iter().filter(|p| p.vis == Vis::Always && !matches!(p.role, crate::airframe::Role::Blade(_) | crate::airframe::Role::RotorHead)).flat_map(|p| p.mesh.v.iter().map(|v| v.pos[2])).fold(f32::MAX, f32::min);
+        if (nose.z - front).abs() > 0.1 * length + 0.3 {
+            fail(format!("nose hard point z {:.2} is far from the model's nose {front:.2}", nose.z));
         }
         // gear legs under the airframe, tyres reaching about its lowest point
         for leg in spec.gear {

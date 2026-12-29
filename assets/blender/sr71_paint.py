@@ -17,20 +17,27 @@
 # colour comes from where on the aircraft it is, so the panels meet across
 # the views.
 #
-# The scheme is the SR-71A's in service: all over a black that is really a
-# very dark indigo, the "iron ball" paint that shed heat and soaked up radar,
-# baked toward grey-blue where the air heated it most and never quite the
-# same from one panel to the next. Under it the structure shows: the wing's
-# skins corrugated fore and aft so they could grow with the heat, the wedges
-# of radar-absorbing plastic let into the chines and every leading and
-# trailing edge (rows of triangles), big titanium panels held by thousands of
-# flush fasteners. Almost no markings: thin red lines round the places it is
-# safe to walk, a small star and "U.S. AIR FORCE" low on the forward fuselage,
-# the serial in red on the fins' outer faces (made up: 17992 was never built;
-# their inner faces are plain in the model, sr71.py `inner_faces`), small
-# insignia on one wing above and the other below. The ejector flaps and the
-# back of each nacelle are bare metal, tinted by the heat; underneath, the
-# fuel it wept from every tank seam on the ground has run aft and dried.
+# The scheme is the SR-71A's in service: all over a black that in daylight is a
+# dark, faintly warm grey, satin, never quite the same from one panel to the
+# next and drawn out into long pale and dark streaks fore and aft. Under it the
+# structure shows, faintly: the wing's skins corrugated fore and aft so they
+# could grow with the heat, the wedges of radar-absorbing plastic let into the
+# chines and every leading and trailing edge, big titanium panels on flush
+# fasteners. Almost no markings: thin orange-red lines round the places it is
+# safe to walk and round the refuelling receptacle, warnings by the cockpits, a
+# small star and "U.S. AIR FORCE" low on the forward fuselage, the serial in
+# red on the fins' outer faces (made up: 17992 was never built; their inner
+# faces are plain in the model, sr71.py `inner_faces`), small insignia on one
+# wing above and the other below. Underneath, the fuel it wept from every tank
+# seam on the ground has run aft, wet or dried.
+#
+# What it was judged against (Wikimedia Commons, https://commons.wikimedia.org/wiki/File:...):
+#   Sr-71_Blackbird_top-down_view.jpg (panels, louvres, walkway lines), Sr-71-composit.gif (where
+#   the plastic wedges are), SR71_closeup.jpg and SR-71_Blackbird_Cockpit_Windows_(48906494182).jpg
+#   (canopies, stencils), Lockheed_SR-71_Blackbird.jpg, SR-71_Over_Snow_Capped_Mountains.jpg and
+#   SR-71_seen_from_KC-135Q_tanker_1989.JPEG (its colour in sunlight), Under_the_nose_of_an_SR-71_
+#   Blackbird_(5735392453).jpg (the belly), Blackbird_SR-71_engine_nozzle.jpg (the nacelle's back).
+# Where each seam and hatch lies is an estimate in the style of those pictures, not a tracing.
 #
 # (Freshly rendered guides and masks are packed, grey and one-bit, on the
 # first run here.) The pictures can be touched up or replaced in any paint
@@ -56,67 +63,72 @@ OUT = ARGS[1] if len(ARGS) > 1 else os.path.join(os.path.dirname(HERE), "sr71_pa
 
 # The rectangles the pictures cover (GUIDE_* in sr71.py): metres across and
 # fore and aft, the station and height at their middle, pixels per metre
-# (a pixel is 23 mm).
-SPAN, LEN, MID_Y, MID_Z = 24.0, 36.0, 1.63, 1.0
-PX = 1536 / LEN
+# (a pixel is 12 mm).
+LEN, MID_Y, MID_Z = 33.0, 1.10, 1.0
+SPAN = LEN * 1440 / 2688
+PX = 2688 / LEN
 
 # ---------------------------------------------------------------- the scheme (sRGB; metres, Blender frame: x right, y forward, z up)
-BLACK = (37, 39, 47)          # the paint: a very dark indigo
-HEATED = (66, 72, 88)         # baked toward grey-blue where it ran hottest
-DIELECTRIC = (41, 37, 36)     # the plastic wedges and the nose: a browner, flatter black
-TITANIUM = (104, 106, 112)    # where the paint has worn through
-METAL = (112, 108, 104)       # bare metal: the ejector flaps, the back of the nacelles
-STRAW, BLUED, PURPLE, SOOT = (146, 118, 76), (70, 78, 116), (98, 70, 104), (22, 21, 21)
-GLASS, FRAME = (26, 29, 32), (22, 23, 25)
-RED = (126, 30, 28)           # walkway lines, the serial, the lettering: a dull red that hardly shows from any distance
-WALK_LINE = 0.022             # how wide the walkway lines are (one pixel)
-PANEL_TONE = 0.30             # how far one panel's black may differ from the next's (more, and from far off it is a quilt)
-INSIGNIA_BLUE, INSIGNIA_WHITE, INSIGNIA_RED = (27, 40, 68), (214, 214, 208), (150, 34, 38)
-FUEL_WET, FUEL_DRY = (20, 20, 22), (84, 74, 60)   # JP-7: fresh, and what it leaves when it dries
+BLACK = (46, 48, 54)          # the paint as the camera sees it in daylight
+WARM, COOL = (50, 48, 47), (43, 47, 55)   # which way it drifts
+HEATED = (62, 61, 62)         # baked paler where it ran hottest
+PLASTIC = (39, 40, 44)        # the plastic wedges and the nose: flatter and darker
+TITANIUM = (104, 104, 104)    # where the paint has worn through
+SCORCHED = (42, 38, 37)       # the ejectors' shrouds
+DUSTY = (74, 74, 75)          # scuffs, boots, chalk
+GLASS, FRAME = (26, 29, 32), (30, 30, 31)
+RED = (128, 40, 34)           # walkway lines, the serial, the lettering
+WALK_LINE = 0.024             # how wide the walkway lines are (two pixels)
+PANEL_TONE = 0.11             # how far one panel's black may differ from the next's
+INSIGNIA_BLUE, INSIGNIA_WHITE, INSIGNIA_RED = (28, 38, 64), (176, 176, 172), (124, 36, 38)
+FUEL_WET, FUEL_DRY = (25, 25, 26), (74, 70, 64)   # JP-7: fresh, and what it leaves when it dries
 
 SERIAL = "17992"                               # (made up: the last built was 17981)
 FIN_SERIAL = (-9.45, 1.92, 0.36)               # station, height of its middle, digit height
 LETTERING = "U.S. AIR FORCE"
-FUSELAGE_LETTERING = (5.05, 0.32, 0.21)        # station, height, letter height
-FUSELAGE_STAR = (7.60, 0.33, 0.20)             # station, height, the star's radius
-WING_STAR_TOP = (-6.95, -9.62, 0.31)           # x, station, radius: upper left wing
-WING_STAR_BOTTOM = (6.90, -9.55, 0.34)         # lower right wing
-# "NO STEP": red lines round where it is safe to walk. Each wing: |x| from, to; station from, to.
-WALK_BOXES = ((1.98, 3.02, -1.60, -9.90), (5.25, 6.20, -7.30, -10.05))
-WALK_SPINE = (0.52, 7.90, -9.60)               # and a line each side of the fuselage's top: |x|; station from, to
+FUSELAGE_LETTERING = (5.05, 0.34, 0.21)        # station, height, letter height
+FUSELAGE_STAR = (7.60, 0.35, 0.20)             # station, height, the star's radius
+WING_STAR_TOP = (-6.75, -9.30, 0.31)           # x, station, radius: upper left wing
+WING_STAR_BOTTOM = (6.75, -9.30, 0.34)         # lower right wing
+# Orange-red lines round where it is safe to walk. Each wing: |x| from, to; station from, to.
+WALK_BOXES = ((1.98, 3.02, -2.30, -9.90), (5.25, 6.10, -7.60, -9.95))
 
 # ---------------------------------------------------------------- the structure under the paint
 # The fuselage (FUSE in sr71.py): station, half width to the chine's edge, half width of the round body.
-FUSE = ((16.70, 0.00, 0.00), (16.40, 0.10, 0.07), (15.80, 0.24, 0.17), (15.00, 0.40, 0.28), (14.00, 0.58, 0.40), (13.00, 0.74, 0.50), (12.00, 0.88, 0.58),
-        (11.00, 0.98, 0.64), (10.00, 1.06, 0.70), (9.00, 1.14, 0.75), (8.00, 1.22, 0.79), (6.50, 1.36, 0.81), (5.00, 1.52, 0.81), (3.20, 1.66, 0.81),
-        (1.20, 1.72, 0.81), (-2.00, 1.72, 0.86), (-4.20, 1.72, 0.90), (-6.40, 1.72, 0.86), (-9.00, 1.68, 0.76), (-11.00, 1.50, 0.58), (-13.00, 0.90, 0.32), (-14.74, 0.04, 0.02))
+FUSE = ((16.70, 0.00, 0.00), (16.40, 0.17, 0.12), (15.80, 0.45, 0.29), (15.00, 0.78, 0.50), (14.00, 1.10, 0.72), (13.00, 1.35, 0.90), (12.00, 1.53, 1.04),
+        (11.00, 1.66, 1.10), (10.00, 1.75, 1.07), (9.00, 1.81, 1.00), (8.00, 1.845, 0.94), (6.50, 1.855, 0.88), (5.00, 1.855, 0.85), (3.20, 1.855, 0.84),
+        (1.20, 1.83, 0.84), (-2.00, 1.76, 0.86), (-4.20, 1.72, 0.88), (-6.40, 1.70, 0.85), (-9.00, 1.50, 0.75), (-11.00, 1.05, 0.60), (-13.00, 0.46, 0.36), (-14.74, 0.045, 0.035))
+CANOPY = ((12.55, 0.02), (12.35, 0.17), (12.00, 0.28), (11.60, 0.40), (11.20, 0.43), (9.70, 0.44), (8.80, 0.41), (8.00, 0.28), (7.60, 0.16))   # station, half width
 WING_Z = -0.10                                 # the wing's plane, and the chines'
 WING_LE = (4.2, 1.732)                         # leading edge: station at x = 0, m back per m out (60 degrees)
 WING_TE = (-11.6, 4.95, -10.9, 8.47)           # trailing edge: straight to x = 4.95, then forward to the tip
-NACELLE = (4.12, -0.10, 0.88)                  # each nacelle's centreline (x, z) and radius
+NACELLE = (4.12, -0.10, 0.886)                 # each nacelle's centreline (x, z) and radius
+NAC_CHINE = ((-0.42, 4.90), (-0.70, 5.04), (-1.20, 5.25), (-1.70, 5.43), (-2.30, 5.62), (-2.96, 5.79), (-3.60, 5.90), (-4.30, 5.98), (-5.20, 6.04), (-6.20, 6.05))   # the edge of its chine: station, x
 FIN = (0.66, 2.68, -6.40, 2.80, 5.00)          # fins: root height, height, leading edge station at the root, its rake, root chord
 # Seams that run right across a surface: the fuselage's and nacelles' frames
 # and the wing's spars, by station. Between each pair others cross, at places
 # of their own in every bay (PANEL_SEED: another number, another aircraft's panels).
-FRAMES = (15.9, 15.1, 14.0, 13.1, 12.4, 11.6, 10.9, 10.1, 9.3, 8.5, 7.7, 6.9, 6.1, 5.3, 4.5, 3.7, 2.9, 2.1, 1.2, 0.3, -0.6, -1.5, -2.4, -3.3, -4.2,
-          -5.1, -6.0, -6.9, -7.8, -8.7, -9.6, -10.4, -11.0, -11.8, -12.6, -13.4)
-NACELLE_FRAMES = (2.2, 1.5, 0.6, -0.4, -1.4, -2.4, -3.4, -4.4, -5.4, -6.4, -7.3, -8.2, -9.0, -9.7, -10.3)
-SPARS = (3.3, 2.4, 1.5, 0.5, -0.5, -1.5, -2.5, -3.5, -4.5, -5.5, -6.5, -7.5, -8.5, -9.4, -10.35)
-FIN_SPARS = (0.12, 0.30, 0.45, 0.62, 0.80)     # (the fin turns about 0.45 of its chord)
+FRAMES = (15.7, 14.0, 12.75, 9.0, 7.4, 5.5, 3.7, 1.9, 0.2, -1.6, -3.5, -5.2, -7.0, -8.7, -10.2, -11.0, -12.5, -13.7)
+CHINE_FRAMES = (14.6, 13.3, 12.0, 10.7, 9.5, 8.2, 6.9, 5.6, 4.3, 3.0, 1.7)
+NACELLE_FRAMES = (-0.82, -1.45, -2.10, -3.30, -4.80, -6.30, -7.50, -8.30, -9.00, -9.90, -10.68)
+SPARS = (0.5, -1.7, -3.5, -5.6, -7.6, -9.4, -10.35)
+FIN_SPARS = (0.13, 0.45, 0.80)                 # (the fin turns about 0.45 of its chord)
 PANEL_SEED = 71
-PANEL_PITCH = (0.62, 0.50, 0.78, 0.62, 0.55)   # how far apart the crossing seams are: round the fuselage, across a chine, along the wing, round a nacelle, up a fin (m)
-RIVET_PITCH, RIVET_INSET = 0.094, 0.050        # fasteners along every seam: 4 pixels apart, this far in from the seam
-CORRUGATION = 0.094                            # the wing skins' corrugations, crest to crest (4 pixels; nearer 5 cm on the aircraft)
+PANEL_PITCH = (1.40, 1.25, 1.45, 1.15, 1.20)   # how far apart the crossing seams are: round the fuselage, across a chine, along the wing, round a nacelle, up a fin (m)
+RIVET_PITCH, RIVET_INSET = 0.0737, 0.030       # fasteners along every seam: 6 pixels apart, this far in from the seam
+CORRUGATION = 0.0737                           # the wing skins' corrugations, crest to crest (6 pixels; an estimate). Kept in step with CORR71 in skinsr71.wgsl
 # The wedges of radar-absorbing plastic let into the edges: how deep the row is, and each wedge's width along the edge.
-WEDGE_CHINE, WEDGE_WING, WEDGE_ELEVON, WEDGE_FIN = (0.26, 0.42), (0.40, 0.30), (0.20, 0.24), (0.22, 0.30)
+WEDGE_CHINE, WEDGE_WING, WEDGE_ELEVON, WEDGE_FIN = (0.30, 0.62), (0.46, 0.60), (0.26, 0.42), (0.30, 0.46)
 # Things with a place of their own. On top: |x| from, to; station from, to.
-RECEPTACLE = (0.0, 0.16, 5.60, 4.55)           # the air refuelling receptacle's doors behind the cockpits
-TOP_PANELS = ((0.0, 0.30, 7.60, 6.40), (0.0, 0.34, 3.60, 2.30), (0.0, 0.30, -0.80, -2.20), (0.0, 0.30, -6.00, -7.40), (2.10, 2.90, -3.00, -4.40), (5.40, 6.30, -8.00, -8.90))
-BELLY_PANELS = ((0.0, 0.42, 12.9, 10.4), (0.0, 0.50, 6.80, 5.10), (0.0, 0.52, 4.60, 2.60), (0.0, 0.34, 1.00, -1.00), (0.0, 0.34, -6.50, -8.50), (1.90, 2.90, -1.20, -2.90), (5.30, 6.40, -7.80, -9.20))
-SIDE_PANELS = ((15.2, 14.2, -0.05, 0.25), (13.6, 12.7, 0.00, 0.34), (8.20, 7.00, -0.05, 0.22), (6.60, 5.90, 0.42, 0.66), (3.40, 2.95, 0.05, 0.50))   # station from, to; height from, to
-TANK_SEAMS = (6.1, 3.7, 1.2, -1.5, -4.2, -6.9, -9.6)   # where the fuselage's tanks join: the fuel weeps here
-BYPASS_DOORS = (1.75, 1.45)                    # each nacelle's forward bypass doors: a band of louvres (stations)
-BLEED_SLOTS = (-3.2, -3.9)                     # and the tertiary doors round its middle
+RECEPTACLE = (0.0, 0.17, 6.70, 5.75)           # the air refuelling receptacle's doors behind the cockpits
+TOP_PANELS = ((0.0, 0.30, 3.40, 2.30), (0.0, 0.32, -6.90, -9.90), (2.15, 2.85, -3.00, -4.20), (5.45, 6.05, -8.10, -8.90))   # (the long one: the drag chute's doors)
+BELLY_PANELS = ((0.42, 1.30, 14.0, 12.5), (0.0, 0.36, 12.3, 10.2), (0.70, 1.52, 12.1, 10.2), (0.70, 1.58, 9.9, 8.1), (0.70, 1.58, 7.7, 5.9), (0.70, 1.58, 5.5, 3.6),   # (the bays in the chines, for the cameras and recorders)
+                (0.0, 0.34, 6.60, 5.10), (0.0, 0.34, 1.00, -1.00), (0.0, 0.34, -6.50, -8.50), (1.95, 2.85, -1.60, -3.00), (5.30, 6.10, -7.80, -9.00))
+SIDE_PANELS = ((15.2, 14.3, -0.12, 0.10), (3.40, 2.95, 0.15, 0.55))   # station from, to; height from, to
+TANK_SEAMS = (5.5, 3.7, 1.9, 0.2, -1.6, -3.5, -5.2, -7.0, -8.7)   # where the fuselage's tanks join: the fuel weeps here
+BYPASS_DOORS = (-1.52, -1.86)                  # each nacelle's forward bypass doors: a band of louvres (stations)
+BLEED_SLOTS = (-2.50, -2.68)                   # and the narrower band behind it
+LOUVRES = (-3.95, -5.15, -6.60)                # the louvred panels on its top (their middles)
 
 
 # ---------------------------------------------------------------- a picture's geometry
@@ -188,12 +200,12 @@ def mix(a, b, t):
     return a + (np.asarray(b, np.float32) - a) * t[..., None]
 
 
-def line(d, w=0.020):
+def line(d, w=0.0135):
     """1 on a line, falling to 0 `w` metres from it; d the distance from it."""
     return 1.0 - smoothstep(w * 0.45, w, np.abs(d))
 
 
-def lines_at(v, stations, w=0.020):
+def lines_at(v, stations, w=0.0135):
     out = np.zeros(v.shape, np.float32)
     for s in stations:
         out = np.maximum(out, line(v - s, w))
@@ -325,8 +337,8 @@ def hashf(*ks, seed=0):
 
 
 def dots(along):
-    """Fasteners along a row: on for a pixel and a half every RIVET_PITCH metres."""
-    return (np.mod(along, RIVET_PITCH) < 0.036).astype(np.float32)
+    """Fasteners along a row: a pixel every RIVET_PITCH metres."""
+    return (np.mod(along, RIVET_PITCH) < 0.0135).astype(np.float32)
 
 
 class Detail:
@@ -373,24 +385,24 @@ def panels(out, mask, a, b, breaks, b0, b1, pitch, seed, ma=1.0, mb=1.0):
     ha, hb = (hi_a - lo_a) / 2 * ma, (hi_b - lo_b) / 2 * mb                              # the panel's half size
     along_a, along_b = dots(a * ma), dots(b * mb)
     seam = np.maximum(line(da), line(db))
-    rivet = np.maximum(line(da - RIVET_INSET, 0.022) * along_b, line(db - RIVET_INSET, 0.022) * along_a)
-    rivet = np.maximum(rivet, line(ha - da, 0.022) * along_b * (ha > 0.34) * (ha < 9) * (db > 0.05))
-    rivet = np.maximum(rivet, line(hb - db, 0.022) * along_a * (hb > 0.34) * (hb < 9) * (da > 0.05))
+    rivet = np.maximum(line(da - RIVET_INSET, 0.0125) * along_b, line(db - RIVET_INSET, 0.0125) * along_a)
+    rivet = np.maximum(rivet, line(ha - da, 0.0125) * along_b * (ha > 0.55) * (ha < 9) * (db > 0.05))
+    rivet = np.maximum(rivet, line(hb - db, 0.0125) * along_a * (hb > 0.55) * (hb < 9) * (da > 0.05))
     h = lambda k: hashf(i, j, seed=seed * 16 + k)
     # An access panel: a rectangle with round corners, or an oval.
-    ea, eb = np.minimum(ha * (0.35 + 0.30 * h(2)), 0.48), np.minimum(hb * (0.35 + 0.30 * h(3)), 0.48)
-    has = (h(1) > 0.70) & (ha > 0.20) & (hb > 0.20) & (ha < 9) & (hb < 9)
+    ea, eb = np.minimum(ha * (0.20 + 0.25 * h(2)), 0.36), np.minimum(hb * (0.20 + 0.25 * h(3)), 0.30)
+    has = (h(1) > 0.80) & (ha > 0.20) & (hb > 0.20) & (ha < 9) & (hb < 9)
     r = np.minimum(ea, eb) * np.where(h(4) > 0.7, 1.0, 0.3)
     qa, qb = np.abs(a - (lo_a + hi_a) / 2) * ma - ea + r, np.abs(b - (lo_b + hi_b) / 2) * mb - eb + r
     d = np.hypot(np.maximum(qa, 0), np.maximum(qb, 0)) + np.minimum(np.maximum(qa, qb), 0) - r
-    seam = np.maximum(seam, 0.7 * line(d, 0.020) * has)
-    rivet = np.maximum(rivet, line(d + 0.045, 0.022) * np.where(qa > qb, along_b, along_a) * has)
+    seam = np.maximum(seam, 0.7 * line(d) * has)
+    rivet = np.maximum(rivet, line(d + 0.028, 0.0125) * np.where(qa > qb, along_b, along_a) * has)
     inside = (d < 0) & has
     # Stencilling: a few rows of dashes in a corner of the panel.
     la, lb = (a - lo_a) * ma - 0.10, (b - lo_b) * mb - 0.09
     rows, wide = 1 + (h(6) * 3).astype(np.int32), 0.16 + 0.30 * h(7)
-    st = (h(5) < 0.22) & ~inside & (la > 0) & (la < wide) & (lb > 0) & (lb < rows * 0.05) & (np.mod(lb, 0.05) < 0.024) & (ha < 9) & (hb < 9)
-    st &= hashf(np.floor(la / 0.045), np.floor(lb / 0.05), i, j, seed=seed) > 0.32
+    st = (h(5) < 0.12) & ~inside & (la > 0) & (la < wide) & (lb > 0) & (lb < rows * 0.037) & (np.mod(lb, 0.037) < 0.0135) & (ha < 9) & (hb < 9)
+    st &= hashf(np.floor(la / 0.0246), np.floor(lb / 0.037), i, j, seed=seed) > 0.32
     out.seam[idx] = np.maximum(out.seam[idx], seam)
     out.rivet[idx] = np.maximum(out.rivet[idx], rivet)
     out.tone[idx] = h(0)
@@ -407,7 +419,7 @@ def box_d(a, b, box, r=0.06):
     return np.hypot(np.maximum(qa, 0), np.maximum(qb, 0)) + np.minimum(np.maximum(qa, qb), 0) - r
 
 
-def boxes(a, b, list_, w=0.020, r=0.06):
+def boxes(a, b, list_, w=0.0135, r=0.06):
     """The outlines of round-cornered rectangles."""
     out = np.zeros(a.shape, np.float32)
     for box in list_:
@@ -431,7 +443,7 @@ def wedges(d, along, depth, width):
     t = np.mod(along / width, 1.0)
     reach = depth * (1.0 - np.abs(2.0 * t - 1.0))
     row = (d >= 0) & (d < depth)
-    return ((d < reach) & row).astype(np.float32), line(d - reach, 0.022) * row, row.astype(np.float32)
+    return ((d < reach) & row).astype(np.float32), line(d - reach) * row, row.astype(np.float32)
 
 
 # ---------------------------------------------------------------- painting a view
@@ -447,22 +459,28 @@ def paint(v):
     body = v.piece("fuselage", "nose section", "tail cone", "radome", "canopy frame")
     wing = v.piece("wing", "elevon")
     elevon = v.piece("elevon")
-    nac = v.piece("nacelle", "spike")
+    nac = v.piece("nacelle", "spike", "nozzle")
+    spike = v.piece("spike")
     fin = v.piece("fin")
     ax = np.abs(v.x)
     above, below, steep = v.nz > 0.45, v.nz < -0.45, np.abs(v.nx) > 0.45
     # (Everything that is not glass, a lamp or bare metal takes the paint: the wells' doors shut over them and show what is painted there.)
-    not_skin = v.mat("glass", "frame", "inlet", "exhaust", "nozzle_in", "burner", "steel", "chrome", "strobe", "nav_red", "nav_green", "tail_white")
+    not_skin = v.mat("glass", "frame", "seal", "inlet", "exhaust", "hotring", "nozzle_in", "burner", "steel", "chrome", "strobe", "nav_red", "nav_green", "tail_white")
     skin = v.ok & ~not_skin
     hw, rb = fuse_at(v.y)
-    flat = body & (ax > rb + 0.02) & (np.abs(v.nz) > 0.6)       # the chines: the shelf either side of the round body
+    flat = body & (ax > rb + 0.02) & ((np.abs(v.nz) > 0.6) | (v.nz < 0))       # the chines: the shelf either side of the round body
+    canopy = np.asarray(CANOPY, np.float32)[::-1]
+    can = body & (v.z > 0.4) & (ax < np.interp(v.y, canopy[:, 0], canopy[:, 1]) + 0.01) & (v.y > 7.6) & (v.y < 12.55)
     # Where a point is on its surface. The wing: how far behind its leading edge and ahead of its trailing edge.
     le = WING_LE[0] - WING_LE[1] * ax
     te = np.where(ax < WING_TE[1], WING_TE[0], WING_TE[0] + (WING_TE[2] - WING_TE[0]) * (ax - WING_TE[1]) / (WING_TE[3] - WING_TE[1]))
     d_le, d_te = (le - v.y) * 0.5, v.y - te                    # (the edge is swept 60 degrees: half the distance along the chord)
-    # A nacelle: the angle round its centreline. A fin: how far up it, and back along its chord.
+    # A nacelle: the angle round its centreline; its chine. A fin: how far up it, and back along its chord.
     r_nac = np.hypot(ax - NACELLE[0], v.z - NACELLE[1])
     a_nac = np.arctan2(v.z - NACELLE[1], ax - NACELLE[0])
+    nc = np.asarray(NAC_CHINE, np.float32)[::-1]
+    d_nac = np.interp(v.y, nc[:, 0], nc[:, 1]).astype(np.float32) - ax
+    strake = nac & (ax > NACELLE[0] + 0.93) & (v.y > -6.2) & (v.y < -0.5)
     fu = (v.z - FIN[0]) / FIN[1]
     fin_c = FIN[4] - FIN[3] * fu
     ff = (FIN[2] - FIN[3] * fu - v.y) / np.maximum(fin_c, 0.5)
@@ -470,13 +488,13 @@ def paint(v):
     # ---- the structure: skin panels, fasteners, doors
     D = Detail(v)
     pan = v.ok & skin
-    round_ = body & ~flat
+    round_ = body & ~flat & ~can
     girth = np.maximum(np.hypot(v.x, v.z - WING_Z), 0.15)
     panels(D, round_ & pan, v.y, np.arctan2(v.z - WING_Z, ax), FRAMES, -1.6, 1.6, PANEL_PITCH[0], PANEL_SEED, 1.0, girth)
     for n, face in enumerate((v.nz >= 0, v.nz < 0)):   # the upper and lower skins are cut differently
-        panels(D, flat & pan & face, v.y, ax, FRAMES, 0.0, 1.9, PANEL_PITCH[1], PANEL_SEED + 1 + n)
+        panels(D, flat & pan & face, v.y, ax, CHINE_FRAMES, 0.0, 1.9, PANEL_PITCH[1], PANEL_SEED + 1 + n)
         panels(D, wing & pan & face, v.y, ax, SPARS, 0.6, 8.6, PANEL_PITCH[2], PANEL_SEED + 3 + n)
-    panels(D, nac & pan, v.y, a_nac, NACELLE_FRAMES, -3.2, 3.2, PANEL_PITCH[3], PANEL_SEED + 5, 1.0, np.maximum(r_nac, 0.2))
+    panels(D, nac & pan & ~strake & ~spike, v.y, a_nac, NACELLE_FRAMES, -3.2, 3.2, PANEL_PITCH[3], PANEL_SEED + 5, 1.0, np.maximum(r_nac, 0.2))
     panels(D, fin & pan, ff, v.z, FIN_SPARS, 0.5, 3.5, PANEL_PITCH[4], PANEL_SEED + 6, np.maximum(fin_c, 0.5), 1.0)
     seam, rivet = D.seam, D.rivet
 
@@ -487,72 +505,72 @@ def paint(v):
         d = (np.roll(v.piece_id, 1, axis) != v.piece_id) & v.ok & np.roll(v.ok, 1, axis) & (np.abs(np.roll(depth, 1, axis) - depth) < 0.10)
         joint = np.maximum(joint, d.astype(np.float32))
     seam = np.maximum(seam, np.clip(blur(joint, 0.6) * 1.6, 0, 1))
-    # Where the round body rises out of the chines; the nose's joint; panels and doors with places of their own.
-    seam = np.maximum(seam, line(ax - rb - 0.02, 0.022) * body * (v.y > 1.2) * (v.y < 15.6) * (np.abs(v.nz) > 0.3))
-    seam = np.maximum(seam, lines_at(v.y, (14.0,), 0.03) * body)
+    # The chines' plastic outer band; the nose's joint; panels and doors with places of their own.
+    seam = np.maximum(seam, line(hw - ax - WEDGE_CHINE[0] - 0.05) * flat * (v.y > 1.7) * (v.y < 15.0))
+    seam = np.maximum(seam, lines_at(v.y, (14.0,), 0.02) * body)
     seam = np.maximum(seam, boxes(ax, v.y, TOP_PANELS + (RECEPTACLE,)) * (body | wing) * above)
-    seam = np.maximum(seam, line(ax, 0.02) * above * body * (v.y < RECEPTACLE[2]) * (v.y > RECEPTACLE[3]))   # (the receptacle's two doors meet on the centreline)
+    centre = above * body * (((v.y < RECEPTACLE[2]) & (v.y > RECEPTACLE[3])) | ((v.y < TOP_PANELS[1][2]) & (v.y > TOP_PANELS[1][3])))
+    seam = np.maximum(seam, line(ax) * centre)   # (the receptacle's two doors, and the chute's, meet on the centreline)
     seam = np.maximum(seam, boxes(ax, v.y, BELLY_PANELS) * (body | wing) * below)
+    for x0, x1, y0, y1 in BELLY_PANELS:          # (their screws)
+        d = box_d(ax, v.y, (x0, x1, y0, y1))
+        rivet = np.maximum(rivet, line(d + 0.028, 0.0125) * np.maximum(dots(ax), dots(v.y)) * (body | wing) * below)
     seam = np.maximum(seam, boxes(v.y, v.z, SIDE_PANELS) * body * steep)
-    # The nacelles' bypass doors and bleed slots: bands of louvres round them.
+    # The two canopies: their joints.
+    seam = np.maximum(seam, lines_at(v.y, (10.46, 9.12), 0.018) * can)
+    # The nacelles: bands of louvres round them, louvred panels on top, their halves' joint along the top and bottom (the outer one swings up with the wing).
     louvres = np.zeros(v.ok.shape, np.float32)
-    for (y0, y1), n in ((BYPASS_DOORS, 14.0), (BLEED_SLOTS, 9.0)):
-        band = nac * skin * (v.y < y0) * (v.y > y1)
-        louvres = np.maximum(louvres, band * (np.mod(a_nac * n / np.pi, 1.0) < 0.55) * (np.abs(v.y - (y0 + y1) / 2) < (y0 - y1) / 2 - 0.04))
-        seam = np.maximum(seam, lines_at(v.y, (y0, y1), 0.02) * nac)
-    # The fins: the line they turn on, and the close-set ribs' fasteners.
-    rivet = np.maximum(rivet, (np.mod(v.z, 0.19) < 0.026) * dots(v.y) * fin * (ff > 0.12) * (ff < 0.9))
+    for (y0, y1), n in ((BYPASS_DOORS, 11.0), (BLEED_SLOTS, 16.0)):
+        t = np.mod(a_nac * n / np.pi, 1.0)
+        mid, half = (y0 + y1) / 2, (y0 - y1) / 2
+        louvres = np.maximum(louvres, nac * skin * ~strake * (t > 0.16) * (t < 0.84) * (np.abs(v.y - mid) < half - 0.03) * (0.55 + 0.45 * (np.mod((v.y - y1) / 0.049, 1.0) < 0.5)))
+    for y0 in LOUVRES:
+        box = (NACELLE[0] - 0.26, NACELLE[0] + 0.26, y0 - 0.30, y0 + 0.30)
+        d = box_d(ax, v.y, box, 0.04)
+        on_top = nac * above
+        seam = np.maximum(seam * (1 - (d < 0.04) * on_top), line(d) * on_top)
+        rivet = np.maximum(rivet * (1 - (d < 0.04) * on_top), line(d + 0.028, 0.0125) * np.maximum(dots(ax), dots(v.y)) * on_top)
+        louvres = np.maximum(louvres, on_top * (d < -0.06) * (np.abs(ax - NACELLE[0]) > 0.02) * (np.mod((v.y - y0) / 0.0737, 1.0) < 0.45) * 0.85)
+    seam = np.maximum(seam, line(ax - NACELLE[0]) * nac * ~spike * (np.abs(v.nz) > 0.8) * (v.y > -6.2) * (v.y < -0.82) * (louvres < 0.1))
 
     # The wedges of radar-absorbing plastic along the chines and every edge.
     wd = np.zeros(v.ok.shape, np.float32)      # inside a wedge
     wl = np.zeros(v.ok.shape, np.float32)      # on its outline
     wz = np.zeros(v.ok.shape, np.float32)      # in the row
-    for where, d, along, (deep, wide) in ((flat * (v.y > 1.3) * (v.y < 15.2), hw - ax, v.y, WEDGE_CHINE), (wing & ~elevon, d_le, ax, WEDGE_WING),
-                                         (elevon, d_te, ax, WEDGE_ELEVON), (fin * (fu > 0.2), ff * fin_c * 0.75, v.z, WEDGE_FIN)):
+    for where, d, along, (deep, wide) in ((flat * (v.y > 1.7) * (v.y < 14.8), hw - ax, v.y, WEDGE_CHINE), (wing & ~elevon & ((ax < 3.3) | (ax > 6.0)), d_le, ax, WEDGE_WING),
+                                         (elevon, d_te, ax, WEDGE_ELEVON), (fin * (fu > 0.2), ff * fin_c * 0.75, v.z, WEDGE_FIN), (strake * (v.y < -1.6), d_nac, v.y, WEDGE_CHINE)):
         a, b, c = wedges(d, along, deep, wide)
         w = np.asarray(where, np.float32) * skin
         wd, wl, wz = np.maximum(wd, a * w), np.maximum(wl, b * w), np.maximum(wz, c * w)
-    seam = np.maximum(seam * (1 - wz), 0.85 * wl)
+    seam = np.maximum(seam * (1 - wz), 0.55 * wl)
     rivet *= 1 - wz
     seam = np.clip(seam, 0, 1) * ~not_skin
     rivet = np.clip(rivet, 0, 1) * ~not_skin * (1 - seam)
 
     # The wing skins' corrugations, fore and aft: inboard of the nacelles and on the outer panels.
-    corrugated = wing * skin * (1 - wz) * (d_le > WEDGE_WING[0] + 0.05) * (((ax > 1.80) & (ax < 3.20)) | (ax > 5.05)) * (np.abs(v.nz) > 0.5)
+    corrugated = wing * ~elevon * skin * (1 - wz) * (d_le > WEDGE_WING[0] + 0.05) * (((ax > 1.80) & (ax < 3.20)) | (ax > 5.05)) * (np.abs(v.nz) > 0.5)
     ridge = np.cos(2 * np.pi * ax / CORRUGATION)
 
     # ---- the paint
     rgb = np.empty(v.ok.shape + (3,), np.float32)
     rgb[:] = BLACK
-    # Every panel its own black: some browner, some bluer, some lighter (repainted, or baked longer).
-    rgb *= (1.0 + PANEL_TONE * (D.tone - 0.5))[..., None]
-    rgb = mix(rgb, np.asarray(BLACK, np.float32) * (1.08, 1.0, 0.86), 0.5 * smoothstep(0.55, 1.0, D.sheen))
-    rgb = mix(rgb, np.asarray(BLACK, np.float32) * (0.90, 0.97, 1.16), 0.5 * smoothstep(0.45, 0.0, D.sheen))
-    # Baked toward grey-blue by the heat: the nose and the chines' edges, the leading edges, the nacelles' lips and their hot back halves, in patches.
-    hot = np.maximum.reduce([smoothstep(12.5, 16.5, v.y) * body, 0.8 * smoothstep(0.50, 0.0, hw - ax) * flat, 0.9 * smoothstep(0.9, 0.0, d_le) * wing,
-                             smoothstep(1.6, 2.8, v.y) * nac, 0.75 * smoothstep(-5.5, -9.5, v.y) * nac, 0.7 * smoothstep(0.30, 0.0, ff) * fin])
-    patch = noise(v.pos, (1.3, 1.9, 1.1), 11)
-    rgb = mix(rgb, HEATED, np.clip(hot * (0.50 + 0.22 * patch) + 0.16 * smoothstep(0.4, 1.8, patch) + 0.12 * (D.tone > 0.90), 0, 0.85))
-    # The dielectric parts: the nose, and the wedges in their rows.
-    rgb = mix(rgb, DIELECTRIC, 0.75 * v.mat("radome"))
-    rgb = mix(rgb, DIELECTRIC, 0.55 * wz)
-    rgb *= (1.0 - 0.24 * wd + 0.10 * wz * (1 - wd))[..., None]
+    # It drifts from warm to cool, and every panel is its own black.
+    drift = noise(v.pos, (2.6, 3.6, 2.2), 11)
+    rgb = mix(rgb, WARM, 0.55 * smoothstep(0.1, 1.5, drift))
+    rgb = mix(rgb, COOL, 0.45 * smoothstep(0.1, 1.5, -drift))
+    rgb *= (1.0 + PANEL_TONE * (D.tone - 0.5) + 0.07 * (D.tone > 0.92) - 0.05 * (D.tone < 0.08))[..., None]
+    # Baked paler by the heat: the nose and the chines' edges, the leading edges, the nacelles' lips, in patches.
+    hot = np.maximum.reduce([0.8 * smoothstep(13.5, 16.5, v.y) * body, 0.8 * smoothstep(0.40, 0.0, hw - ax) * flat, 0.9 * smoothstep(0.8, 0.0, d_le) * wing,
+                             smoothstep(-0.90, -0.40, v.y) * nac * ~spike, 0.6 * spike, 0.7 * smoothstep(0.30, 0.0, ff) * fin])
+    patch = noise(v.pos, (1.1, 1.7, 1.0), 12)
+    rgb = mix(rgb, HEATED, np.clip(hot * (0.38 + 0.15 * patch) + 0.07 * smoothstep(0.5, 1.9, patch), 0, 0.8))
+    # The plastic parts: the nose, the wedges in their rows, the chines' outer band.
+    rgb = mix(rgb, PLASTIC, 0.55 * v.mat("radome"))
+    rgb = mix(rgb, PLASTIC, 0.35 * wz + 0.45 * wd)
     # Corrugations: light on the crests, dark in the troughs.
-    rgb *= (1.0 + 0.17 * ridge * corrugated)[..., None]
-
-    # Bare metal: the back of each nacelle, shading from the paint; the ejector flaps. Tinted in bands by the heat.
-    metal = np.maximum(nac * smoothstep(-9.75, -10.25, v.y), v.mat("exhaust", "nozzle_in", "burner").astype(np.float32))
-    streaky = noise(v.pos, (0.16, 2.6, 0.16), 31)
-    band = (-10.2 - v.y) / 2.2 + 0.10 * streaky + 0.06 * noise(v.pos, (0.5, 0.5, 0.5), 32)
-    m = np.empty_like(rgb)
-    m[:] = METAL
-    m = mix(m, STRAW, 0.75 * smoothstep(0.05, 0.30, band) * (1 - smoothstep(0.42, 0.60, band)))
-    m = mix(m, PURPLE, 0.60 * smoothstep(0.38, 0.55, band) * (1 - smoothstep(0.62, 0.78, band)))
-    m = mix(m, BLUED, 0.70 * smoothstep(0.60, 0.80, band))
-    m = mix(m, SOOT, 0.75 * smoothstep(0.86, 1.0, band))
-    m *= (1.0 + 0.09 * streaky)[..., None]
-    m = mix(m, (62, 60, 60), 0.55 * v.mat("exhaust", "nozzle_in", "burner"))   # (the flaps themselves are not painted: only their edge shows)
-    rgb = mix(rgb, m, metal)
+    rgb *= (1.0 + (0.075 * ridge + 0.05) * corrugated)[..., None]
+    # The ejectors' shrouds, scorched.
+    rgb = mix(rgb, SCORCHED, nac * smoothstep(-8.6, -10.4, v.y) * np.clip(0.75 + 0.15 * patch, 0, 1))
     fresh = rgb.copy()
 
     # Markings: few, and small.
@@ -563,103 +581,125 @@ def paint(v):
             for x0, x1, y0, y1 in WALK_BOXES:
                 k.outline(s * x0, s * x1, y0, y1, RED, WALK_LINE)
                 k.dashes(s * (x0 + x1) / 2 - 0.22, y0 - 0.20, 0.44, 1, 0.034, RED, int(x0 * 10))   # "NO STEP"
-            k.rule(s * WALK_SPINE[0], WALK_SPINE[1], s * WALK_SPINE[0], WALK_SPINE[2], RED, WALK_LINE)
+        x0, x1, y0, y1 = RECEPTACLE
+        k.outline(-x1 - 0.05, x1 + 0.05, y0 + 0.05, y1 - 0.05, RED, 0.03)
     elif v.name == "bottom":
         k.star(*WING_STAR_BOTTOM)
+        for s in (-1, 1):
+            for x0, x1, y0, y1 in BELLY_PANELS[:6]:
+                if x0 > 0:
+                    k.dashes(s * (x0 + x1) / 2 - 0.12, y0 - 0.12, 0.26, 2, 0.022, (150, 148, 140), int(y0 * 10))
     else:
         k.star(*FUSELAGE_STAR)
         k.text(LETTERING, *FUSELAGE_LETTERING, RED)
         k.text(SERIAL, *FIN_SERIAL, RED)
-        k.dashes(12.9, 0.02, 0.44, 2, 0.028, RED, 3)     # the rescue instructions under the canopy
-    on = skin.astype(np.float32) * (1 - wz)
-    rgb = k.over(rgb, on * (body | wing | fin | nac), strength=0.88)
+        # By the cockpits: the ejection seats' triangles, the rescue handle's box and its instructions, a yellow disc.
+        for y in (11.02, 9.62):
+            pts = [k.p(y + a, 0.36 + b) for a, b in ((-0.085, 0.075), (0.085, 0.075), (0.0, -0.075))]
+            k.d.polygon(pts, fill=RED + (255,))
+        k.outline(12.55, 12.15, 0.06, 0.20, RED, 0.016)
+        k.dashes(12.50 if v.name == "side" else 12.20, 0.15, 0.28, 2, 0.026, RED, 3)
+        k.dashes(11.25 if v.name == "side" else 10.80, 0.24, 0.40, 2, 0.022, RED, 4)
+        cx, cy = k.p(10.35, 0.33)
+        r = 0.045 * PX * SS
+        k.d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(176, 142, 48, 255))
+        k.dashes(-7.0 if v.name == "right" else -6.6, 0.30, 0.40, 1, 0.026, RED, 6)
+    on = skin.astype(np.float32) * (1 - 0.8 * wz)
+    rgb = k.over(rgb, on * (body | wing | fin | nac), strength=0.86)
 
     # ---- weathering
-    # Chalked and greyed in patches, more on top; the mottle of a paint that was never even.
-    lum = rgb @ np.array([0.30, 0.59, 0.11], np.float32)
-    chalk = smoothstep(0.2, 1.6, noise(v.pos, (0.55, 0.8, 0.55), 12) + 0.5 * patch) * (0.10 + 0.14 * np.clip(v.nz, 0, 1)) * (1 - metal)
-    rgb = mix(rgb, lum[..., None] * 0.5 + rgb * 0.5 + 16.0, chalk)
-    rgb *= (1.0 + 0.07 * noise(v.pos, (0.9, 1.3, 0.9), 13) + 0.05 * noise(v.pos, (0.22, 0.22, 0.22), 14))[..., None]
-    rgb *= (1.0 + 0.055 * grain(0.8) + 0.05 * grain(2.5) + 0.04 * grain(8.0))[..., None]
-    # Panels repainted since: blacker and cleaner.
-    rgb = mix(rgb, fresh * 0.80, 0.8 * ((D.tone < 0.08) | ((D.access > 0) & (D.tone > 0.6))) * (1 - metal))
-    # Blotches where fluid was spilt and wiped; streaks dragged aft by the air; rain run down the sides.
-    rgb *= (1.0 - 0.14 * smoothstep(0.9, 1.6, noise(v.pos, (0.40, 0.50, 0.40), 24)) + 0.10 * smoothstep(1.0, 1.9, noise(v.pos, (0.6, 0.8, 0.6), 25)))[..., None]
-    streaks = noise(v.pos, (0.12, 3.4, 0.12), 15) + 0.5 * noise(v.pos, (1.6, 4.5, 1.6), 16)
-    rgb *= (1.0 - 0.12 * smoothstep(0.5, 1.8, streaks) + 0.10 * smoothstep(0.6, 1.9, -streaks))[..., None]
-    rain = noise(v.pos, (7.0, 0.10, 2.6), 18) + 0.6 * noise(v.pos, (7.0, 1.0, 3.0), 19)
-    rgb *= (1.0 - (0.12 * smoothstep(0.7, 1.9, rain) - 0.09 * smoothstep(0.7, 1.9, -rain)) * steep * (body | fin | nac))[..., None]
-    # Boots: the walk areas scuffed grey.
+    # The tone of a paint that was never even: broad clouds, blotches, long streaks fore and aft, grain.
+    rgb *= (1.0 + 0.045 * noise(v.pos, (3.5, 5.0, 3.0), 13) + 0.03 * noise(v.pos, (0.8, 1.2, 0.8), 14) + 0.035 * noise(v.pos, (0.20, 0.28, 0.20), 15))[..., None]
+    fine, broad = noise(v.pos, (0.07, 2.4, 0.07), 16, 26), noise(v.pos, (0.40, 6.0, 0.40), 17, 26)
+    rgb *= (1.0 + 0.040 * fine + 0.040 * broad)[..., None]
+    rgb *= (1.0 + 0.035 * grain(0.7) + 0.03 * grain(2.2) + 0.025 * grain(7.0))[..., None]
+    # Chalked where the sun and the dust reach it.
+    chalk = smoothstep(0.3, 2.0, noise(v.pos, (0.9, 1.5, 0.9), 18) + 0.6 * patch) * (0.03 + 0.09 * np.clip(v.nz, 0, 1))
+    rgb = mix(rgb, DUSTY, np.clip(chalk, 0, 0.3) * skin)
+    # Panels repainted since: darker and cleaner.
+    rgb = mix(rgb, fresh * 0.94, 0.25 * ((D.tone < 0.06) | ((D.access > 0) & (D.tone > 0.6))))
+    # Rain run down the sides.
+    rain = noise(v.pos, (7.0, 0.09, 2.6), 19) + 0.6 * noise(v.pos, (7.0, 0.8, 3.0), 20)
+    rgb *= (1.0 - (0.06 * smoothstep(0.6, 1.9, rain) - 0.06 * smoothstep(0.6, 1.9, -rain)) * steep)[..., None]
+    # Boots and hoses: the walk areas and the spine scuffed grey, and scratches here and there.
     if v.name == "top":
         scuff = np.zeros(v.ok.shape, np.float32)
         for box in WALK_BOXES:
             scuff = np.maximum(scuff, (box_d(ax, v.y, box) < -0.04) * wing)
-        scuff = np.maximum(scuff, (ax < WALK_SPINE[0] - 0.03) * body * above * (v.y < WALK_SPINE[1]) * (v.y > WALK_SPINE[2]))
-        rgb = mix(rgb, (74, 74, 76), np.clip(scuff * (0.16 + 0.10 * noise(v.pos, (0.3, 0.5, 0.3), 20) + 0.07 * grain(1.5)), 0, 0.4))
+        scuff = np.maximum(scuff, 0.7 * smoothstep(0.55, 0.30, ax) * body * (v.y < 7.5))
+        rgb = mix(rgb, DUSTY, np.clip(scuff * (0.10 + 0.09 * noise(v.pos, (0.25, 0.6, 0.25), 21) + 0.06 * grain(1.5)), 0, 0.45))
+    k = Markings(v)
+    srng = np.random.default_rng(40 + len(v.name))
+    for _ in range(150 if not sides else 90):
+        a, b = srng.uniform(-8, 8), srng.uniform(-11, 13)
+        if sides:
+            a, b = srng.uniform(-13, 14), srng.uniform(-0.8, 3.2)
+        ang = srng.normal(0, 0.35) + (0 if sides else np.pi / 2)
+        ln = srng.uniform(0.08, 0.7) * (1 if srng.random() < 0.8 else 2)
+        k.d.line([k.p(a, b), k.p(a + ln * np.cos(ang), b + ln * np.sin(ang))], fill=(104, 103, 102, int(srng.uniform(25, 80))), width=max(int(srng.uniform(0.005, 0.014) * PX * SS), 1))
+    rgb = k.over(rgb, on, soft=0.3)
 
-    # What leaks. On top and on the sides, dirt dragged aft from seams and louvres.
-    leaky = noise(v.pos, (0.6, 0.6, 0.6), 17)
-    leak = np.clip(seam * (leaky > 0.45) + louvres, 0, 1)
-    reach = np.clip(0.93 + 0.04 * noise(v.pos, (0.4, 0.4, 0.4), 23), 0.80, 0.985)
+    # What leaks. Dirt dragged aft from seams and louvres.
+    leaky = noise(v.pos, (0.5, 0.5, 0.5), 22)
+    leak = np.clip(seam * (leaky > 0.6) + louvres, 0, 1)
+    reach = np.clip(0.955 + 0.03 * noise(v.pos, (0.4, 0.4, 0.4), 23), 0.86, 0.99)
     axis, step = (1, 1 if v.name == "side" else -1) if sides else (0, 1)   # which way aft is in this picture
-    trail = blur(np.clip(smear(leak, axis, step, reach, v.ok) - leak, 0, 1), 0.7) * ~not_skin
-    rgb *= (1.0 - 0.30 * np.clip(trail, 0, 1))[..., None]
-    # Underneath, the fuel: it weeps from every tank seam on the ground and runs aft in flight, wet and dark where fresh, a dull tan film where it has dried.
-    if v.name == "bottom":
-        tank = (body | wing) & (v.y < 6.3) & (v.y > -10.0)
-        weep = seam * tank * (leaky > -0.3) + 0.9 * lines_at(v.y, TANK_SEAMS, 0.05) * body * (leaky > -0.9)
-        far = np.clip(reach + 0.045, 0, 0.993)
-        run = blur(smear(np.clip(weep, 0, 1), 0, 1, far, v.ok), 0.8) * ~not_skin
-        rgb = mix(rgb, FUEL_DRY, np.clip(0.34 * run * (0.6 + 0.4 * noise(v.pos, (0.10, 1.5, 0.10), 26)), 0, 0.5))
-        rgb = mix(rgb, FUEL_WET, np.clip(0.75 * blur(smear(np.clip(weep * (leaky > 0.5), 0, 1), 0, 1, reach, v.ok), 0.6), 0, 0.8) * ~not_skin)
+    trail = blur(np.clip(smear(leak, axis, step, reach, v.ok) - leak, 0, 1), 0.9) * ~not_skin
+    rgb *= (1.0 - 0.13 * np.clip(trail, 0, 1))[..., None]
+    # The fuel: it weeps from every tank seam on the ground and runs aft in
+    # flight, wet and dark where fresh, a dull film where it has dried; a
+    # little on top too, about the wing roots.
+    tank = (body | wing) & (v.y < 6.3) & (v.y > -10.0)
+    under = 1.0 if v.name == "bottom" else 0.45
+    weep = seam * tank * (leaky > (0.0 if under == 1.0 else 0.9)) + 0.9 * lines_at(v.y, TANK_SEAMS, 0.03) * body * (leaky > (-0.5 if under == 1.0 else 0.8))
+    far = np.clip(reach + 0.028, 0, 0.9955)
+    if v.name in ("top", "bottom"):
+        run = blur(smear(np.clip(weep, 0, 1), 0, 1, far, v.ok), 0.9) * ~not_skin
+        rgb = mix(rgb, FUEL_DRY, np.clip(0.30 * under * run * (0.6 + 0.4 * noise(v.pos, (0.08, 1.5, 0.08), 26)), 0, 0.4))
+        wet = blur(smear(np.clip(weep * (leaky > 0.7), 0, 1), 0, 1, np.clip(reach + 0.02, 0, 0.993), v.ok), 0.8)
+        rgb = mix(rgb, FUEL_WET, np.clip(0.75 * wet, 0, 0.75) * ~not_skin)
         k = Markings(v)
         srng = np.random.default_rng(7)
-        for _ in range(90):
-            a = srng.choice([-1, 1]) * abs(srng.normal(0.0, 1.6))
-            dry = srng.random() < 0.6
-            k.streak(a, srng.uniform(-9.0, 6.0), srng.uniform(0.8, 3.2), srng.uniform(0.02, 0.05), FUEL_DRY if dry else FUEL_WET, srng.uniform(50, 120) if dry else srng.uniform(110, 200), srng.normal(0, 0.12))
-        for s in (-1, 1):  # from the wing tanks inboard of the nacelles, and the nacelles' drains
-            for _ in range(22):
-                k.streak(s * srng.uniform(1.8, 3.2), srng.uniform(-9.5, -1.0), srng.uniform(0.6, 2.4), srng.uniform(0.02, 0.045), FUEL_DRY, srng.uniform(50, 120), srng.normal(0, 0.10))
-            for _ in range(10):
-                k.streak(s * (NACELLE[0] + srng.normal(0, 0.25)), srng.uniform(-8.5, 1.0), srng.uniform(0.6, 2.0), srng.uniform(0.02, 0.04), FUEL_WET, srng.uniform(90, 170), srng.normal(0, 0.06))
+        for _ in range(110 if under == 1.0 else 34):
+            a = srng.choice([-1, 1]) * (abs(srng.normal(0.0, 1.5)) if under == 1.0 else srng.uniform(0.5, 3.0))
+            dry = srng.random() < 0.55
+            k.streak(a, srng.uniform(-9.0, 6.0), srng.uniform(0.6, 2.8), srng.uniform(0.012, 0.04), FUEL_DRY if dry else FUEL_WET, srng.uniform(40, 95) if dry else srng.uniform(90, 170), srng.normal(0, 0.10))
+        for s in (-1, 1):  # the nacelles' drains, the wing tanks
+            for _ in range(24 if under == 1.0 else 6):
+                k.streak(s * srng.uniform(1.8, 3.2), srng.uniform(-9.5, -1.0), srng.uniform(0.6, 2.4), srng.uniform(0.012, 0.035), FUEL_DRY, srng.uniform(40, 95), srng.normal(0, 0.08))
+                k.streak(s * (NACELLE[0] + srng.normal(0, 0.25)), srng.uniform(-8.5, -1.5), srng.uniform(0.6, 2.0), srng.uniform(0.012, 0.035), FUEL_WET, srng.uniform(70, 150), srng.normal(0, 0.05))
         rgb = k.over(rgb, on * ~not_skin, soft=1.0)
 
-    # The paint worn through to the titanium: the nose's tip, the edges, round seams and opened panels.
-    worn = np.maximum.reduce([wing * smoothstep(0.07, 0.015, d_le), fin * smoothstep(0.03, 0.006, ff), flat * smoothstep(0.06, 0.015, hw - ax) * (v.y > 1.3), v.piece("nacelle") * smoothstep(2.60, 2.78, v.y) * (v.y < 2.82)])
-    g = grain(0.9)
-    chip = worn * (g > 0.0) + (blur(seam, 1.0) > 0.2) * (g > 1.7) + (blur(D.access, 1.0) > 0.1) * (blur(D.access, 1.0) < 0.9) * (g > 1.0)
-    chip = np.clip(chip, 0, 1) * (1 - metal) * ~not_skin
-    rgb = mix(rgb, TITANIUM, (0.30 + 0.45 * worn) * chip)
+    # The paint worn through to the titanium: the edges, round seams and opened panels.
+    worn = np.maximum.reduce([0.8 * wing * smoothstep(0.045, 0.01, d_le), 0.8 * fin * smoothstep(0.02, 0.004, ff), 0.7 * flat * smoothstep(0.035, 0.008, hw - ax) * (v.y > 1.7), v.piece("nacelle") * smoothstep(-0.42, -0.37, v.y)])
+    g = grain(0.8)
+    chip = worn * (g > 0.2) + (blur(seam, 1.0) > 0.2) * (g > 2.2) + (blur(D.access, 1.0) > 0.1) * (blur(D.access, 1.0) < 0.9) * (g > 1.6)
+    rgb = mix(rgb, TITANIUM, (0.22 + 0.45 * worn) * np.clip(chip, 0, 1) * ~not_skin)
 
     # Fittings: the louvres' slats in shadow.
-    rgb *= (1.0 - 0.50 * louvres)[..., None]
-    # Seams, fasteners and stencilling. A seam is a dark line with dirt gathered
-    # along it and the paint worn light on its edge (the game takes dark lines
-    # to lie below the skin round them). On black the fasteners show light: the
-    # paint rubs off their heads first.
-    grime = blur(seam, 2.5) * (0.6 + 0.4 * noise(v.pos, (0.5, 0.9, 0.5), 21))
-    rgb *= (1.0 - 0.26 * np.clip(grime * 2.2, 0, 1))[..., None]
+    rgb *= (1.0 - 0.46 * louvres)[..., None]
+    # Seams, fasteners and stencilling, all faint: a seam is a thin dark line,
+    # a little dirt along it and one edge catching the light.
+    grime = blur(seam, 3.0) * (0.6 + 0.4 * noise(v.pos, (0.5, 0.9, 0.5), 24))
+    rgb *= (1.0 - 0.13 * np.clip(grime * 2.2, 0, 1))[..., None]
     rim = np.clip(np.roll(seam, (1, 1), (0, 1)) - seam, 0, 1)
-    rgb *= (1.0 + 0.30 * rim)[..., None]
-    rgb = mix(rgb, RED, 0.40 * (D.stencil > 0) * (1 - metal) * (1 - wz) * (hashf(np.floor(v.y / 0.9), np.floor(ax / 0.9), seed=5) > 0.8))
-    rgb = mix(rgb, (104, 104, 102), 0.28 * (D.stencil > 0) * (1 - metal) * (1 - wz) * (hashf(np.floor(v.y / 0.9), np.floor(ax / 0.9), seed=5) <= 0.5))
+    rgb *= (1.0 + 0.13 * rim)[..., None]
+    rgb = mix(rgb, (128, 124, 116), 0.38 * (D.stencil > 0) * (1 - wz) * ~not_skin)
     bright = hashf(np.floor(v.y / RIVET_PITCH), np.floor(ax / RIVET_PITCH), np.floor(v.z / RIVET_PITCH), seed=9)
-    rgb *= (1.0 + rivet * np.where(bright > 0.45, 0.55, -0.40))[..., None]
-    rgb *= (1.0 - 0.60 * seam)[..., None]
+    rgb *= (1.0 + rivet * np.where(bright > 0.6, 0.20, -0.17))[..., None]
+    rgb *= (1.0 - 0.33 * seam * (0.7 + 0.3 * (leaky > -0.5)))[..., None]
 
     # Soot behind the jet pipes: the elevons and the trailing edge either side of each nozzle.
-    soot = smoothstep(-9.6, -11.4, v.y) * np.exp(-(((ax - NACELLE[0]) / 1.5) ** 2)) * (0.7 + 0.3 * streaky) * (wing | nac)
-    rgb = mix(rgb, SOOT, np.clip(0.55 * soot, 0, 0.7) * (1 - 0.5 * metal))
+    soot = smoothstep(-9.8, -11.4, v.y) * np.exp(-(((ax - NACELLE[0]) / 1.4) ** 2)) * wing
+    rgb *= (1.0 - 0.30 * np.clip(soot, 0, 1))[..., None]
 
     # What is not painted skin (the pictures are not projected onto it, but its edge shows).
     rgb = mix(rgb, GLASS, v.mat("glass").astype(np.float32))
-    rgb = mix(rgb, FRAME, v.mat("frame", "inlet").astype(np.float32))
-    rgb = mix(rgb, (150, 150, 152), v.mat("steel", "chrome").astype(np.float32))
-    # The guide's shading, and shadow gathered where one piece meets another, so the shapes read.
-    rgb *= (np.clip(v.shade, 0.5, 1.3) ** 0.45)[..., None]
-    rgb *= (1.0 - 0.25 * np.clip(blur(joint, 4.0) * 3.0, 0, 1))[..., None]
-    rgb = np.clip(rgb, 6, 232)  # (pure white is the background)
+    rgb = mix(rgb, FRAME, v.mat("frame", "seal", "inlet", "exhaust", "hotring", "nozzle_in", "burner").astype(np.float32))
+    rgb = mix(rgb, (120, 118, 116), v.mat("steel", "chrome").astype(np.float32))
+    # Shadow gathered where one piece meets another, so the shapes read.
+    rgb *= (1.0 - 0.14 * np.clip(blur(joint, 5.0) * 3.0, 0, 1))[..., None]
+    rgb = np.clip(rgb, 14, 232)  # (pure white is the background)
     rgb[~v.ok] = 255
     Image.fromarray(rgb.astype(np.uint8)).save(os.path.join(SRC, v.name + ".png"), optimize=True)
     print(f"painted {v.name}")

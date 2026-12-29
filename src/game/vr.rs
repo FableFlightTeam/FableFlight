@@ -46,6 +46,12 @@ impl Game {
             "ignition" if self.spec.motor().is_some() => t!("game.igniter_idle"),
             "starter" if self.spec.motor().is_some() => t!("game.turbopump_idle"),
             "stage" if self.spec.motor().is_some() => t!("game.ventral_jettison"),
+            // (The Huey's: what its switches are called.)
+            "eng1_up" | "eng1_down" if self.spec.id == 19 => t!("game.uh1_throttle"),
+            "gen_1" if self.spec.id == 19 => t!("game.uh1_main_gen"),
+            "gen_2" if self.spec.id == 19 => t!("game.uh1_stby_gen"),
+            "sas" if self.spec.id == 19 => t!("game.uh1_force_trim"),
+            "starter" if self.spec.id == 19 => t!("game.uh1_start_trigger"),
             "ignition" if self.spec.id == 15 => t!("game.engine_masters"),
             "starter" if self.spec.id == 15 => t!("game.eng_start_selector"),
             "battery_l" if self.spec.id == 15 => t!("game.a380_bat1"),

@@ -256,9 +256,9 @@ impl Game {
             "cowl_open" => format!("{:.0} %", p.cowl_flaps * 100.0),
             "landing_lights" => on_off(p.landing_lights).into(),
             "fuel_pump" => on_off(p.switches & 1 != 0).into(),
-            "gen_1" | "gen_2" | "prime_pump_1" | "prime_pump_2" => {
+            "gen_1" | "gen_2" | "prime_pump_1" | "prime_pump_2" | "main_fuel" | "inverter" => {
                 use aircraft::h145::cockpit::bits;
-                let b = match id { "gen_1" => bits::GEN_1, "gen_2" => bits::GEN_2, "prime_pump_1" => bits::PUMP_1, _ => bits::PUMP_2 };
+                let b = match id { "gen_1" => bits::GEN_1, "gen_2" => bits::GEN_2, "prime_pump_1" | "main_fuel" => bits::PUMP_1, _ => bits::PUMP_2 };
                 on_off(p.switches >> b & 1 != 0).into()
             }
             "nav_lights" => on_off(p.switches & 2 != 0).into(),
@@ -415,6 +415,12 @@ impl Game {
             "ignition" if self.spec.motor().is_some() => t!("game.igniter_idle"),
             "starter" if self.spec.motor().is_some() => t!("game.turbopump_idle"),
             "stage" if self.spec.motor().is_some() => t!("game.ventral_jettison"),
+            // (The Huey's: what its switches are called.)
+            "eng1_up" | "eng1_down" if self.spec.id == 19 => t!("game.uh1_throttle"),
+            "gen_1" if self.spec.id == 19 => t!("game.uh1_main_gen"),
+            "gen_2" if self.spec.id == 19 => t!("game.uh1_stby_gen"),
+            "sas" if self.spec.id == 19 => t!("game.uh1_force_trim"),
+            "starter" if self.spec.id == 19 => t!("game.uh1_start_trigger"),
             "ignition" if self.spec.id == 15 => t!("game.engine_masters"),
             "starter" if self.spec.id == 15 => t!("game.eng_start_selector"),
             "battery_l" if self.spec.id == 15 => t!("game.a380_bat1"),
@@ -433,7 +439,8 @@ impl Game {
             if let Some(id) = h.hold { add(id, &if h.click.is_none() || cur { format!(" ({})", t!("game.hold")) } else { String::new() }, "A"); }
             if let Some((up, down)) = h.wheel {
                 if cur {
-                    rows.push(("LB / RB".to_string(), format!("{} / {}", label(down), label(up))));
+                    let (a, b) = (label(down), label(up));
+                    rows.push(("LB / RB".to_string(), if a == b { a.to_string() } else { format!("{a} / {b}") }));
                 } else {
                     add(up, "", "");
                     add(down, "", "");
@@ -471,7 +478,9 @@ impl Game {
             if let Some(id) = h.hold { lines.push(format!("{} ({})", label(id), t!("game.hold"))); }
         }
         if let Some((up, down)) = h.wheel {
-            lines.push(format!("{} {} / {}", t!("game.wheel"), label(up), label(down)));
+            // (one name for both ways, as the Huey's twist grip has: once)
+            let (a, b) = (label(up), label(down));
+            lines.push(if a == b { format!("{} {a}", t!("game.wheel")) } else { format!("{} {a} / {b}", t!("game.wheel")) });
         }
         if let Some(s) = h.click.or(h.wheel.map(|w| w.0)).and_then(|id| self.hot_state(id)) {
             lines.push(s);
@@ -571,10 +580,10 @@ impl Game {
             "fuel_pump" => self.plane.switches ^= 1,
             "nav_lights" => self.plane.switches ^= 2,
             "strobes" => self.plane.switches ^= 4,
-            // The H145's generators and fuel prime pumps (aircraft::h145::cockpit::bits).
-            "gen_1" | "gen_2" | "prime_pump_1" | "prime_pump_2" => {
+            // The H145's generators and fuel prime pumps, the Huey's main fuel and inverter (aircraft::h145::cockpit::bits).
+            "gen_1" | "gen_2" | "prime_pump_1" | "prime_pump_2" | "main_fuel" | "inverter" => {
                 use aircraft::h145::cockpit::bits;
-                let b = match id { "gen_1" => bits::GEN_1, "gen_2" => bits::GEN_2, "prime_pump_1" => bits::PUMP_1, _ => bits::PUMP_2 };
+                let b = match id { "gen_1" => bits::GEN_1, "gen_2" => bits::GEN_2, "prime_pump_1" | "main_fuel" => bits::PUMP_1, _ => bits::PUMP_2 };
                 self.plane.switches ^= 1 << b;
             }
             "mag_left" => self.pair_switch("fuel_control_l"),

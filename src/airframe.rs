@@ -671,7 +671,8 @@ pub enum Input {
     /// (0 off, 1 on), 8 and 9 engine 1's and 2's main switch (0 OFF, 0.5 IDLE, 1 FLT),
     /// 10 the anti-torque fan's angle (rad), 11 to 14 how far each cross
     /// tube's end is pushed up (m: left front, right front, left aft, right
-    /// aft; the ground's push and a hard landing's lasting sag)
+    /// aft; the ground's push and a hard landing's lasting sag), 15 the
+    /// stability augmentation, 16 the starter, 17 the engine's de-icing (0 off, 1 on)
     Rotor(u8),
     /// main rotor blade `n`'s flap (rad, up +), and its feathering pitch (rad)
     Blade(u8),

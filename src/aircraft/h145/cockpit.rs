@@ -161,12 +161,13 @@ const FLOOR: Mat = mt(mat::PLASTIC, 0.055, 0.056, 0.06).pat(pat::NONSLIP);
 const SEAT_CLOTH: Mat = mt(mat::FABRIC, 0.045, 0.047, 0.055).pat(pat::SEAT);
 const SEAT_SHELL: Mat = mt(mat::PLASTIC, 0.025, 0.025, 0.027);
 const CABIN_CLOTH: Mat = mt(mat::FABRIC, 0.10, 0.11, 0.13).pat(pat::SEAT);
-const STRAP: Mat = mt(mat::FABRIC, 0.04, 0.04, 0.045);
+const STRAP: Mat = mt(mat::FABRIC, 0.095, 0.097, 0.105);
 const BUCKLE: Mat = mt(mat::STEEL, 0.6, 0.6, 0.62);
 const SWITCH_TIP: Mat = mt(mat::STEEL, 0.75, 0.75, 0.76);
 const RED: Mat = mt(mat::PLASTIC, 0.40, 0.02, 0.015);
 const YELLOW: Mat = mt(mat::PAINT, 0.75, 0.55, 0.02);
-const ALU: Mat = mt(mat::ALU, 0.55, 0.56, 0.58);
+/// The seats' frames and rails, the pedals: grey enamel (bare aluminium glittered at a distance).
+const ALU: Mat = mt(mat::SATIN, 0.15, 0.155, 0.16);
 
 // ---------------------------------------------------------------- helpers
 
@@ -178,24 +179,24 @@ fn p(x: f32, d: f32, h: f32) -> Vec3 {
 /// A flat face: its centre and the directions across and up it (the normal
 /// `ax × ay` toward the one who reads it).
 #[derive(Clone, Copy)]
-struct Face {
-    c: Vec3,
-    ax: Vec3,
-    ay: Vec3,
+pub(crate) struct Face {
+    pub c: Vec3,
+    pub ax: Vec3,
+    pub ay: Vec3,
 }
 
 impl Face {
-    fn n(&self) -> Vec3 {
+    pub fn n(&self) -> Vec3 {
         self.ax.cross(self.ay).normalize()
     }
-    fn at(&self, u: f32, v: f32, h: f32) -> Vec3 {
+    pub fn at(&self, u: f32, v: f32, h: f32) -> Vec3 {
         self.c + self.ax * u + self.ay * v + self.n() * h
     }
-    fn rot(&self) -> Quat {
+    pub fn rot(&self) -> Quat {
         Quat::from_mat3(&Mat3::from_cols(self.ax, self.ay, self.n()))
     }
     /// A box on the face (half sizes across, up and out), its back `h` out from the face.
-    fn bx(&self, m: &mut Mesh, mm: &Mat, u: f32, v: f32, h: f32, half: Vec3, r: f32) {
+    pub fn bx(&self, m: &mut Mesh, mm: &Mat, u: f32, v: f32, h: f32, half: Vec3, r: f32) {
         m.rbox(mm, self.at(u, v, h + half.z), half, r, self.rot());
     }
     /// A printed legend `text` (the shared legend table's) on a background of `col`, glyphs `gh` high.
@@ -204,7 +205,7 @@ impl Face {
         let hw = (n * 1.45 - 0.45) * gh * 0.25 + gh * 0.3;
         rect(m, &legend_mat(style::TEXT, sid(text), col), self.at(u, v, h), self.ax, self.ay, hw, gh * 0.72);
     }
-    fn screen(&self, m: &mut Mesh, u: f32, v: f32, h: f32, hw: f32, hh: f32, id: f32) {
+    pub fn screen(&self, m: &mut Mesh, u: f32, v: f32, h: f32, hw: f32, hh: f32, id: f32) {
         screen_quad(m, &mt(mat::DISPLAY, 0.0, 0.0, 0.0).x(id), self.at(u, v, h), self.ax, self.ay, hw, hh);
     }
 }
@@ -223,7 +224,8 @@ pub fn wall_x(d: f32, h: f32, t: f32) -> f32 {
     let s = inner(d, t);
     let (hh, n) = if h > s.mid { (s.top - s.mid, s.nt) } else { (s.mid - s.bot, s.nb) };
     let v = ((h - s.mid) / hh).abs().min(1.0);
-    s.w * (1.0 - v.powf(n * 0.5)).max(0.0).powf(2.0 / n)
+    // (the superellipse of `exterior::sec_pt`)
+    s.w * (1.0 - v.powf(n)).max(0.0).powf(1.0 / n)
 }
 
 // ---------------------------------------------------------------- the build
@@ -335,11 +337,11 @@ fn pillars(b: &mut Builder) {
     let roof = |x: f32, d: f32| {
         let s = inner(d, 0.035);
         let u = (x.abs() / s.w).min(1.0);
-        s.mid + (s.top - s.mid) * (1.0 - u.powf(s.nt * 0.5)).max(0.0).powf(2.0 / s.nt)
+        s.mid + (s.top - s.mid) * (1.0 - u.powf(s.nt)).max(0.0).powf(1.0 / s.nt)
     };
-    // The windscreen's top edge (d = 1.45 - 0.35 x^2, plane.wgsl `window_h145`)
+    // The windscreen's top edge (`exterior::SCREEN_TOP`, plane.wgsl `window_h145`)
     // meets the pillar's (d = pillar(h) - 0.05) at xj: the header runs over
-    // the roof to there, the pillars on down to the chin. (Their frames 3 cm
+    // the roof to there, the pillars on down to the belt. (Their frames 3 cm
     // aft of the glazing's edges.)
     let top_d = |x: f32| exterior::SCREEN_TOP[0] - exterior::SCREEN_TOP[1] * x * x;
     let mut xj = 0.6;
@@ -358,10 +360,17 @@ fn pillars(b: &mut Builder) {
             p(sx * x, d, roof(x, d) - 0.012)
         }).collect();
         pts.extend((1..=16).map(|i| {
-            let h = hj + (1.02 - hj) * i as f32 / 16.0;
+            let h = hj + (1.37 - hj) * i as f32 / 16.0;
             let d = exterior::pillar(h) - 0.02;
             p(sx * (wall_x(d, h, 0.035) - 0.012), d, h)
         }));
+        // (rounded where the header turns down into the pillar)
+        for _ in 0..8 {
+            let q = pts.clone();
+            for i in 1..pts.len() - 1 {
+                pts[i] = q[i] * 0.5 + (q[i - 1] + q[i + 1]) * 0.25;
+            }
+        }
         m.tube(&TRIM, &pts, &|_| 0.021, 10, true);
         // the frame over the chin window, from the pillar forward to the post
         let pts: Vec<Vec3> = (0..=14)
@@ -383,6 +392,8 @@ fn pillars(b: &mut Builder) {
         })
         .collect();
     m.tube(&TRIM, &pts, &|_| 0.022, 8, true);
+    // the bulkhead in the nose cap, closing the lining's forward end
+    m.disc(&mt(mat::PLASTIC, 0.085, 0.087, 0.092), p(0.0, 0.05, 1.336), Vec3::Z, Vec3::Y, 0.138, 32);
     b.fixed("windscreen frames", G_FUSE, m);
 }
 
@@ -448,7 +459,7 @@ fn seats(b: &mut Builder) {
         }
         // the harness: shoulder straps over the cushion, the lap belt, the buckle
         for sx in [-1.0f32, 1.0] {
-            m.rbox(&STRAP, p(x + sx * 0.075, 2.05, 1.72), Vec3::new(0.022, 0.30, 0.004), 0.002, back);
+            m.rbox(&STRAP, p(x + sx * 0.075, 2.043, 1.72), Vec3::new(0.022, 0.30, 0.004), 0.002, back);
             m.rbox(&STRAP, p(x + sx * 0.13, 1.72, 1.35), Vec3::new(0.022, 0.004, 0.11), 0.002, Quat::from_rotation_y(sx * 0.5));
         }
         m.rbox(&BUCKLE, p(x, 1.66, 1.36), Vec3::new(0.035, 0.008, 0.035), 0.006, Quat::IDENTITY);
@@ -595,7 +606,7 @@ fn overhead_face(d: f32) -> Face {
 /// A two-position toggle switch on face `f` at (u, v): on swings its lever
 /// toward the nose (the face's -ay). Its hotspot is on the lever's tip.
 #[allow(clippy::too_many_arguments)]
-fn toggle(b: &mut Builder, name: &'static str, f: &Face, u: f32, v: f32, drive: Drive, action: &'static str, big: bool) -> usize {
+pub(crate) fn toggle(b: &mut Builder, name: &'static str, f: &Face, u: f32, v: f32, drive: Drive, action: &'static str, big: bool) -> usize {
     let mut m = Mesh::default();
     let base = f.at(u, v, 0.0);
     let n = f.n();
@@ -980,12 +991,12 @@ mod tests {
 
     /// (Review aid, run by hand: where each target shows on a 1600x900
     /// screenshot from the pilot's seat, for scripted --click checks.
-    /// VIEWS="yaw_deg,pitch;..." FOV=deg.)
+    /// VIEWS="yaw_deg,pitch;..." FOV=deg, TYPE=uh1 for another helicopter.)
     #[test]
     #[ignore]
     fn print_hotspot_pixels() {
         use glam::DVec3;
-        let s = &super::super::SPEC;
+        let s = std::env::var("TYPE").ok().and_then(|k| crate::aircraft::BUILTIN.iter().copied().find(|s| s.keys.contains(&k.as_str()))).unwrap_or(&super::super::SPEC);
         let model = (s.build)();
         let controls = crate::aircraft::cockpit_controls(s, &model.pieces);
         let mut plane = crate::plane::Plane::spawn_ground(s, 0.6, -2.1, 0.0, 0.0, 0.0);

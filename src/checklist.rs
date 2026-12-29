@@ -575,11 +575,48 @@ static HELI: &[List] = &[
     ] },
 ];
 
+/// The UH-1H's (abridged from TM 55-1520-210-10 chapter 8, not its text): a
+/// start by hand, the trigger held, the throttle on the collective's twist grip.
+static HUEY: &[List] = &[
+    List { name: "Before starting", items: &[
+        i("Seat belts", "FASTENED", Is::Hand),
+        i("Collective", "FULL DOWN, friction on", Is::ThrottleIdle),
+        i("Battery", "ON", Is::Master(true)),
+        i("Generators, inverter", "ON", Is::Hand),
+        i("Main fuel", "ON", Is::Hand),
+        i("Throttle grip", "IDLE STOP", Is::Hand),
+    ] },
+    List { name: "Starting", items: &[
+        i("Rotor area", "CLEAR", Is::Hand),
+        i("Start trigger", "HOLD to 40 % N1, 40 seconds at most", Is::Running(true)),
+        i("EGT", "BELOW 760", Is::Hand),
+        i("N1", "68 to 72 % at idle", Is::Hand),
+        i("Throttle grip", "FULL OPEN, 6,600 RPM", Is::Hand),
+    ] },
+    List { name: "Before takeoff", items: &[
+        i("Doors", "CLOSED", Is::Hand),
+        i("Caution panel", "OUT", Is::Hand),
+        i("Force trim", "ON", Is::Hand),
+    ] },
+    List { name: "Takeoff", items: &[
+        i("Collective", "RAISE SLOWLY to a hover", Is::Airborne),
+        i("Hover check", "TORQUE under 50 PSI, CONTROLS", Is::Hand),
+        i("Transition", "NOSE DOWN, accelerate through 20 KT", Is::Hand),
+    ] },
+    List { name: "Shutdown", items: &[
+        i("Collective", "FULL DOWN", Is::ThrottleIdle),
+        i("Throttle grip", "IDLE two minutes, then OFF", Is::Running(false)),
+        i("Main fuel", "OFF", Is::Hand),
+        i("Battery", "OFF", Is::Master(false)),
+    ] },
+];
+
 /// the checklists for a type: by its own kind, or the body it borrows.
 pub fn lists(spec: &Spec) -> &'static [List] {
     let body = spec.origin.map(|o| o.body).unwrap_or(spec.keys.first().copied().unwrap_or(""));
     match spec.id {
         _ if spec.rocket().is_some() => &[],
+        19 => HUEY,
         _ if spec.rotor.is_some() => HELI,
         _ if spec.fuel_kg <= 0.0 => GLIDER,
         0 => PISTON_RG,

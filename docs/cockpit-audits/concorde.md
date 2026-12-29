@@ -1,6 +1,6 @@
 # Concorde flight deck audit
 
-Aircraft key: `concorde`. Variant: production Concorde 102, British Airways fit as preserved (G-BOAG at the Museum of Flight, G-BOAD, G-BOAA). No airline branding is reproduced. Code: `src/aircraft/concorde/pit.rs`. The exterior (`assets/blender/concorde.py`) was not touched.
+Aircraft key: `concorde`. Variant: production Concorde 102, British Airways fit as preserved (G-BOAG at the Museum of Flight, G-BOAD, G-BOAA). No airline branding is reproduced. Code: `src/aircraft/concorde/pit.rs`. The exterior (`assets/blender/concorde.py`) was not touched by this audit; its later rework is described at the end.
 
 ## Sources
 
@@ -90,3 +90,26 @@ Unclickable or decorative: all other AFCS buttons, the FD levers, roll and yaw t
 - The engineer's panel is still a generic switch and gauge stand-in, recoloured grey with cream switch tips. The real panel's layout (fuel management with its CG trim transfer, engine start, intakes, electrics, air) is not reproduced.
 - A real per-engine reheat state, so the reheat switches could be live.
 - AFCS lamps that follow the autopilot's modes.
+
+## Exterior rework
+
+The exterior was rebuilt in `assets/blender/concorde.py` (shape), `assets/blender/concorde_paint.py` (baked paint) and `src/shaders/skinconcorde.wgsl` (finish). The CALLISTO scheme and QX-CLO are fictional. The sources are listed at the top of `concorde.py`.
+
+| Was | Now |
+| --- | --- |
+| The wing was nearly a flat plate at its leading edge. | The leading edge droops along the span and the tip hangs 0.30 m. The amounts are estimates read off a head-on photograph. |
+| The intakes were square boxes with a flat dark end. | Black lips raked back, white ducts with ramps in the roof, a splitter between the two, and the engine's face at the end. |
+| Each nozzle was a plain tube. | Upper and lower buckets with a gap between them, hinge arms and jacks, side walls, and the 36-petal primary nozzle inside. |
+| No fairings over the elevons' actuators. | One pod for each jack, the front half on the wing, the aft half moving with the elevon. |
+| Plain gear legs, plain discs for wheels. | Side braces, steering jacks, torque links, hoses and spray guards; grooved tyres on dished rims with holes. |
+| The tail bumper was one fixed leg. | Two wheels on a leg that retracts rearward behind two doors. |
+| The fin met the fuselage at a corner. | A curved dorsal root. |
+| A thick dark visor frame. | Thin white straps, and darker laminated glass from outside. |
+
+Known differences:
+
+- The drawn leading edge and tip are lower than the flat wing the flight model uses. The flight model was not changed.
+- The drawn intakes' lower lips are about 0.24 m below the nacelles' contact points.
+- The main gear's side brace meets both its ends only with the gear fully down or fully up; in between it is approximate.
+- The model is 61.66 m long. Heritage Concorde gives 62.10 m.
+- The buckets do not move with the reversers or with Mach number.

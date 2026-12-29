@@ -12,6 +12,9 @@
 //!
 //! Bake the projected skin with `python assets/blender/b2_paint.py`.
 //!
+//! The skin's finish (satin coating, stained exhaust troughs, white gear) is
+//! src/shaders/skinb2.wgsl.
+//!
 //! The figures are the B-2A's (USAF fact sheet, af.mil "B-2 Spirit";
 //! Northrop Grumman): 52.43 m (172 ft) across, 21.03 m (69 ft) long, 5.18 m
 //! (17 ft) tall, a 477.5 m² (5,140 ft²) wing; 71,700 kg (158,000 lb) empty,
@@ -104,11 +107,17 @@ const W_U: [[f32; 2]; 11] = [[0.0, 0.05], [1.0, 0.9], [2.5, 1.40], [4.0, 1.62], 
 const D_L: [[f32; 2]; 9] = [[0.0, 0.0], [1.5, 0.05], [4.0, 0.12], [7.0, 0.18], [10.0, 0.18], [13.0, 0.14], [16.0, 0.08], [19.0, 0.02], [21.1, 0.0]];
 const W_L: [[f32; 2]; 6] = [[0.0, 0.4], [2.0, 2.0], [4.0, 2.8], [8.0, 3.3], [16.0, 3.3], [21.1, 2.6]];
 
-fn fthick(u: f32) -> f32 {
+/// The section's thickness distribution: a sharp beak on the centreline, the wing's leading edge blunt (b2.py `le_pow`, `fthick`).
+fn fthick(u: f32, ax: f32) -> f32 {
     if u <= 0.0 || u >= 1.0 {
         return 0.0;
     }
-    3.083 * u.powf(0.62) * (1.0 - u).powf(1.1)
+    if ax <= 2.5 {
+        return 3.083 * u.powf(0.62) * (1.0 - u).powf(1.1);
+    }
+    let p = 0.62 + (0.50 - 0.62) * smoothstep(2.5, 7.0, ax);
+    let um = p / (p + 1.1);
+    1.0019 / (um.powf(p) * (1.0 - um).powf(1.1)) * u.powf(p) * (1.0 - u).powf(1.1)
 }
 /// Height of the camber line at span station `ax`, fraction `u` along the chord.
 fn mean(ax: f32, u: f32) -> f32 {
@@ -138,12 +147,12 @@ fn body_l(ax: f32, ya: f32) -> f32 {
 pub(crate) fn zu(ax: f32, ya: f32) -> f32 {
     let ax = ax.abs();
     let u = ((ya - le_a(ax)) / chord(ax)).clamp(0.0, 1.0);
-    mean(ax, u) + UPPER * chord(ax) * tab(&TAU, ax) * fthick(u) + body_u(ax, ya)
+    mean(ax, u) + UPPER * chord(ax) * tab(&TAU, ax) * fthick(u, ax) + body_u(ax, ya)
 }
 fn zl(ax: f32, ya: f32) -> f32 {
     let ax = ax.abs();
     let u = ((ya - le_a(ax)) / chord(ax)).clamp(0.0, 1.0);
-    mean(ax, u) - (1.0 - UPPER) * chord(ax) * tab(&TAU, ax) * fthick(u) - body_l(ax, ya)
+    mean(ax, u) - (1.0 - UPPER) * chord(ax) * tab(&TAU, ax) * fthick(u, ax) - body_l(ax, ya)
 }
 
 /// The right wing's section at a span station, for the flight and damage
@@ -204,6 +213,7 @@ const PIECES: &[(&str, usize, Role, Option<&str>)] = &[
     ("right drag rudder upper", G_RWING, Role::Rudder, None),
     ("right drag rudder lower", G_RWING, Role::Rudder, None),
     ("nose leg", G_GEAR, Role::Gear(0), None),
+    ("nose leg plate", G_GEAR, Role::Gear(0), Some("nose leg")),
     ("nose fork", G_GEAR, Role::Gear(0), Some("nose leg")),
     ("nose wheels", G_GEAR, Role::Gear(0), Some("nose fork")),
     ("left main leg", G_GEAR, Role::Gear(1), None),
@@ -215,6 +225,9 @@ const PIECES: &[(&str, usize, Role, Option<&str>)] = &[
     ("right main wheels fwd", G_GEAR, Role::Gear(2), Some("right main bogie")),
     ("right main wheels aft", G_GEAR, Role::Gear(2), Some("right main bogie")),
     ("nose door", G_ENGINE, Role::Other, None),
+    ("right nose door", G_ENGINE, Role::Other, None),
+    // (the wells' frames and lines, and the skin's teeth between them and the doors)
+    ("gear bays", G_FUSE, Role::Other, None),
     ("left main door", G_FUSE, Role::Other, None),
     ("right main door", G_FUSE, Role::Other, None),
     // The weapon bays: their fixed parts, doors, rotary launchers and weapons (b2.py `bays`).
@@ -357,13 +370,14 @@ pub const BAY_CD: f64 = 0.004;
 /// How a piece moves. Hinges point so that a positive angle puts a trailing
 /// edge down; the gear is modelled down and locked, its doors open, the
 /// auxiliary inlet doors shut. A piece's `angle` is how far it turns to stow:
-/// the legs swing forward, the doors shut; `leg_stow` is the leg's, which a
+/// the legs swing up, the doors shut; `leg_stow` is the leg's, which a
 /// bogie turns back by so that it stows level.
 ///
 /// - The elevons work together for pitch and apart for roll (the inner and
 ///   middle ones, inboard of the outer wing, with less roll: estimates).
 /// - The split drag rudders open on one side for yaw (the upper half up, the
 ///   lower half down), on both together as the speedbrake.
+/// - The nose gear swings aft, the plate on its front going up with it; the mains swing forward.
 /// - The gust load alleviation surface (the "beaver tail") follows the pitch command.
 /// - The auxiliary inlet doors on the nacelles stand open with the gear down
 ///   (they are open on the ground and at low speed; tied to the gear here).
@@ -421,7 +435,10 @@ pub fn build() -> Model {
         }
         at.insert(name, k);
     }
-    bake_ao(&mut b.pieces, &AoBake { vox: 0.08, reach: 3.5, rays: 24, open: &|_, _| false });
+    bake_ao(&mut b.pieces, &AoBake { vox: 0.08, reach: 3.5, rays: 48, open: &|_, _| false });
+    for p in b.pieces.iter_mut().filter(|p| !p.glass && matches!(p.name, "crew compartment" | "centre body" | "left wing" | "right wing" | "beaver tail") || p.name.contains("elevon") || p.name.contains("drag rudder")) {
+        even_skin(&mut p.mesh);
+    }
     // The cockpit gets its own, much finer bake, shut in by the crew
     // compartment's skin; the light comes in through the windows.
     let mut c = Builder::default();
@@ -444,6 +461,33 @@ pub fn build() -> Model {
         b.pieces.push(p);
     }
     Model::finish(b.pieces)
+}
+
+/// The skin's baked occlusion, evened out: on its long, barely curved surfaces
+/// the rays that skim it catch the bake's own voxels here and there, which on
+/// a dark satin aircraft shows as blotches in what it mirrors of the sky. Lifted
+/// to where open skin is fully open, and averaged between neighbours.
+fn even_skin(m: &mut Mesh) {
+    let mut ao: Vec<f32> = m.v.iter().map(|v| (v.col[3] * 1.18).min(1.0)).collect();
+    for _ in 0..3 {
+        let mut sum = ao.clone();
+        let mut n = vec![1.0f32; ao.len()];
+        for t in m.i.chunks_exact(3) {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                let (a, b) = (a as usize, b as usize);
+                sum[a] += ao[b];
+                sum[b] += ao[a];
+                n[a] += 1.0;
+                n[b] += 1.0;
+            }
+        }
+        for k in 0..ao.len() {
+            ao[k] = sum[k] / n[k];
+        }
+    }
+    for (v, a) in m.v.iter_mut().zip(ao) {
+        v.col[3] = a;
+    }
 }
 
 // ---------------------------------------------------------------- the type

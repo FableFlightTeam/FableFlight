@@ -95,16 +95,20 @@ def tab(table, x):
 # name: (game material id, surface pattern, linear colour, extra); ids as airframe::mat.
 MATS = {
     "skin": (15, 17, (0.080, 0.086, 0.090), 0),   # the B-2's dark grey, projected paint
-    "deck": (2, 0, (0.30, 0.30, 0.29), 0),       # the aft decks behind the nozzles: bare heat-resistant skin
-    "edge": (15, 0, (0.060, 0.064, 0.068), 0),   # leading and trailing edge strips, lips
-    "inlet": (10, 0, (0.02, 0.02, 0.022), 0),
+    "deck": (15, 17, (0.080, 0.086, 0.090), 3),  # the exhaust troughs behind the nozzles: heat-stained liners (skinb2.wgsl)
+    "edge": (15, 0, (0.075, 0.080, 0.085), 0),   # lips and frames, painted
+    "seal": (10, 0, (0.022, 0.022, 0.024), 0),   # the hinge lines' and cut-outs' faces, dark in their gaps
+    "inlet": (10, 0, (0.030, 0.031, 0.034), 0),
     "fan": (3, 0, (0.20, 0.20, 0.21), 0),
     "exhaust": (11, 0, (0.30, 0.28, 0.26), 0),
     "nozzle_in": (11, 0, (0.06, 0.055, 0.05), 1),
     "glass": (7, 0, (0.10, 0.10, 0.10), 0),
-    "frame": (15, 0, (0.05, 0.052, 0.055), 0),
-    "strut": (0, 0, (0.78, 0.78, 0.76), 0),
-    "door_in": (0, 0, (0.74, 0.74, 0.72), 0),
+    "frame": (15, 0, (0.066, 0.070, 0.075), 0),
+    "strut": (0, 0, (0.70, 0.70, 0.67), 0),
+    "line": (5, 0, (0.03, 0.03, 0.032), 0),      # hoses and wiring
+    "brake": (3, 0, (0.20, 0.19, 0.18), 2),
+    "door_in": (0, 0, (0.62, 0.62, 0.59), 0),
+    "aux_in": (15, 0, (0.10, 0.105, 0.11), 0),   # the auxiliary inlet doors' insides
     "well": (0, 0, (0.62, 0.63, 0.60), 0),
     "chrome": (3, 0, (0.85, 0.86, 0.88), 1),
     "steel": (3, 0, (0.32, 0.32, 0.33), 0),
@@ -201,14 +205,18 @@ class Geo:
         ax, ay, az = basis or (V((1, 0, 0)), V((0, 1, 0)), V((0, 0, 1)))
         vs = [self.bm.verts.new(c + ax * (h[0] * sx) + ay * (h[1] * sy) + az * (h[2] * sz)) for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]
         for q in ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)):
-            self.face([vs[k] for k in q], m)
+            mid = sum((vs[k].co for k in q), V((0, 0, 0))) / 4
+            self.face([vs[k] for k in q], m, mid + (mid - c))
 
-    def finish(self, name, smooth=38.0, pivot=None, axis=None, angle=0.0, recalc=True, parent=None, coll=None, weld=0.0):
+    def finish(self, name, smooth=38.0, pivot=None, axis=None, angle=0.0, recalc=True, parent=None, coll=None, weld=0.0, closed=False):
         bm = self.bm
         if weld > 0.0:
             bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=weld)
         if recalc:
             bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        if closed and bm.calc_volume(signed=True) < 0.0:
+            # (thin, sharp-edged solids can come out of that inside out)
+            bmesh.ops.reverse_faces(bm, faces=bm.faces)
         for f, toward in self.facing:
             if not f.is_valid:
                 continue
@@ -233,11 +241,11 @@ class Geo:
         return ob
 
 
-def cutter_solid(name, rings):
+def cutter_solid(name, rings, m="well"):
     """A solid lofted through closed rings that a hole is cut with: kept in its
     own collection, out of the export. What it cuts takes its finish."""
     g = Geo()
-    g.loft(rings, "well")
+    g.loft(rings, m)
     ob = g.finish(name, smooth=30, coll=CUTS)
     ob.hide_render = True
     ob.display_type = "WIRE"
@@ -365,11 +373,21 @@ Z_W = -0.15
 UPPER = 0.58   # share of the thickness above the camber line
 
 
-def fthick(u):
-    """Thickness distribution, 1 at its thickest (u = 0.36), sharp-nosed."""
+def le_pow(ax):
+    """The nose of the section: a sharp beak on the centreline growing into the
+    wing's rounded, blunt leading edge (photograph: the leading edge seen from
+    beside the nose, twz.com 38479, 82-1069)."""
+    return lerp(0.62, 0.50, smoothstep(2.5, 7.0, ax))
+
+
+def fthick(u, ax=0.0):
+    """Thickness distribution, 1 at its thickest."""
     if u <= 0.0 or u >= 1.0:
         return 0.0
-    return 3.083 * u ** 0.62 * (1 - u) ** 1.1
+    p = le_pow(ax)
+    um = p / (p + 1.1)
+    k = 3.083 if p == 0.62 else 1.0019 / (um ** p * (1 - um) ** 1.1)
+    return k * u ** p * (1 - u) ** 1.1
 
 
 def mean(ax, u):
@@ -381,7 +399,7 @@ def mean(ax, u):
 
 
 def wing_t(ax, u):
-    return chord(ax) * tab(TAU, ax) * fthick(u)
+    return chord(ax) * tab(TAU, ax) * fthick(u, ax)
 
 
 # The centre body over the wing: how much thicker it is above and below at
@@ -414,19 +432,24 @@ def body_l(ax, ya):
     return tab(D_L, ya) * (1 - r ** 3.5) ** 0.5 * smoothstep(1.0, 0.8, r) * closing(ax, ya)
 
 
-# The engine nacelles: a hump over each pair of F118s, the inlet's lip at its
-# front (a wide chevron in plan), the nozzles' exit at its back, the aft deck
-# sunk into the skin from there to the trailing edge.
-XN, WN = 4.10, 1.95
-LIP_H, HUMP_H, EXIT_H, DECK = 0.40, 0.46, 0.34, 0.10
+# The engine nacelles: a hump over each pair of F118s with full shoulders, the
+# inlet's upper lip a W in plan (every edge parallel to one of the leading
+# edges), its height running down behind the engines to the exhaust: a trough
+# sunk into the skin, deepest at the nozzles' exit, its floor coming up to the
+# skin just ahead of the trailing edge (photographs: twz.com 38479 and 42909).
+XN, WN = 4.10, 1.60
+LIP_H, HUMP_H, EXIT_H = 0.60, 0.68, 0.17
+LIP_A, EXIT_A = 7.05, 15.35
+TROUGH_W, TROUGH_D, TROUGH_L = 1.22, 0.40, 2.70   # half width, depth at the exit, length
 
 
 def lip_a(ax):
-    return min(7.35 + 0.42 * abs(ax - XN) / WN, le_a(ax) + 0.55 * chord(ax))
+    d = abs(ax - XN)
+    return LIP_A + TAN * max(0.0, min(d, WN - d)) if d < WN else LIP_A
 
 
 def exit_a(ax):
-    return min(15.55 + 0.12 * abs(ax - XN) / WN, le_a(ax) + 0.85 * chord(ax))
+    return EXIT_A
 
 
 def nac_r(ax):
@@ -434,27 +457,37 @@ def nac_r(ax):
 
 
 def nacelle(ax, ya, lip_in=True, exit_in=True):
-    """How high the hump stands over the wing (0 outside it). At the lip's and
-    the exit's own stations the flags say which side of the step to take."""
+    """How high the hump stands over the wing (0 outside it). At the lip's own
+    station the flag says which side of the step to take."""
     r = nac_r(ax)
     if r >= 1.0:
         return 0.0
     l, e = lip_a(ax), exit_a(ax)
-    if ya < l or (ya == l and not lip_in) or ya > e or (ya == e and not exit_in):
+    if ya < l or (ya == l and not lip_in):
         return 0.0
-    t = (ya - l) / (e - l)
-    h = lerp(LIP_H, HUMP_H, smoothstep(0.0, 0.18, t)) if t < 0.18 else lerp(HUMP_H, EXIT_H, smoothstep(0.18, 1.0, t))
-    return h * (1 - r * r) ** 0.55 * smoothstep(1.0, 0.85, r)
+    if ya <= e:
+        t = (ya - LIP_A) / (e - LIP_A)
+        h = lerp(LIP_H, HUMP_H, smoothstep(0.0, 0.22, t)) if t < 0.22 else lerp(HUMP_H, EXIT_H, smoothstep(0.30, 1.0, t))
+    else:
+        h = EXIT_H * (1 - smoothstep(e, e + TROUGH_L * 0.9, ya))
+    return h * (1 - r ** 2.8) ** 0.80 * smoothstep(1.0, 0.90, r)
+
+
+def in_trough(ax):
+    return max(0.0, min(1.0, (TROUGH_W - abs(ax - XN)) / 0.012))
+
+
+def trough_d(ya):
+    t = max(0.0, min(1.0, (ya - EXIT_A) / TROUGH_L))
+    return TROUGH_D * (1 - t) ** 1.15
 
 
 def deck(ax, ya, exit_in=False):
-    r = nac_r(ax)
-    if r >= 0.96:
-        return 0.0
+    """How far the trough's floor lies under the skin round it."""
     e = exit_a(ax)
     if ya < e or (ya == e and exit_in):
         return 0.0
-    return DECK * (1 - (r / 0.96) ** 6) * smoothstep(0.0, 0.3, te_a(ax) - ya + 0.3)
+    return in_trough(ax) * (trough_d(ya) + nacelle(ax, ya))
 
 
 def smax(a, b, k=0.08):
@@ -468,7 +501,7 @@ def zu(ax, ya, lip_in=True, exit_in=True):
     base = mean(ax, u) + UPPER * wing_t(ax, u)
     nb = body_u(ax, ya)
     nn = nacelle(ax, ya, lip_in, exit_in)
-    ex = smax(nb, nn) if nn > 0.0 else nb
+    ex = smax(nb, nn, min(0.20, 2.0 * min(nb, nn)) + 1e-6)
     return base + ex - deck(ax, ya, exit_in)
 
 
@@ -488,7 +521,7 @@ def zm(ax, ya):
 # (the skin is cut back to the hinge on one side and runs to the edge on the other).
 CREW_X, CREW_A = 2.0, 7.5   # the crew compartment: inside this span station, ahead of this station
 WING_X = 7.0                # the wings break off outboard of this
-NA, NB, NC, ND = 24, 5, 18, 8   # rows of the skin: to the crew compartment's end, to the lip, to the exit, to the edge
+NA, NB, NC, ND = 24, 5, 18, 11   # rows of the skin: to the crew compartment's end, to the lip, to the exit, to the edge
 
 
 def stations():
@@ -498,6 +531,8 @@ def stations():
         xs.append(x)
         x += WN / 12
     xs.append(XN + WN)
+    xs += [XN + s * WN * r for s in (-1, 1) for r in (0.95, 0.985)]
+    xs += [XN + s * (TROUGH_W - d) for s in (-1, 1) for d in (0.0, 0.012)]
     xs += [GLAS_X, KINK[3], KINK[2], WING_X, KINK[1], KINK[0]]
     for a, b, n in ((WING_X, KINK[1], 10), (KINK[1], KINK[0], 12), (KINK[0], SPAN - 0.04, 7)):
         xs += [lerp(a, b, k / n) for k in range(1, n)]
@@ -518,12 +553,15 @@ def breaks(ax, at):
     the lip, the exit, the skin's end."""
     le, c = le_a(ax), chord(ax)
     end = skin_end(at)
-    if nac_r(ax) < 1.0:
+    if nac_r(ax) < 1.0 + 1e-6:
         yl, ye = lip_a(ax), exit_a(ax)
     else:
         # (away from the nacelles the breaks are just rows: keep them inside the chord, in order)
         yl = max(min(lip_a(ax), le + 0.52 * (end - le)), le + 0.35 * (end - le))
         ye = max(min(exit_a(ax), le + 0.86 * (end - le)), yl + 0.4 * (end - yl))
+        # (just outboard of a nacelle they part from its lip and exit gradually, or the skin there is all slivers)
+        w = smoothstep(XN + WN, XN + WN + 1.6, ax) if ax > XN else 1.0
+        yl, ye = lerp(lip_a(ax), yl, w), lerp(exit_a(ax), ye, w)
     ye = max(min(ye, end - 0.02 * (end - le)), yl + 0.01)
     # (the crew compartment ends at CREW_A; elsewhere the first rows just reach most of the way to the lip)
     ycc = le + 0.8 * (yl - le)
@@ -543,8 +581,8 @@ def rows_at(ax, at):
     rs[-1] = (yl, False, True, False)
     rs.append((yl, True, True, True))        # the lip's top (upper skin only)
     for k in range(1, NC + 1):
-        t = (k / NC) ** 1.25
-        rs.append((lerp(yl, ye, t), True, True, False))
+        t = (k / NC) ** 1.15
+        rs.append((ye if k == NC else lerp(yl, ye, t), True, True, False))
     rs.append((ye, True, False, True))       # the deck under the exit (upper skin only)
     for k in range(1, ND + 1):
         rs.append((lerp(ye, end, k / ND), True, False, False))
@@ -582,24 +620,21 @@ def skin():
                         continue
                     g = geos[piece(k)]
                     vs = [g.vert(a[i][1]), g.vert(b[i][1]), g.vert(b[i + 1][1]), g.vert(a[i + 1][1])]
-                    if not upper:
+                    # (counter-clockwise seen from outside)
+                    if upper:
                         vs.reverse()
                     if s < 0:
                         vs.reverse()
                     ya = (a[i][0] + a[i + 1][0]) / 2
                     m = "skin"
-                    if upper and deck(mid, ya + 1e-3) > 0.02 and ya > exit_a(mid):
+                    if upper and ya > exit_a(mid) and (deck(mid, ya) > 0.004 or (in_trough(mid) > 0.0 and ya < EXIT_A + TROUGH_L)):
                         m = "deck"
-                    if k < 2:
-                        m = "edge"
                     g.face(vs, m)
             # The hinge face across the end of the skin (where it is cut back), or the edge.
             g = geos[piece(NA + 1)]
             ua, ub, la, lb = up0[-1][1], up1[-1][1], lo0[-1][1], lo1[-1][1]
             vs = [g.vert(ua), g.vert(la), g.vert(lb), g.vert(ub)]
-            if s < 0:
-                vs.reverse()
-            g.face(vs, "edge" if (ua - la).length < 0.05 else "well")
+            g.face(vs, "skin" if (ua - la).length < 0.05 else "seal", (ua + lb) / 2 + V((0, -5, 0)))
 
         # The side walls of the cut-outs for the control surfaces, at their ends.
         for (ax0, at0, up0, lo0), (ax1, at1, up1, lo1) in zip(rings, rings[1:]):
@@ -619,13 +654,13 @@ def skin():
             cut_side = -1.0 if e1 < e0 else 1.0
             toward = P(s * (ax + cut_side * 0.5), (short + long_) / 2, zm(ax, (short + long_) / 2))
             g = geos["centre body" if ax < WING_X else ("right" if s > 0 else "left") + " wing"]
-            g.poly(pts, "well", toward)
+            g.poly(pts, "seal", toward)
 
         # The wing tip: a little cap where the edges meet.
         ax, at, up, lo = rings[-1]
         g = geos[("right" if s > 0 else "left") + " wing"]
         pts = [p for _, p, _ in up] + [p for _, p, _ in reversed(lo[1:-1])]
-        g.poly(pts, "edge", P(s * (SPAN + 1.0), le_a(SPAN), 0.0))
+        g.poly(pts, "skin", P(s * (SPAN + 1.0), le_a(SPAN), 0.0))
 
     obs = {}
     for name, g in geos.items():
@@ -679,7 +714,7 @@ def control_surfaces():
                 g.loft(rings, "skin")
                 h0 = P(x0 + GAP, hinge(x0 + GAP), zm(x0 + GAP, hinge(x0 + GAP)))
                 h1 = P(x1 - GAP, hinge(x1 - GAP), zm(x1 - GAP, hinge(x1 - GAP)))
-                g.finish(f"{side} {name}{suffix}", smooth=30, pivot=M(h0, s), axis=pair_axis((h1 - h0).normalized(), s))
+                g.finish(f"{side} {name}{suffix}", smooth=30, pivot=M(h0, s), axis=pair_axis((h1 - h0).normalized(), s), closed=True)
 
     # The gust load alleviation surface: the "beaver tail" between the inner notches.
     g = Geo()
@@ -688,7 +723,7 @@ def control_surfaces():
     g.loft(rings, "skin")
     # Its tail light, under the tip.
     g.box(P(0, CA - 0.25, zl(0, CA - 0.25) - 0.01), (0.03, 0.05, 0.012), "tail_white")
-    g.finish("beaver tail", smooth=30, pivot=P(-x1, GLAS_HINGE, zm(0, GLAS_HINGE)), axis=V((1, 0, 0)))
+    g.finish("beaver tail", smooth=30, pivot=P(-x1, GLAS_HINGE, zm(0, GLAS_HINGE)), axis=V((1, 0, 0)), closed=True)
 
 
 # ---------------------------------------------------------------- inlets and nozzles
@@ -696,42 +731,106 @@ def nacelle_xs(n, rmax=0.995):
     return [XN - WN * rmax + 2 * WN * rmax * k / n for k in range(n + 1)]
 
 
+PLATE_GAP = 0.15     # the splitter plate stands this far off the wing
+DUCT = 3.6           # the ducts, from the lip back to the engines' faces
+
+
+def plate_a(ax):
+    """The splitter plate's front edge: smaller teeth, ahead of the lip."""
+    d = XN + WN - ax
+    p = WN * 2 / 4
+    return LIP_A - 0.42 + TAN * (p / 2 - abs((d / p) % 1.0 - 0.5) * p) * 0.9
+
+
+def plate_z(ax, ya):
+    """Its top: level with the mouth's floor, coming down to the skin at its ends."""
+    return zu(ax, ya, False, True) + PLATE_GAP * (1 - nac_r(ax) ** 6)
+
+
 def inlets():
     for s, side in ((1, "right"), (-1, "left")):
         g = Geo()
-        xs = nacelle_xs(28)
+        n = 32
+        xs = nacelle_xs(n)
+        up = V((0, 0, 1))
+        # The mouth: the lip over the splitter plate's level; its inside a
+        # lip's thickness in from the skin.
         top = [P(ax, lip_a(ax), zu(ax, lip_a(ax), True, True)) for ax in xs]
-        bot = [P(ax, lip_a(ax), zu(ax, lip_a(ax), False, True)) for ax in xs]
-        mouth = top + bot[::-1]
-        # The S-duct, back and down into the wing to the engines' faces.
+        bot = [P(ax, lip_a(ax), min(plate_z(ax, lip_a(ax)), zu(ax, lip_a(ax), True, True) - 0.004)) for ax in xs]
+        cz = [max(0.0, t.z - b.z) for t, b in zip(top, bot)]
         rings = []
-        for d in (0.0, 0.3, 0.7, 1.2, 1.8, 2.4):
-            f = d / 2.4
+        for d in (0.0, 0.05, 0.25, 0.7, 1.3, 2.0, 2.8, DUCT):
+            f = d / DUCT
             ring = []
-            for p in mouth:
-                q = V((XN + (p.x - XN) * (1 - 0.18 * f), p.y - d, p.z))
-                q.z -= 0.035 * d + 0.12 * f * f
-                ring.append(q)
-            rings.append(ring)
+            lip = 0.045 * min(1.0, d / 0.05)
+            for row, sg in ((top, -1), (bot, 1)):
+                for i in range(n + 1):
+                    p = row[i]
+                    # (the lip's teeth die out along the duct; the section closes up toward the engines)
+                    ya = lerp(NOSE - p.y + d, LIP_A + 0.3 + d, smoothstep(0.0, 0.5, f))
+                    e = min(lip, cz[i] * 0.3) if sg < 0 else 0.0
+                    z = p.z + sg * e - 0.62 * smoothstep(0.05, 1.0, f) - (0.10 * smoothstep(0.3, 1.0, f) if sg < 0 else 0.0)
+                    ring.append(P(XN + (p.x - XN) * (1 - 0.16 * f), ya, z))
+            rings.append(ring[:n + 1] + ring[n + 1:][::-1])
         cen = [sum(r, V((0, 0, 0))) / len(r) for r in rings]
         vr = [[g.vert(M(p, s)) for p in r] for r in rings]
-        n = len(mouth)
+        m = len(rings[0])
         for j in range(len(rings) - 1):
-            for i in range(n):
-                k = (i + 1) % n
-                g.face([vr[j][i], vr[j][k], vr[j + 1][k], vr[j + 1][i]], "inlet", M((cen[j] + cen[j + 1]) / 2, s))
-        # The engines' faces at its end, side by side.
-        g.face(vr[-1], "fan", M(cen[-1] + V((0, 1, 0)), s))
-        for dx in (-0.48, 0.48):
-            c = cen[-1] + V((dx, 0.004, 0.02))
-            lathe(g, M(c, s), V((0, 1, 0)), [(0.0, 0.0), (0.16, 0.0), (0.12, 0.05), (0.0, 0.07)], "steel", n=14, caps=(False, False))
+            for i in range(m):
+                k = (i + 1) % m
+                mat = "edge" if j < 1 else "inlet"
+                g.face([vr[j][i], vr[j][k], vr[j + 1][k], vr[j + 1][i]], mat, M((cen[j] + cen[j + 1]) / 2, s))
+        # The engines' faces at its end, side by side: fan blades round a spinner.
+        g.face(vr[-1], "inlet", M(cen[-1] + V((0, 1, 0)), s))
+        for dx in (-0.66, 0.66):
+            c = cen[-1] + V((dx, 0.03, 0.0))
+            lathe(g, M(c, s), V((0, 1, 0)), [(0.0, 0.24), (0.07, 0.20), (0.12, 0.10), (0.14, 0.0)], "steel", n=14, caps=(False, False))
+            for b in range(22):
+                a = 2 * math.pi * b / 22
+                u, w = V((math.cos(a), 0, math.sin(a))), V((-math.sin(a), 0, math.cos(a)))
+                q = [c + u * 0.13 - w * 0.02 + V((0, 0.05, 0)), c + u * 0.40 - w * 0.05 + V((0, 0.06, 0)), c + u * 0.40 + w * 0.05, c + u * 0.13 + w * 0.02]
+                g.poly([M(p, s) for p in q], "fan", M(c + V((0, 5, 0)), s))
+        # The wall between the two engines' ducts, set back behind the lip.
+        c0, c1 = LIP_A + 0.45, LIP_A + 0.3 + DUCT
+        mid = n // 2
+        f0 = 0.45 / DUCT
+        zt = lambda f: top[mid].z - 0.03 - 0.62 * smoothstep(0.05, 1.0, f)
+        zb = lambda f: bot[mid].z - 0.62 * smoothstep(0.05, 1.0, f)
+        wall = [[P(XN + dx, lerp(c0, c1, f), z(lerp(f0, 1.0, f))) for f in (0.0, 0.25, 0.5, 0.75, 1.0) for z in (zt,)] + [P(XN + dx, lerp(c0, c1, f), zb(lerp(f0, 1.0, f))) for f in (1.0, 0.75, 0.5, 0.25, 0.0)] for dx in (-0.025, 0.025)]
+        for w, sx in ((wall[0], -1), (wall[1], 1)):
+            for k in range(4):
+                g.poly([M(p, s) for p in (w[k], w[k + 1], w[8 - k], w[9 - k])], "inlet", M(P(XN + sx * 2, 9.0, 0.5), s))
+        g.poly([M(p, s) for p in (wall[0][0], wall[1][0], wall[1][9], wall[0][9])], "edge", M(P(XN, 0.0, 0.8), s))
+        # The boundary-layer splitter: a plate over the skin, its front edge
+        # sawtoothed, the slot under it dark.
+        pn = 48
+        pxs = nacelle_xs(pn, 0.999)
+        ny = 5
+        tops, bots, floor = [], [], []
+        for ax in pxs:
+            a0, a1 = plate_a(ax), lip_a(ax) + 0.02
+            col = [lerp(a0, a1, (j / ny)) for j in range(ny + 1)]
+            tops.append([P(ax, ya, plate_z(ax, ya)) for ya in col])
+            bots.append([P(ax, ya, plate_z(ax, ya) - (0.012 + 0.02 * min(1.0, j / 2)) * (1 - nac_r(ax) ** 6)) for j, ya in enumerate(col)])
+            floor.append([P(ax, ya, zu(ax, min(ya, lip_a(ax)), False, True) - 0.002) for ya in (a1 - 0.03, a1 + 0.5)])
+        for i in range(pn):
+            for j in range(ny):
+                c = tops[i][j]
+                g.poly([M(p, s) for p in (tops[i][j], tops[i + 1][j], tops[i + 1][j + 1], tops[i][j + 1])], "edge", M(c + up * 5, s))
+                g.poly([M(p, s) for p in (bots[i][j], bots[i + 1][j], bots[i + 1][j + 1], bots[i][j + 1])], "inlet", M(c - up * 5, s))
+            g.poly([M(p, s) for p in (tops[i][0], tops[i + 1][0], bots[i + 1][0], bots[i][0])], "edge", M(tops[i][0] + V((0, 5, 0)), s))
+            g.poly([M(p, s) for p in (floor[i][0], floor[i + 1][0], floor[i + 1][1], floor[i][1])], "inlet", M(floor[i][0] + up * 5, s))
+            b0, b1 = bots[i][-1], bots[i + 1][-1]
+            back = V((0, -0.5, 0))
+            g.poly([M(p, s) for p in (b0, b1, b1 + back, b0 + back)], "inlet", M(b0 - up * 5, s))
+            g.poly([M(p, s) for p in (b0 + back, b1 + back, floor[i + 1][1], floor[i][1])], "inlet", M(b0 + V((0, 5, 0)), s))
         # The lip's edge: a rounded bead along it.
-        tube(g, [M(p, s) + V((0, -0.006, -0.012)) for p in top], 0.016, "edge", n=8)
+        tube(g, [M(p, s) + V((0, -0.010, -0.018)) for p in top], 0.020, "edge", n=8)
         # Under the auxiliary inlet doors: their openings, dark.
         for k, (ya0, ya1, x0, x1) in enumerate(aux_doors()):
-            pts = [P(x0, ya0, 0), P(x1, ya0, 0), P(x1, ya1, 0), P(x0, ya1, 0)]
-            pts = [M(V((p.x, p.y, zu(p.x, NOSE - p.y) + 0.002)), s) for p in pts]
-            g.poly(pts, "inlet", M(P((x0 + x1) / 2, (ya0 + ya1) / 2, 5.0), s))
+            nx, ny2 = 6, 4
+            grid = [[M(P(lerp(x0, x1, i / nx), lerp(ya0, ya1, j / ny2), zu(lerp(x0, x1, i / nx), lerp(ya0, ya1, j / ny2)) + 0.010), s) for i in range(nx + 1)] for j in range(ny2 + 1)]
+            g.strip(grid, "inlet", M(P((x0 + x1) / 2, (ya0 + ya1) / 2, 50.0), s))
         g.finish(side + " inlet", smooth=50, recalc=False)
 
 
@@ -740,8 +839,8 @@ def aux_doors():
     on the ground and at low speed): station from, to; span from, to."""
     out = []
     for x0, x1 in ((XN - 0.95, XN - 0.20), (XN + 0.20, XN + 0.95)):
-        ya0 = max(lip_a(x0), lip_a(x1)) + 1.20
-        out.append((ya0, ya0 + 0.85, x0, x1))
+        ya0 = LIP_A + 1.75
+        out.append((ya0, ya0 + 0.80, x0, x1))
     return out
 
 
@@ -752,7 +851,7 @@ def aux_door_pieces():
             rows = []
             for j in range(5):
                 ya = lerp(ya0, ya1, j / 4)
-                rows.append([P(lerp(x0, x1, i / 4), ya, zu(lerp(x0, x1, i / 4), ya) + 0.006) for i in range(5)])
+                rows.append([P(lerp(x0, x1, i / 4), ya, zu(lerp(x0, x1, i / 4), ya) + 0.022) for i in range(5)])
             top = [[M(p, s) for p in r] for r in rows]
             bot = [[M(p - V((0, 0, 0.018)), s) for p in r] for r in rows]
             vt = [[g.vert(p) for p in r] for r in top]
@@ -762,47 +861,58 @@ def aux_door_pieces():
                 for i in range(4):
                     c = (top[j][i] + top[j + 1][i + 1]) / 2
                     g.face([vt[j][i], vt[j][i + 1], vt[j + 1][i + 1], vt[j + 1][i]], "skin", c + V((0, 0, 1)))
-                    g.face([vb[j][i], vb[j][i + 1], vb[j + 1][i + 1], vb[j + 1][i]], "door_in", c - V((0, 0, 1)))
+                    g.face([vb[j][i], vb[j][i + 1], vb[j + 1][i + 1], vb[j + 1][i]], "aux_in", c - V((0, 0, 1)))
             rim = [(0, i) for i in range(4)] + [(j, 4) for j in range(4)] + [(4, i) for i in range(4, 0, -1)] + [(j, 0) for j in range(4, 0, -1)]
             ctr = (top[2][2] + bot[2][2]) / 2
             for (ja, ia), (jb, ib) in zip(rim, rim[1:] + rim[:1]):
                 mid = (top[ja][ia] + top[jb][ib]) / 2
-                g.face([vt[ja][ia], vt[jb][ib], vb[jb][ib], vb[ja][ia]], "door_in", mid + (mid - ctr))
+                g.face([vt[ja][ia], vt[jb][ib], vb[jb][ib], vb[ja][ia]], "aux_in", mid + (mid - ctr))
             h0 = P(x0, ya0, zu(x0, ya0))
             h1 = P(x1, ya0, zu(x1, ya0))
             g.finish(f"{side} aux door {k + 1}", smooth=30, recalc=False, pivot=M(h0, s), axis=pair_axis((h1 - h0).normalized(), s))
 
 
 def nozzles():
+    """The exhausts: a wide slot at the head of each trough, the two engines'
+    pipes merging behind it, dark a little way in."""
     for s, side in ((1, "right"), (-1, "left")):
         g = Geo()
-        xs = nacelle_xs(28, 0.97)
-        top = [P(ax, exit_a(ax), zu(ax, exit_a(ax), True, True)) for ax in xs]
-        bot = [P(ax, exit_a(ax), zu(ax, exit_a(ax), True, False)) for ax in xs]
-        mouth = top + bot[::-1]
+        n = 28
+        w = TROUGH_W - 0.012
+        xs = [XN - w + 2 * w * k / n for k in range(n + 1)]
+        top = [P(ax, EXIT_A, zu(ax, EXIT_A, True, True)) for ax in xs]
+        bot = [P(ax, EXIT_A, zu(ax, EXIT_A, True, False)) for ax in xs]
         rings = []
-        for d in (0.0, 0.25, 0.6, 1.0):
-            f = d / 1.0
-            rings.append([V((XN + (p.x - XN) * (1 - 0.06 * f), p.y + d, p.z + (zm(XN, NOSE - p.y) - p.z) * 0.10 * f)) for p in mouth])
+        for d in (0.0, 0.04, 0.3, 0.8, 1.5, 2.4):
+            f = d / 2.4
+            lip = 0.04 * min(1.0, d / 0.04)
+            r = [V((XN + (p.x - XN) * (1 - 0.10 * f), p.y + d, p.z - lip - 0.10 * f)) for p in top]
+            r += [V((XN + (p.x - XN) * (1 - 0.10 * f), p.y + d, p.z - 0.02 * f)) for p in bot[::-1]]
+            rings.append(r)
         cen = [sum(r, V((0, 0, 0))) / len(r) for r in rings]
         vr = [[g.vert(M(p, s)) for p in r] for r in rings]
-        n = len(mouth)
+        m = len(rings[0])
         for j in range(len(rings) - 1):
-            for i in range(n):
-                k = (i + 1) % n
-                g.face([vr[j][i], vr[j][k], vr[j + 1][k], vr[j + 1][i]], "nozzle_in" if j else "exhaust", M((cen[j] + cen[j + 1]) / 2, s))
+            for i in range(m):
+                k = (i + 1) % m
+                g.face([vr[j][i], vr[j][k], vr[j + 1][k], vr[j + 1][i]], "exhaust" if j < 3 else "nozzle_in", M((cen[j] + cen[j + 1]) / 2, s))
         g.face(vr[-1], "nozzle_in", M(cen[-1] - V((0, 1, 0)), s))
-        # The exit's upper lip: a heat-resistant edge.
-        tube(g, [M(p, s) + V((0, 0.004, -0.008)) for p in top], 0.012, "exhaust", n=8)
+        # The wall between the two pipes, well inside.
+        g.box(M(cen[4], s), (0.03, 0.8, 0.22), "nozzle_in")
+        # The slot's upper lip.
+        tube(g, [M(p, s) + V((0, 0, -0.012)) for p in top], 0.014, "exhaust", n=6)
         g.finish(side + " nozzle", smooth=50, recalc=False)
 
 
 # ---------------------------------------------------------------- the windows
-# Four flat panes: one ahead of each crew member, one beside each. Corners
-# (span station, station aft of the nose) on the crew hump, right side.
+# Four wide panes wrapped round the front of the crew hump: a big one ahead of
+# each crew member, its lower edge curving round the hump's foot, and one
+# beside each narrowing aft. Corners (span station, station aft of the nose),
+# right side, estimated from photographs (twz.com 38479, KC-135 view from
+# above; aerospaceweb.org b2_21).
 WINDOWS = {
-    "front": [(0.06, 3.15), (0.98, 3.42), (0.90, 4.30), (0.06, 4.15)],
-    "side": [(1.10, 3.55), (1.45, 4.55), (1.20, 4.88), (1.00, 4.35)],
+    "front": [(0.07, 3.02), (0.62, 3.08), (1.00, 3.32), (1.12, 3.62), (0.94, 4.33), (0.07, 4.26)],
+    "side": [(1.25, 3.78), (1.46, 4.30), (1.53, 4.84), (1.38, 5.04), (1.14, 4.94), (0.99, 4.50)],
 }
 
 
@@ -833,52 +943,67 @@ def windows(crew):
         for name, corners in WINDOWS.items():
             ol = outline(corners)
             # The hole: a prism through the skin along its outline.
-            hole = grow(ol, 0.0)
-            rings = [[P(s * x, ya, zu(x, ya) + dz) for x, ya in hole] for dz in (-0.12, 0.12)]
-            cutters.append(cutter_solid(f"{name} window cutter", rings))
-            # The pane: a little larger than the hole, just under the skin.
-            c0, c1, c2, c3 = corners
-            n = 6
+            # (a little outside it, so that its walls lie behind the cockpit's own trim, pit.rs `lining`)
+            hole = grow(ol, 0.008)
+            rings = [[P(s * x, ya, zu(x, ya) + dz) for x, ya in hole] for dz in (-0.045, 0.12)]
+            cutters.append(cutter_solid(f"{name} window cutter", rings, "seal"))
+            # The pane: a little larger than the hole, just under the skin:
+            # rings of its outline drawn in to its middle.
+            big = grow(outline(corners, 5), 0.02)
+            cx, cy = sum(p[0] for p in big) / len(big), sum(p[1] for p in big) / len(big)
             rows = []
-            for j in range(n + 1):
-                v = j / n
-                row = []
-                for i in range(n + 1):
-                    u = i / n
-                    a = (lerp(c0[0], c1[0], u), lerp(c0[1], c1[1], u))
-                    b = (lerp(c3[0], c2[0], u), lerp(c3[1], c2[1], u))
-                    x, ya = lerp(a[0], b[0], v), lerp(a[1], b[1], v)
-                    # (grown toward the edges)
-                    cx = (c0[0] + c1[0] + c2[0] + c3[0]) / 4
-                    cy = (c0[1] + c1[1] + c2[1] + c3[1]) / 4
-                    x, ya = cx + (x - cx) * 1.05, cy + (ya - cy) * 1.05
-                    row.append(P(s * x, ya, zu(x, ya) - 0.008))
-                rows.append(row)
-            glass.strip(rows, "glass", P(0, 4.0, 5.0))
+            for j in range(6):
+                f = 1 - j / 5
+                rows.append([P(s * x, ya, zu(x, ya) - 0.010) for x, ya in ((cx + (p[0] - cx) * f, cy + (p[1] - cy) * f) for p in big + big[:1])])
+            glass.strip(rows, "glass", P(0, 4.6, -40.0) + V((0, 0, 80)))
             # The frame round it, on the skin.
             inner = ol
-            outer = grow(ol, 0.045)
+            outer = grow(ol, 0.05)
             vi = [frames.vert(P(s * x, ya, zu(x, ya) + 0.003)) for x, ya in inner]
             vo = [frames.vert(P(s * x, ya, zu(x, ya) + 0.006)) for x, ya in outer]
             for k in range(len(vi)):
                 j = (k + 1) % len(vi)
                 frames.face([vi[k], vi[j], vo[j], vo[k]], "frame", vi[k].co + V((0, 0, 1)))
+        # The post between the front pane's outer edge and the side pane's, one
+        # smooth piece over the narrow strip of skin there.
+        (f0, f1), (s0, s1) = ((1.132, 3.615), (0.952, 4.345)), ((1.238, 3.772), (0.978, 4.492))
+        rows = []
+        for j in range(17):
+            t = j / 16
+            a, b = (lerp(f0[0], f1[0], t), lerp(f0[1], f1[1], t)), (lerp(s0[0], s1[0], t), lerp(s0[1], s1[1], t))
+            row = [(lerp(a[0], b[0], i / 4), lerp(a[1], b[1], i / 4)) for i in range(5)]
+            rows.append([P(s * x, ya, zu(x, ya) + 0.012) for x, ya in row])
+        frames.strip(rows, "frame", P(0, 4.6, -40.0) + V((0, 0, 80)))
     # The frames face outward (up): the strip winding is set per face above.
     glass.finish("windows", smooth=60, recalc=False)
     frames.finish("window frames", smooth=60, recalc=False)
     carve(crew, cutters, smooth=75)
+    # Right through: the cutters' floors, left as the bottoms of pockets, go
+    # (their walls, the panes' dark edges, are upright: the prisms are).
+    me = crew.data
+    seal = [i for i, m in enumerate(me.materials) if m and m.get("game") == "seal"]
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    floors = [f for f in bm.faces if f.material_index in seal and abs(f.normal.z) > 0.02]
+    assert floors, "no window floors to open"
+    bmesh.ops.delete(bm, geom=floors, context="FACES")
+    bm.to_mesh(me)
+    bm.free()
 
 
 # ---------------------------------------------------------------- landing gear (modelled down and locked)
-# The twin-wheel nose gear swings forward into its well under the crew
-# compartment; each main gear, a four-wheel bogie, swings forward into the
-# wing outboard of the engines, the bogie staying level. Wheel bottoms with
-# the oleos fully extended at GROUND.
+# The twin-wheel nose gear swings aft into its well under the crew
+# compartment, a plate on its front following it in (photographs: the plate
+# hangs ahead of the leg, the long side doors run back from it; twz.com 38479);
+# the real one stands some 2 m further forward, this one where the flight
+# model's wheels are (mod.rs `gear`). Each main gear, a four-wheel bogie,
+# swings forward into the wing outboard of the engines, the bogie staying
+# level. Wheel bottoms with the oleos fully extended at GROUND.
 GROUND = -3.25
-NOSE_PIVOT = P(0.0, 5.05, -0.18)
+NOSE_PIVOT = P(0.0, 4.35, -0.30)
 NOSE_AXLE = P(0.0, 4.80, GROUND + 0.43)
 NOSE_R, NOSE_W, NOSE_TRACK = 0.43, 0.14, 0.25
-NOSE_STOWED_Z = -0.30
+NOSE_STOWED_Z = -0.47
 MAIN_X = 6.10
 # The bogie's pivot 10.75 m aft of the nose, 0.63 m behind the centre of
 # gravity (10.12 m): about 11° tip-back from 3.25 m up, enough for the
@@ -890,28 +1015,41 @@ MAIN_AXLE = P(MAIN_X, 10.75, GROUND + 0.56)   # the bogie's pivot
 MAIN_R, MAIN_W = 0.56, 0.19
 BOGIE = (0.70, 0.50)   # the axles fore and aft of the pivot, the wheels either side
 # The wells: (half width / inner edge, outer edge), stations from, to, roof height.
-NOSE_WELL = (0.52, 1.75, 5.40, 0.22)
-MAIN_WELL = (5.36, 6.84, 6.85, 11.25, 0.50)
+NOSE_WELL = (0.62, 4.02, 7.42, 0.20)
+MAIN_WELL = (5.36, 6.84, 6.62, 11.45, 0.50)
+# The doors' fore and aft edges are sawtoothed (each tooth parallel to one of
+# the leading edges); the teeth of the skin between them are fixed.
+NOSE_TOOTH, MAIN_TOOTH = 0.62, 0.74
 
 
-def wheel(g, c, r, hw):
-    # Rounded shoulders and three recessed circumferential tread grooves.
-    # Radius and section width are the same as the gear contact envelope.
-    profile = [(0.0, -0.85), (0.55, -0.85), (0.56, -0.96), (0.70, -1.0),
-               (0.84, -0.95), (0.94, -0.80), (0.99, -0.60), (1.0, -0.48)]
-    for groove in (-0.30, 0.0, 0.30):
-        profile.extend([(1.0, groove - 0.045), (0.987, groove - 0.024),
-                        (0.987, groove + 0.024), (1.0, groove + 0.045)])
-    profile.extend([(radius, -width) for radius, width in reversed(profile[:8])])
-    lathe(g, c, V((1, 0, 0)), [(r * radius, hw * width) for radius, width in profile],
-          "rubber", n=40)
-    lathe(g, c, V((1, 0, 0)), [(0.0, -hw * 0.9), (r * 0.56, -hw * 0.9), (r * 0.56, hw * 0.9), (0.0, hw * 0.9)], "hub", n=20)
-    lathe(g, c, V((1, 0, 0)), [(0.0, -hw * 1.02), (r * 0.16, -hw * 1.02), (r * 0.20, -hw * 0.9), (r * 0.20, hw * 0.9), (r * 0.16, hw * 1.02), (0.0, hw * 1.02)], "steel", n=12)
-    for k in range(10):
-        a = 2 * math.pi * k / 10
-        for side in (-1, 1):
-            p = c + V((side * hw * 0.92, math.cos(a) * r * 0.36, math.sin(a) * r * 0.36))
-            g.box(p, (0.008, 0.014, 0.014), "steel")
+def tooth(t, pitch):
+    """How far a door's edge stands in from its well's end, t across from the well's side."""
+    return TAN * (pitch / 2 - abs((t / pitch) % 1.0 - 0.5) * pitch)
+
+
+def wheel(g, c, r, hw, out=1.0):
+    """A tyre with rounded shoulders and four grooves on a forged wheel: a deep
+    dish with its spokes' hand holes on the outside (toward `out`), the brake's
+    stack on the inside."""
+    ax = V((1, 0, 0))
+    profile = [(0.60, -0.86), (0.64, -0.97), (0.74, -1.0),
+               (0.85, -0.95), (0.94, -0.80), (0.985, -0.62), (1.0, -0.46)]
+    for groove in (-0.27, 0.0, 0.27):
+        profile.extend([(1.0, groove - 0.05), (0.982, groove - 0.025),
+                        (0.982, groove + 0.025), (1.0, groove + 0.05)])
+    profile.extend([(radius, -width) for radius, width in reversed(profile[:7])])
+    lathe(g, c, ax, [(r * radius, hw * width) for radius, width in profile], "rubber", n=28, caps=(False, False))
+    lathe(g, c, ax * out, [(r * 0.61, -hw * 0.84), (r * 0.625, hw * 0.60), (r * 0.625, hw * 0.88), (r * 0.575, hw * 0.88), (r * 0.54, hw * 0.52), (r * 0.40, hw * 0.34), (r * 0.27, hw * 0.44), (r * 0.25, hw * 0.92), (r * 0.17, hw * 1.0), (0.0, hw * 1.0)], "hub", n=24, caps=(False, False))
+    lathe(g, c, ax * out, [(r * 0.61, -hw * 0.84), (r * 0.55, -hw * 0.80), (r * 0.53, -hw * 1.05), (r * 0.20, -hw * 1.05), (0.0, -hw * 0.9)], "brake", n=20, caps=(False, False))
+    for k in range(9):
+        a = 2 * math.pi * k / 9
+        u = V((0, math.cos(a), math.sin(a)))
+        w = V((0, -math.sin(a), math.cos(a)))
+        # The hand holes, dark, and a bolt between each pair.
+        q = c + ax * (out * hw * 0.452) + u * (r * 0.455)
+        g.poly([q + (u * math.cos(t) * 0.055 + w * math.sin(t) * 0.075) * r for t in (2 * math.pi * j / 8 for j in range(8))], "inlet", q + ax * out)
+        b = c + u.lerp(w, 0.364).normalized() * (r * 0.33) + ax * (out * hw * 0.42)
+        g.box(b, (hw * 0.06, r * 0.022, r * 0.022), "steel")
 
 
 def stow(pivot, down, up):
@@ -927,28 +1065,84 @@ def scissors(g, top, bottom, back, m="strut"):
 
 
 def gear():
-    # Nose: forward into the well under the crew compartment.
+    # Nose: aft into the well under the crew compartment.
     l = (NOSE_AXLE - NOSE_PIVOT).length
     dz = NOSE_STOWED_Z - NOSE_PIVOT.z
-    ax, ang = stow(NOSE_PIVOT, NOSE_AXLE, NOSE_PIVOT + V((0, math.sqrt(l * l - dz * dz), dz)))
+    ax, ang = stow(NOSE_PIVOT, NOSE_AXLE, NOSE_PIVOT + V((0, -math.sqrt(l * l - dz * dz), dz)))
     along = (NOSE_PIVOT - NOSE_AXLE).normalized()
     low = NOSE_AXLE + along * 0.70
     g = Geo()
-    tube(g, [NOSE_PIVOT + V((-0.28, 0, 0)), NOSE_PIVOT + V((0.28, 0, 0))], 0.07, "strut", n=12)
-    tube(g, [NOSE_PIVOT, low], 0.11, "strut", n=16)
-    lathe(g, NOSE_PIVOT - along * 0.9, -along, [(0.0, 0.0), (0.15, 0.0), (0.15, 0.16), (0.0, 0.16)], "strut", n=16)
-    # The side braces from the strut out to the hinge's ends.
-    for x in (-0.26, 0.26):
-        tube(g, [NOSE_PIVOT - along * 0.95, NOSE_PIVOT + V((x, 0, 0))], 0.035, "strut", n=8)
     fwd = (V((0, 1, 0)) - along * along.y).normalized()
+    X = V((1, 0, 0))
+    at = lambda h, f=0.0, x=0.0: NOSE_PIVOT - along * h + fwd * f + X * x
+    tube(g, [at(0, 0, -0.42), at(0, 0, 0.42)], 0.065, "strut", n=12)
+    tube(g, [NOSE_PIVOT, low], 0.105, "strut", n=20)
+    for h, r, d in ((0.55, 0.125, 0.05), (1.02, 0.135, 0.16), (1.55, 0.125, 0.05), (1.80, 0.130, 0.07)):
+        lathe(g, at(h), -along, [(0.0, 0.0), (r - 0.01, 0.0), (r, 0.01), (r, d - 0.01), (r - 0.01, d), (0.0, d)], "strut", n=20)
+    # The A-frame from the strut out to the hinge's ends, its cross-tube.
+    for x in (-0.38, 0.38):
+        tube(g, [at(1.08, 0, x * 0.25), at(0, 0, x)], 0.036, "strut", n=8)
+    tube(g, [at(0.52, 0, -0.23), at(0.52, 0, 0.23)], 0.024, "strut", n=8)
+    # The steering actuators either side of the collar and the steering collar itself.
+    for x in (-0.15, 0.15):
+        tube(g, [at(1.60, 0.10, x), at(1.60, -0.14, x)], 0.035, "steel", n=10)
+        tube(g, [at(1.60, 0.10, x), at(1.60, 0.20, x * 0.8)], 0.018, "chrome", n=8)
     # Landing and taxi lights on a bracket ahead of the strut.
-    for k, h in enumerate((1.05, 1.28)):
-        c = NOSE_PIVOT - along * h + fwd * 0.16
-        g.box(c, (0.09, 0.04, 0.06), "strut", (V((1, 0, 0)), fwd, along))
-        g.box(c + fwd * 0.042, (0.075, 0.004, 0.05), "landing", (V((1, 0, 0)), fwd, along))
-    for x in (-0.05, 0.05):
-        tube(g, [NOSE_PIVOT + V((x, -0.12, 0)) - along * 0.05, low + V((x, -0.12, 0))], 0.012, "steel", n=5)
+    for h, x in ((1.20, -0.17), (1.20, 0.17), (1.42, 0.17)):
+        c = at(h, 0.10, x)
+        lathe(g, c, fwd, [(0.0, -0.05), (0.05, -0.045), (0.082, -0.01), (0.085, 0.035), (0.078, 0.035)], "strut", n=16, caps=(False, False))
+        g.poly([c + fwd * 0.03 + (X * math.cos(t) + along * math.sin(t)) * 0.079 for t in (2 * math.pi * j / 14 for j in range(14))], "landing", c + fwd)
+        tube(g, [c, at(h, 0.02, x * 0.4)], 0.016, "strut", n=6)
+    # Hoses and wiring clipped down the back.
+    for x, r in ((-0.05, 0.011), (-0.02, 0.008), (0.03, 0.013), (0.06, 0.008)):
+        tube(g, [at(0.05, -0.12, x), at(0.5, -0.125, x), at(1.0, -0.155, x * 1.2), at(1.5, -0.14, x), at(1.85, -0.135, x * 1.6)], r, "line", n=5)
+    for h in (0.35, 0.8, 1.35, 1.7):
+        g.box(at(h, -0.115), (0.085, 0.018, 0.010), "steel", (X, fwd, along))
+    # The tow and jacking fittings low on the strut.
+    tube(g, [at(1.93, 0.0, -0.15), at(1.93, 0.0, 0.15)], 0.022, "steel", n=8)
     g.finish("nose leg", pivot=NOSE_PIVOT, axis=ax, angle=ang)
+
+    # The plate on the leg's front: drawn where it lies with the leg stowed,
+    # just inside the shut doors, then turned down with the leg.
+    g = Geo()
+    hw = 0.50
+    a0, a1 = 5.02, 6.75
+    rows, inner = [], []
+    nx, ny = 12, 8
+    for j in range(ny + 1):
+        ro, ri = [], []
+        for i in range(nx + 1):
+            x = lerp(-hw, hw, i / nx)
+            # (a W at its head, a V at its foot)
+            f = a0 + TAN * (0.25 - abs(abs(x) - 0.25)) * 1.2
+            b = a1 - TAN * abs(x) * 1.1
+            ya = lerp(f, b, j / ny)
+            z = zl(abs(x), ya) + 0.045
+            ro.append(P(x, ya, z))
+            ri.append(P(x, ya, z + 0.03))
+        rows.append(ro)
+        inner.append(ri)
+    g.strip(rows, "skin", P(0, 6, -50))
+    g.strip(inner, "door_in", P(0, 6, 50))
+    rim = [(0, i) for i in range(nx)] + [(j, nx) for j in range(ny)] + [(ny, i) for i in range(nx, 0, -1)] + [(j, 0) for j in range(ny, 0, -1)]
+    mid = rows[ny // 2][nx // 2]
+    for (ja, ia), (jb, ib) in zip(rim, rim[1:] + rim[:1]):
+        e = (rows[ja][ia] + rows[jb][ib]) / 2
+        g.poly([rows[ja][ia], rows[jb][ib], inner[jb][ib], inner[ja][ia]], "door_in", e + (e - mid))
+    # Ribs on its back.
+    for ya in (5.55, 5.95, 6.30):
+        g.box(P(0, ya, zl(0, ya) + 0.10), (0.36, 0.015, 0.03), "door_in")
+    for x in (-0.30, 0.30):
+        g.box(P(x, 5.9, zl(0.3, 5.9) + 0.095), (0.012, 0.50, 0.022), "door_in")
+    turn = Matrix.Translation(NOSE_PIVOT) @ Matrix.Rotation(-ang, 4, ax) @ Matrix.Translation(-NOSE_PIVOT)
+    for v in g.bm.verts:
+        v.co = turn @ v.co
+    g.facing = [(f, turn @ t) for f, t in g.facing]
+    # The links that hold it off the leg.
+    for h in (0.75, 1.30):
+        for x in (-0.28, 0.28):
+            tube(g, [at(h, 0.04, x * 0.3), at(h + 0.05, 0.66, x)], 0.020, "strut", n=6)
+    g.finish("nose leg plate", pivot=NOSE_PIVOT, axis=ax, parent="nose leg", recalc=False)
 
     down = (NOSE_AXLE - NOSE_PIVOT).normalized()
     g = Geo()
@@ -960,7 +1154,7 @@ def gear():
 
     g = Geo()
     for dx in (-NOSE_TRACK, NOSE_TRACK):
-        wheel(g, NOSE_AXLE + V((dx, 0, 0)), NOSE_R, NOSE_W)
+        wheel(g, NOSE_AXLE + V((dx, 0, 0)), NOSE_R, NOSE_W, 1.0 if dx > 0 else -1.0)
     g.finish("nose wheels", pivot=NOSE_AXLE, axis=V((1, 0, 0)), parent="nose fork")
 
     # Mains: each leg swings forward about a lateral axis; the bogie turns back
@@ -981,8 +1175,18 @@ def gear():
         for x in (-0.55, 0.55):
             tube(g, [piv.lerp(axl, 0.42), piv + V((x, 0, 0))], 0.05, "strut", n=8)
         scissors(g, mid + V((0, -0.16, 0)), axl + V((0, -0.17, 0.26)), V((0, -0.24, 0)))
-        for x in (-0.05, 0.05):
-            tube(g, [piv + V((x, -0.16, 0)), mid + V((x, -0.18, 0))], 0.014, "steel", n=5)
+        dn = (axl - piv).normalized()
+        for h, r, d in ((0.30, 0.185, 0.07), (0.78, 0.180, 0.05), (1.10, 0.190, 0.09)):
+            lathe(g, piv + dn * h, dn, [(0.0, 0.0), (r - 0.012, 0.0), (r, 0.012), (r, d - 0.012), (r - 0.012, d), (0.0, d)], "strut", n=20)
+        # The drag brace, forward and up to the well's roof, with its lock links and actuator.
+        for x in (-0.17, 0.17):
+            tube(g, [piv + dn * 1.05 + V((x * 0.7, 0.12, 0)), piv + V((x * 2.6, 0.30, 0.0))], 0.036, "strut", n=8)
+        tube(g, [piv + dn * 0.70 + V((0.0, -0.17, 0)), piv + V((0.0, -0.30, 0.05))], 0.050, "strut", n=10)
+        # Brake and retraction lines down the leg, clipped to it.
+        for x, r in ((-0.08, 0.014), (-0.045, 0.010), (0.05, 0.014), (0.085, 0.010)):
+            tube(g, [piv + V((x, -0.17, 0)), piv.lerp(axl, 0.3) + V((x, -0.185, 0)), mid + V((x, -0.20, 0)), piv.lerp(axl, 0.68) + V((x * 1.8, -0.21, 0)), axl + V((x * 2.2, -0.16, 0.24))], r, "line", n=5)
+        for f in (0.15, 0.33, 0.5):
+            g.box(piv.lerp(axl, f) + V((0, -0.172, 0)), (0.12, 0.022, 0.014), "steel")
         g.finish(side + " main leg", pivot=piv, axis=axis, angle=sw)
 
         g = Geo()
@@ -991,13 +1195,18 @@ def gear():
         lathe(g, axl + V((-0.16, 0, 0)), V((1, 0, 0)), [(0.0, 0.0), (0.14, 0.0), (0.14, 0.32), (0.0, 0.32)], "strut", n=14)
         for dy in (BOGIE[0], -BOGIE[0]):
             tube(g, [axl + V((-BOGIE[1] - 0.04, dy, 0)), axl + V((BOGIE[1] + 0.04, dy, 0))], 0.06, "steel", n=10)
+            lathe(g, axl + V((-0.20, dy, 0)), V((1, 0, 0)), [(0.0, 0.0), (0.105, 0.0), (0.115, 0.02), (0.115, 0.38), (0.105, 0.40), (0.0, 0.40)], "strut", n=16)
+            # The brakes' torque bars and lines, along the beam.
+            for x in (-0.16, 0.16):
+                tube(g, [axl + V((x * 1.55, dy, -0.12)), axl + V((x * 1.2, dy * 0.25, -0.15))], 0.016, "strut", n=6)
+                tube(g, [axl + V((x * 1.4, dy, 0.10)), axl + V((x * 0.8, dy * 0.5, 0.13)), axl + V((x * 0.6, 0.0, 0.17))], 0.010, "line", n=5)
         # The pitch damper from the beam's front up to the strut.
         tube(g, [axl + V((0, BOGIE[0] * 0.8, 0.06)), axl + V((0, 0.12, 0.42))], 0.035, "chrome", n=8)
         g.finish(side + " main bogie", pivot=axl, axis=axis, parent=side + " main leg")
         for k, dy in enumerate((BOGIE[0], -BOGIE[0])):
             g = Geo()
             for dx in (-BOGIE[1], BOGIE[1]):
-                wheel(g, axl + V((dx, dy, 0)), MAIN_R, MAIN_W)
+                wheel(g, axl + V((dx, dy, 0)), MAIN_R, MAIN_W, 1.0 if dx > 0 else -1.0)
             g.finish(f"{side} main wheels {'fwd' if k == 0 else 'aft'}", pivot=axl + V((0, dy, 0)), axis=V((1, 0, 0)), parent=side + " main bogie")
 
 
@@ -1012,15 +1221,15 @@ def wells(crew, centre):
     carve(centre, cuts, smooth=75)
 
 
-def skin_door(name, s, x0, x1, ya0, ya1, hinge_x, open_angle, nx=10, ny=14, t=0.016):
+def skin_door(name, s, x0, x1, lo, hi, hinge_x, open_angle, xs, ny=14, t=0.022):
     """A gear door cut from the lower skin (x0..x1 out from the centreline on
-    side s, or across it for s = 0 with x signed; stations ya0..ya1), hinged
+    side s, at the span stations xs; stations lo(x)..hi(x)), hinged
     along x = hinge_x. Modelled open: turned by open_angle about the hinge, its
     free edge going down."""
     sg = s if s != 0 else 1
-    yas = [lerp(ya0, ya1, k / ny) for k in range(ny + 1)]
-    xs = [lerp(x0, x1, k / nx) for k in range(nx + 1)]
-    outer = [[P(sg * x, ya, zl(abs(x), ya) - 0.002) for x in xs] for ya in yas]
+    nx = len(xs) - 1
+    ya0, ya1 = lo(hinge_x), hi(hinge_x)
+    outer = [[P(sg * x, ya, zl(abs(x), ya) - 0.002) for x in xs for ya in (lerp(lo(x), hi(x), k / ny),)] for k in range(ny + 1)]
     inner = [[p + V((0, 0, t)) for p in row] for row in outer]
     g = Geo()
     vo = [[g.vert(p) for p in row] for row in outer]
@@ -1048,20 +1257,75 @@ def skin_door(name, s, x0, x1, ya0, ya1, hinge_x, open_angle, nx=10, ny=14, t=0.
         v.co = rot @ v.co
     for f, toward in g.facing:
         g.facing[g.facing.index((f, toward))] = (f, rot @ toward)
-    for k in (0.15, 0.5, 0.85):
-        hp = h0.lerp(h1, k)
-        g.box(hp + V((0, 0, 0.04)), (0.03, 0.05, 0.04), "well")
+    # Its goose-neck hinges, and stiffening ribs across its inside.
+    rw = abs(x1 - x0)
+    into = -1.0 if abs(x0 - hinge_x) > abs(x1 - hinge_x) else 1.0
+    q3 = rot.to_3x3()
+    nf = 6
+    for k in range(nf):
+        ya = lerp(lo(hinge_x) + 0.35, hi(hinge_x) - 0.35, k / (nf - 1))
+        hp = P(sg * hinge_x, ya, zl(abs(hinge_x), ya))
+        g.box(hp + V((0, 0, 0.05)), (0.025, 0.05, 0.05), "strut")
+        a = P(sg * (hinge_x + into * 0.05), ya, zl(abs(hinge_x + into * 0.05), ya))
+        b = P(sg * (hinge_x + into * (rw - 0.10)), ya, zl(abs(hinge_x + into * (rw - 0.10)), ya))
+        c = rot @ ((a + b) / 2 + V((0, 0, t + 0.018)))
+        d = (q3 @ (b - a)).normalized()
+        g.box(c, ((b - a).length / 2, 0.012, 0.020), "door_in", (d, V((0, 1, 0)), d.cross(V((0, 1, 0)))))
     g.finish(name, smooth=30, pivot=h0, axis=axis, angle=-open_angle, recalc=False)
 
 
+def tooth_xs(a, b, x0, pitch, per=2):
+    """Span stations from a to b through every corner of the teeth that start at x0."""
+    cuts = [a] + [x0 + k * pitch / 2 for k in range(1, 20) if a + 1e-4 < x0 + k * pitch / 2 < b - 1e-4] + [b]
+    xs = []
+    for u, v in zip(cuts, cuts[1:]):
+        xs += [lerp(u, v, k / per) for k in range(per)]
+    return xs + [b]
+
+
 def doors():
-    hw, y0, y1, _ = NOSE_WELL
-    # One nose door, hinged along the well's left edge, hanging down beside the leg.
-    skin_door("nose door", 0, -hw + GAP / 2, hw - GAP / 2, y0 + GAP / 2, y1 - GAP / 2, -hw, math.radians(92))
-    xi, xo, y0, y1, _ = MAIN_WELL
-    for s, side in ((1, "right"), (-1, "left")):
+    """The gear's doors, open; the fixed skin's teeth between them and the
+    wells' ends, and what lines the wells ("gear bays")."""
+    g2 = GAP / 2
+    trim = Geo()
+    hw, y0, y1, zt = NOSE_WELL
+    # A long door either side of the nose leg, hinged along the well's sides.
+    lo = lambda x: y0 + tooth(hw - abs(x), NOSE_TOOTH)
+    hi = lambda x: y1 - tooth(hw - abs(x), NOSE_TOOTH)
+    for s, name in ((-1, "nose door"), (1, "right nose door")):
+        xs = tooth_xs(g2, hw - g2, hw - 2 * NOSE_TOOTH, NOSE_TOOTH, 4)
+        skin_door(name, s, g2, hw - g2, lambda x: lo(x) + g2, lambda x: hi(x) - g2, hw, math.radians(93), xs)
+        xs = tooth_xs(0.0, hw, hw - 2 * NOSE_TOOTH, NOSE_TOOTH, 3)
+        skin_patch(trim, s, xs, lambda x: y0 - 0.001, lo, ny=2)
+        skin_patch(trim, s, xs, hi, lambda x: y1 + 0.001, ny=2)
+    # Frames and lines in the nose well.
+    for k in range(6):
+        ya = lerp(y0 + 0.25, y1 - 0.25, k / 5)
+        z0 = zl(hw, ya) + 0.10
+        tube(trim, [P(-hw + 0.02, ya, z0), P(-hw + 0.02, ya, zt - 0.03), P(hw - 0.02, ya, zt - 0.03), P(hw - 0.02, ya, z0)], 0.022, "well", n=4)
+    for x, z, r in ((-0.50, -0.30, 0.014), (-0.50, -0.38, 0.010), (0.52, -0.25, 0.016), (0.50, -0.42, 0.010)):
+        tube(trim, [P(x, y0 + 0.05, z), P(x, y1 - 0.05, z)], r, "line", n=5)
+    for s in (1, -1):
+        g2s = s
+        xi, xo, a0, a1, zt = MAIN_WELL
+        lo = lambda x: a0 + tooth(x - xi, MAIN_TOOTH)
+        hi = lambda x: a1 - tooth(x - xi, MAIN_TOOTH)
+        side = "right" if s > 0 else "left"
         # One long door each side, hinged outboard: it hangs outside the wheels.
-        skin_door(side + " main door", s, xi + GAP / 2, xo - GAP / 2, y0 + GAP / 2, y1 - GAP / 2, xo, math.radians(96), nx=8)
+        xs = tooth_xs(xi + g2, xo - g2, xi, MAIN_TOOTH, 2)
+        skin_door(side + " main door", s, xi + g2, xo - g2, lambda x: lo(x) + g2, lambda x: hi(x) - g2, xo, math.radians(96), xs)
+        xs = tooth_xs(xi, xo, xi, MAIN_TOOTH, 2)
+        skin_patch(trim, s, xs, lambda x: a0 - 0.001, lo, ny=2)
+        skin_patch(trim, s, xs, hi, lambda x: a1 + 0.001, ny=2)
+        for k in range(7):
+            ya = lerp(a0 + 0.3, a1 - 0.3, k / 6)
+            tube(trim, [P(s * (xi + 0.03), ya, zl(xi, ya) + 0.08), P(s * (xi + 0.03), ya, zt - 0.04), P(s * (xo - 0.03), ya, zt - 0.04), P(s * (xo - 0.03), ya, zl(xo, ya) + 0.08)], 0.030, "well", n=4)
+        for x, z, r in ((xi + 0.07, 0.10, 0.020), (xi + 0.07, 0.0, 0.014), (xo - 0.07, 0.15, 0.020), (xo - 0.07, 0.05, 0.012), (xi + 0.45, zt - 0.09, 0.016), (xi + 0.95, zt - 0.09, 0.022)):
+            tube(trim, [P(s * x, a0 + 0.05, z), P(s * x, a1 - 0.05, z)], r, "line", n=5)
+        # A reservoir and valve blocks up in the roof.
+        lathe(trim, P(s * (xi + 0.70), a0 + 0.55, zt - 0.22), V((0, -1, 0)), [(0.0, 0.0), (0.10, 0.03), (0.13, 0.10), (0.13, 0.55), (0.10, 0.62), (0.0, 0.65)], "steel", n=14)
+        trim.box(P(s * (xi + 0.30), a1 - 0.45, zt - 0.10), (0.12, 0.16, 0.07), "strut")
+    trim.finish("gear bays", smooth=35, recalc=False)
 
 
 # ---------------------------------------------------------------- the weapon bays
@@ -1141,15 +1405,15 @@ def bomb(g, c, fwd, radial):
     tail = c - fwd * (BOMB_LEN / 2)
     r = BOMB_R
     # Aft parachute housing and boat-tail fairing (0.0 .. 0.85 m)
-    lathe(g, tail, fwd, [(0.0, 0.0), (0.14, 0.0), (0.165, 0.06), (0.195, 0.35), (r, 0.82), (r, 0.88)], "bomb_tail", n=20, caps=(False, False))
+    lathe(g, tail, fwd, [(0.0, 0.0), (0.14, 0.0), (0.165, 0.06), (0.195, 0.35), (r, 0.82), (r, 0.88)], "bomb_tail", n=16, caps=(False, False))
     # Brushed aluminum cylindrical warhead body and sleek ogive nose (0.88 .. 3.48 m)
-    lathe(g, tail, fwd, [(r, 0.88), (r, 2.52), (0.222, 2.75), (0.200, 3.00), (0.162, 3.22), (0.112, 3.40), (0.068, 3.52)], "bomb", n=20, caps=(False, False))
+    lathe(g, tail, fwd, [(r, 0.88), (r, 2.52), (0.222, 2.75), (0.200, 3.00), (0.162, 3.22), (0.112, 3.40), (0.068, 3.52)], "bomb", n=16, caps=(False, False))
     # Hardened steel impact nose tip / radar fuze probe (3.52 .. 3.67 m)
     lathe(g, tail, fwd, [(0.068, 3.52), (0.042, 3.61), (0.020, 3.67), (0.0, 3.67)], "bomb_nose", n=14, caps=(False, False))
     # Distinctive yellow and black nuclear casing bands
-    lathe(g, tail, fwd, [(r + 0.0014, 2.24), (r + 0.0014, 2.33)], "band", n=20, caps=(False, False))
-    lathe(g, tail, fwd, [(r + 0.0014, 2.15), (r + 0.0014, 2.21)], "bomb_nose", n=20, caps=(False, False))
-    lathe(g, tail, fwd, [(r + 0.0014, 1.38), (r + 0.0014, 1.43)], "bomb_nose", n=20, caps=(False, False))
+    lathe(g, tail, fwd, [(r + 0.0014, 2.24), (r + 0.0014, 2.33)], "band", n=16, caps=(False, False))
+    lathe(g, tail, fwd, [(r + 0.0014, 2.15), (r + 0.0014, 2.21)], "bomb_nose", n=16, caps=(False, False))
+    lathe(g, tail, fwd, [(r + 0.0014, 1.38), (r + 0.0014, 1.43)], "bomb_nose", n=16, caps=(False, False))
     # Four swept clipped-delta stabilizing tail fins in an X to the launcher.
     for k in range(4):
         a = math.pi / 4 + k * math.pi / 2
@@ -1308,7 +1572,7 @@ def check_gear():
 
 
 # ---------------------------------------------------------------- export
-EXPECTED = ["crew compartment", "centre body", "left wing", "right wing", "windows", "window frames", "beaver tail", "nose leg", "nose fork", "nose wheels", "nose door"] + [
+EXPECTED = ["crew compartment", "centre body", "left wing", "right wing", "windows", "window frames", "beaver tail", "nose leg", "nose leg plate", "nose fork", "nose wheels", "nose door", "right nose door", "gear bays"] + [
     f"{s} {n}" for s in ("left", "right") for n in ("inner elevon", "middle elevon", "outer elevon", "drag rudder upper", "drag rudder lower", "inlet", "nozzle", "aux door 1", "aux door 2",
                                                   "main leg", "main bogie", "main wheels fwd", "main wheels aft", "main door",
                                                   "weapon bay", "bay door inner", "bay door outer", "launcher")] + [
@@ -1425,7 +1689,7 @@ def render_guides(outdir):
     world = sc.world or bpy.data.worlds.new("guide")
     sc.world = world
     sh = sc.display.shading
-    hidden = [o for o in COLL.all_objects if any(k in o.name for k in (" leg", "wheel", "fork", "bogie", "door"))]
+    hidden = [o for o in COLL.all_objects if any(k in o.name for k in (" leg", "wheel", "fork", "bogie", "door", "gear bays"))]
     for o in hidden:
         o.hide_render = True
     cam, cam_data = camera()

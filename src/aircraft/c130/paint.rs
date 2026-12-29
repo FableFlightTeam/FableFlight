@@ -2,7 +2,8 @@
 //! (`aircraft::liveries`). plane.wgsl paints them (`livery_c130` and the
 //! `c130_*` functions after it), the style in `colours[0][3]`; its surface
 //! detail (`relief_c130`) and weathering (`weather_c130`) are the same under
-//! every scheme. The shader keys everything on the body-frame position, with
+//! every scheme; skinc130.wgsl gives each its finish (flat and chalked, or a
+//! civil gloss: `finish_c130`) in the type's specialised shader. The shader keys everything on the body-frame position, with
 //! copies of the `dims` constants it needs (`C130P_*`, each named after the
 //! Rust constant; `shader_mirrors_dims` below checks them).
 //!
@@ -11,10 +12,11 @@
 //!
 //! 0. **AMC grey**, the default: the overall grey that USAF airlift C-130Hs
 //!    have worn since the late 1990s (FS 36173 Neutral Gray), low-visibility
-//!    markings in Gunship Gray (FS 36118) and black: a darker radome, a flat
-//!    black anti-glare panel ahead of the windshield, a black line on the
+//!    markings in Gunship Gray (FS 36118) and black: a black line on the
 //!    fuselage in the inboard propellers' plane, black walkway lines on top
-//!    of the wing, the star-and-bar in Gunship Gray on the aft fuselage, the
+//!    of the wing, the star-and-bar outlined in Gunship Gray on the aft
+//!    fuselage (no dark radome and no anti-glare panel: the photographs of
+//!    84-0210 and 46707 listed in mod.rs show neither), the
 //!    upper left and lower right wing (as the F-4's scheme carries the
 //!    insignia of its period). The serial on the fin (`title`) is MADE UP;
 //!    there are no unit markings (tail band, base code).

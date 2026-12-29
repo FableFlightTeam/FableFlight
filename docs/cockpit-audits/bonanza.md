@@ -82,3 +82,15 @@ All changes are in `src/aircraft/bonanza/cabin.rs`, except one line in a shared 
 - `cargo test --release --test shaders`, for the new lamp case.
 - Screenshots from the seat, before and after: views ahead, of the yoke, the quadrant, the left subpanel, the floor and the trim wheel. All controls sit inside the cabin. The new columns are horizontal and come out under the flight instruments, clear of the switch row. The grips first rendered pale in sunlight; they were changed to a dark satin plastic.
 - In-game hover check: the scripted screenshots (`--cursor` pinned on the trim rocker, and on the gear knob as a control) did not show the hover ring for either control, including one this pass did not move. So the scripted-shot method, not the targets, is suspect. **Remaining**: hover over each control from the seat in an interactive session.
+
+## Exterior
+
+A later pass over the outside, against photographs ([P1] to [P7], listed with their URLs in `src/aircraft/bonanza/mod.rs`). Sizes are scaled off the tyres and the spinner, to a few centimetres.
+
+- **Nose**: a moulded bowl instead of a flat face. The cooling inlets run round its shoulders, with a finned cylinder, baffle seal and leads behind them. Under the polished spinner are the landing light and the slatted induction grille. Each side has a panel of upright louvres. The openings are cut in the shader (`well`, `well_bonanza`), so the two must stay in step.
+- **Landing gear**: the broad tapered main doors and the wheel bays they close, folded door edges, drag braces, white dished wheels with a brake disc and caliper, and the one-legged nose fork. Pivots, folds, axles and contact points are unchanged.
+- **Control surfaces**: they had a trough 7 % of the chord wide at every hinge. They now have round noses under the fixed skin's edge. The flaps, ailerons and elevators have their pressed beads.
+- **Tail and tips**: the stepped fin cap with the beacon on its front, VOR blades, a slightly longer tail cone, and wing tips with a sharp upswept edge. The flight and damage models keep `wing_sect` as it was.
+- **Paint**: a gloss layer, small differences between sheets, film under the wings and belly, and the registration in large letters low behind the wing.
+- **Not done or simplified**: no clear cover over the wing tip lights, no maker's lettering, cowl flaps without their linkage, and wells with only a little of their real plumbing. The generic shader (another player's Bonanza) has the scheme, seams, rivets and openings, but not the beads or the gloss layer.
+- **Cost**: 109,324 triangles outside, down from 266,470 (`exterior_mesh_budget` holds it under 110,000).

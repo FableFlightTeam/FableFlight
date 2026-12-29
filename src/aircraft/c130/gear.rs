@@ -24,6 +24,40 @@ pub(super) fn gear(b: &mut Builder) {
     main_gear(b);
 }
 
+/// A tyre and its wheel round the axle `ax` (pointing outboard) through `c`:
+/// a low-pressure tyre with full, round sidewalls, and a white-painted dished
+/// wheel with its flange, lightening holes, bolts and hub cap [shapes and the
+/// flange's share of the tyre's radius, about half, from the photographs of
+/// 85-1080's main gear and 05-1085's nose gear listed in mod.rs].
+fn wheel_h(m: &mut Mesh, c: Vec3, ax: Vec3, r: f32, hw: f32, rim: f32) {
+    let tyre: Vec<[f32; 2]> = [(0.0, -0.60), (0.08, -0.80), (0.24, -0.96), (0.44, -1.0), (0.64, -0.95), (0.81, -0.82), (0.93, -0.62), (0.985, -0.42), (1.0, -0.18), (1.0, 0.18), (0.985, 0.42), (0.93, 0.62), (0.81, 0.82), (0.64, 0.95), (0.44, 1.0), (0.24, 0.96), (0.08, 0.80), (0.0, 0.60)]
+        .iter()
+        .map(|&(a, b)| [rim + (r - rim) * a, b * hw])
+        .collect();
+    m.lathe(&RUBBER.pat(pat::TREAD), c, ax, &tyre, 56, true);
+    let hub = mt(mat::SATIN, 0.60, 0.60, 0.58);
+    for s in [-1.0f32, 1.0] {
+        let mut p: Vec<[f32; 2]> = [(rim + 0.004, 0.55), (rim + 0.010, 0.72), (rim - 0.004, 0.745), (rim - 0.018, 0.70), (rim * 0.86, 0.36), (rim * 0.80, 0.29), (rim * 0.40, 0.24), (rim * 0.36, 0.30), (rim * 0.34, 0.60), (rim * 0.28, 0.70), (0.0, 0.73)].iter().map(|&(a, b)| [a, b * hw * s]).collect();
+        if s < 0.0 {
+            p.reverse();
+        }
+        m.lathe(&hub, c, ax, &p, 36, false);
+    }
+    let u = ax.any_orthonormal_vector();
+    let w = ax.cross(u);
+    for k in 0..8 {
+        let a = k as f32 / 8.0 * std::f32::consts::TAU;
+        let q = c + (u * a.cos() + w * a.sin()) * rim * 0.62 + ax * (hw * 0.27);
+        if k % 2 == 0 {
+            m.disc(&DARK, q + ax * 0.002, ax, u, rim * 0.085, 12);
+        } else {
+            m.screw(&SCREW_STEEL, q, ax, rim * 0.045, k as f32);
+        }
+        let q = c + (u * (a + 0.2).cos() + w * (a + 0.2).sin()) * rim * 0.31 + ax * (hw * 0.665);
+        m.screw(&SCREW_STEEL, q, ax, rim * 0.025, k as f32 + 9.0);
+    }
+}
+
 fn nose_gear(b: &mut Builder) {
     let (axis, ang) = stow(NOSE_PIVOT, NOSE_AXLE, NOSE_STOWED);
     let down = (NOSE_AXLE - NOSE_PIVOT).normalize();
@@ -68,18 +102,20 @@ fn nose_gear(b: &mut Builder) {
     b.role(oleo, Role::Gear(0));
     let mut nw = Mesh::default();
     for sx in [-1.0f32, 1.0] {
-        wheel(&mut nw, NOSE_AXLE + Vec3::X * (sx * NOSE_WHEEL_X), Vec3::X * sx, NOSE_TYRE_R, NOSE_TYRE_W * 0.5, NOSE_TYRE_R * 0.42, false);
+        wheel_h(&mut nw, NOSE_AXLE + Vec3::X * (sx * NOSE_WHEEL_X), Vec3::X * sx, NOSE_TYRE_R, NOSE_TYRE_W * 0.5, 0.235);
     }
     let k = b.add("nose wheels", G_GEAR, nw, Anim::hinge(Drive::new(Input::Wheel(0), -1.0)), NOSE_AXLE, Vec3::X, Some(oleo));
     b.role(k, Role::Gear(0));
 
     // The doors: two pairs hinged along the well's sides; the forward pair
     // opens for the gear to pass and closes behind it, the aft pair stays
-    // open round the strut while it is down [est].
+    // open round the strut while it is down, a little past upright to clear
+    // the tyres' sidewalls [est]. (Their skin has no pattern: the fuselage's
+    // is cut away over the well, and the doors are its lid.)
     let [z0, z1, _, hw] = NOSE_WELL;
     for (a, c, anim, names) in [
-        (z0, NOSE_DOOR_SPLIT, Drive::new(Input::Gear, 1.45).pulse(0.0, 0.12, 0.88, 1.0), ["left nose door", "right nose door"]),
-        (NOSE_DOOR_SPLIT, z1, Drive::new(Input::Gear, 1.40).smooth(0.0, 0.12), ["left aft nose door", "right aft nose door"]),
+        (z0, NOSE_DOOR_SPLIT, Drive::new(Input::Gear, 1.75).pulse(0.0, 0.12, 0.88, 1.0), ["left nose door", "right nose door"]),
+        (NOSE_DOOR_SPLIT, z1, Drive::new(Input::Gear, 1.75).smooth(0.0, 0.12), ["left aft nose door", "right aft nose door"]),
     ] {
         let mut dr = Mesh::default();
         let at = |u: f32, v: f32, lift: f32| -> SP {
@@ -87,7 +123,7 @@ fn nose_gear(b: &mut Builder) {
             let x = 0.006 + (hw - 0.012) * v;
             (Vec3::new(x, skin_bottom(z, x) + lift, z), [z, x], 0.0)
         };
-        dr.patch(&SKIN.pat(pat::FUSE), 12, 6, true, |u, v| at(u, v, -0.004));
+        dr.patch(&SKIN, 12, 6, true, |u, v| at(u, v, -0.004));
         dr.patch(&WELL_MAT, 12, 6, false, |u, v| at(u, v, 0.025));
         for e in 0..4 {
             let rows: Vec<Vec<SP>> = (0..=8).map(|i| { let t = i as f32 / 8.0; let (u, v) = match e { 0 => (t, 0.0), 1 => (t, 1.0), 2 => (0.0, t), _ => (1.0, t) }; vec![at(u, v, -0.004), at(u, v, 0.025)] }).collect();
@@ -141,7 +177,9 @@ fn main_gear(b: &mut Builder) {
         let (ol, or) = b.pair(names[i][1], [G_GEAR, G_GEAR], o, |sd| Anim::slide(Drive::new(Input::Compress(if sd < 0.0 { legs[0] } else { legs[1] }), 1.0), Vec3::Y), axle, Vec3::X, [Some(sl), Some(sr)]);
         b.role(ol, Role::Gear(legs[0])).role(or, Role::Gear(legs[1]));
         let mut wm = Mesh::default();
-        wheel(&mut wm, axle, Vec3::X, MAIN_TYRE_R, MAIN_TYRE_W * 0.5, 0.27, true);
+        wheel_h(&mut wm, axle, Vec3::X, MAIN_TYRE_R, MAIN_TYRE_W * 0.5, 0.345);
+        // its brake, on the inboard side
+        wm.lathe(&mt(mat::STEEL, 0.30, 0.27, 0.25).x(2.0), axle, Vec3::X, &[[0.0, -0.21], [0.24, -0.21], [0.25, -0.12], [0.25, -0.04]], 28, false);
         let (wl, wr) = b.pair(names[i][2], [G_GEAR, G_GEAR], wm, |sd| Anim::hinge(Drive::new(Input::Wheel(if sd < 0.0 { legs[0] } else { legs[1] }), -1.0)), axle, Vec3::X, [Some(ol), Some(or)]);
         b.role(wl, Role::Gear(legs[0])).role(wr, Role::Gear(legs[1]));
     }

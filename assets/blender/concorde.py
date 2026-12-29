@@ -40,6 +40,28 @@
 # which piece each pixel shows (as assets/blender/f4.py's, for a paint script
 # that paints by where on the aircraft a pixel is).
 #
+# References (opened for this model; what is not from them is marked est):
+# - https://heritageconcorde.com/airframe-dimensions : span 25.56 m, wheel track
+#   7.72 m, wheelbase 18.19 m, fin 33.91 m2 on a 10.59 m base chord, doors.
+# - https://www.heritageconcorde.com/variable-exhaust-nozzles : the twin
+#   secondary nozzle (2.80 x 1.55 x 2.10 m, stainless honeycomb), its buckets'
+#   angles (21 degrees below Mach 0.55, 0 supersonic, 73 reverse), the 36
+#   petals of the primary nozzle, a section through the powerplant.
+# - https://www.heritageconcorde.com/air-in-take-system : two ramps in the
+#   roof, a sharp lower lip, 11 ft long.
+# - https://www.heritageconcorde.com/mainlandinggear (parts, tyres 47 x 15.75-22,
+#   a head-on photograph the wing's droop is measured on) and
+#   https://www.heritageconcorde.com/tail-bumper-landing-gear (two wheels, retracts rearward).
+# - https://www.heritageconcorde.com/airframe-structure : machined skin panels, frames 0.55 m apart.
+# - Wikimedia Commons photographs: "Concorde viewed from the rear-right.jpg",
+#   "Concorde viewed from under.jpg", "Concorde engine detail (3276194765).jpg",
+#   "Concorde G-BBDG Intake.JPG", "Concorde G-BBDG Underside.JPG", "Concorde cockpit external (3277001096).jpg",
+#   "Concorde right main landing gear.jpg", "Museum of Flight Concorde 12.jpg",
+#   "Concorde - Tail bumper wheel and the four Olympus engine nozzles (7181579366).jpg",
+#   "Concorde - Delta wing and Rolls-Royce-Snecma Olympus 593 engine (7181594822).jpg",
+#   "Concorde, Steven F. Udvar-Hazy Center 1.jpg".
+# (G-BBDG is the first production-standard development aircraft: its intakes and gear are the later ones'.)
+#
 # Blender frame here: +X right, +Y forward (nose), +Z up, origin at the centre
 # of gravity, metres. The game's body frame is +X right, +Y up, -Z forward,
 # so a point (x, y, z) here is (x, z, -y) there.
@@ -90,13 +112,17 @@ MATS = {
     "glass": (7, 0, (0.10, 0.10, 0.10), 0),
     "frame": (15, 0, (0.07, 0.075, 0.08), 0),
     "cockpit": (10, 0, (0.03, 0.03, 0.034), 0),
-    "strut": (0, 0, (0.78, 0.78, 0.76), 0),
-    "door_in": (0, 0, (0.74, 0.74, 0.72), 0),
-    "well": (0, 0, (0.62, 0.63, 0.60), 0),  # inside the gear wells
+    "white": (0, 0, (0.80, 0.80, 0.78), 0),  # gloss white on what the paint's pictures do not cover: the visor's frame
+    "lip": (15, 0, (0.018, 0.018, 0.020), 0),  # the heated black edges of the intakes and the splitters between them
+    "duct": (0, 0, (0.66, 0.66, 0.64), 0),  # inside the intakes, back to the engines
+    "strut": (0, 0, (0.40, 0.41, 0.42), 0),  # the legs' aluminium paint
+    "door_in": (0, 0, (0.60, 0.60, 0.57), 0),
+    "primer": (0, 0, (0.150, 0.170, 0.085), 0),  # the green inside of the main legs' doors
+    "well": (0, 0, (0.34, 0.35, 0.30), 0),  # inside the gear wells
     "chrome": (3, 0, (0.85, 0.86, 0.88), 1),
     "steel": (3, 0, (0.32, 0.32, 0.33), 0),
     "rubber": (4, 0, (0.018, 0.018, 0.02), 0),
-    "hub": (0, 0, (0.70, 0.70, 0.68), 0),
+    "hub": (0, 0, (0.52, 0.53, 0.54), 0),
     "nav_red": (8, 0, (1.0, 0.06, 0.05), 0),
     "nav_green": (8, 0, (0.05, 1.0, 0.25), 1),
     "tail_white": (8, 0, (1.0, 1.0, 1.0), 2),
@@ -280,6 +306,19 @@ def join(ob, other, smooth=38.0):
     ob.data.set_sharp_from_angle(angle=math.radians(smooth))
 
 
+def strap(g, pts, out, w, t, m, inner=None):
+    """A flat strip `w` wide along a line of points on a skin, standing `t` proud of it; out(p): the skin's normal; `inner`: what its back is lined with."""
+    rings = []
+    for i, p in enumerate(pts):
+        d = (pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]).normalized()
+        n = out(p)
+        a = n.cross(d).normalized() * (w / 2)
+        rings.append([p - a - n * 0.006, p + a - n * 0.006, p + a * 0.94 + n * t, p - a * 0.94 + n * t])
+    g.loft(rings, m)
+    if inner:
+        g.loft([[r[0] - (r[2] - r[0]) * 0.02 - out(p) * 0.010, r[1] - out(p) * 0.010, r[1] - out(p) * 0.001, r[0] - out(p) * 0.001] for r, p in zip(rings, pts)], inner)
+
+
 def frame_at(t, ref=None):
     t = t.normalized()
     if ref is None:
@@ -394,16 +433,25 @@ def pair_axis(right_axis, s):
     return right_axis if s > 0 else -M(right_axis, -1)
 
 
-def wheel(g, c, r, hw):
-    lathe(g, c, V((1, 0, 0)), [(0.0, -hw * 0.85), (r * 0.55, -hw * 0.85), (r * 0.55, -hw), (r - 0.04, -hw), (r, -hw * 0.6), (r, hw * 0.6), (r - 0.04, hw), (r * 0.55, hw), (r * 0.55, hw * 0.85), (0.0, hw * 0.85)], "rubber", n=28)
-    lathe(g, c, V((1, 0, 0)), [(0.0, -hw * 0.9), (r * 0.56, -hw * 0.9), (r * 0.56, hw * 0.9), (0.0, hw * 0.9)], "hub", n=20)
-    lathe(g, c, V((1, 0, 0)), [(0.0, -hw * 1.02), (r * 0.16, -hw * 1.02), (r * 0.20, -hw * 0.9), (r * 0.20, hw * 0.9), (r * 0.16, hw * 1.02), (0.0, hw * 1.02)], "steel", n=12)
-    # Hub bolts round the flange.
-    for k in range(8):
-        a = 2 * math.pi * k / 8
-        for side in (-1, 1):
-            p = c + V((side * hw * 0.92, math.cos(a) * r * 0.36, math.sin(a) * r * 0.36))
-            g.box(p, (0.008, 0.012, 0.012), "steel")
+def wheel(g, c, r, hw, n=32, grooves=(-0.42, 0.0, 0.42), slots=14):
+    """A tyre with rounded shoulders and grooves round its tread, on a split
+    rim: a flange, a ring of cooling holes in the dished web, a hub and its cap."""
+    ax = V((1, 0, 0))
+    half = [(0.555, 0.80), (0.60, 0.93), (0.71, 1.00), (0.85, 0.98), (0.94, 0.86), (0.985, 0.66)]
+    prof = [(r * a, -hw * b) for a, b in half]
+    for q in grooves:
+        prof += [(r, hw * (q - 0.075)), (r - 0.012, hw * (q - 0.05)), (r - 0.012, hw * (q + 0.05)), (r, hw * (q + 0.075))]
+    prof += [(r * a, hw * b) for a, b in reversed(half)]
+    lathe(g, c, ax, prof, "rubber", n=n, caps=(False, False))
+    for k in (-1, 1):
+        n0 = len(g.bm.faces)
+        rim = [(r * 0.555, hw * 0.70), (r * 0.575, hw * 0.86), (r * 0.535, hw * 0.86), (r * 0.52, hw * 0.60), (r * 0.40, hw * 0.52), (r * 0.27, hw * 0.60), (r * 0.25, hw * 0.80), (r * 0.17, hw * 0.84), (r * 0.15, hw * 0.94), (0.0, hw * 0.94)]
+        lathe(g, c, ax * k, rim, "hub", n=max(16, n * 3 // 4), caps=(False, False))
+        aim(g, n0, lambda p, k=k: V((c.x + k * 10, c.y, c.z)) if abs(p.x - c.x) > hw * 0.4 else p + V((k, 0, 0)))
+        for j in range(slots):
+            t = 2 * math.pi * j / slots
+            u = V((0, math.cos(t), math.sin(t)))
+            g.box(c + ax * (k * hw * 0.565) + u * (r * 0.455), (hw * 0.03, r * 0.028, r * 0.045), "rubber", (ax, u, ax.cross(u)))
 
 
 def stow(pivot, down, up):
@@ -591,6 +639,22 @@ def fuselage():
     aim(g, 0, fuse_out)
     g.poly(rings[0], "skin", toward=V((0, 60, 0)))
     g.poly(rings[-1], "skin", toward=V((0, -60, 0)))
+    for s in (1, -1):
+        # The strake low on each side below the flight deck, which steadies the vortices off the nose.
+        z = -0.62
+        ys = stations(22.35, 20.75, 0.2)
+        fin_rows = []
+        for k, y in enumerate(ys):
+            u = k / (len(ys) - 1)
+            w = 0.26 * min(1.0, (u / 0.75) ** 0.8) * (1.0 if u < 0.99 else 0.9)
+            x = fuse_hw(y, z)
+            fin_rows.append([V((s * (x - 0.03), y, z + 0.022)), V((s * (x + w), y, z + 0.005 - 0.02 * w)), V((s * (x + w), y, z - 0.005 - 0.02 * w)), V((s * (x - 0.03), y, z - 0.022))])
+        g.loft(fin_rows, "skin")
+        # An incidence vane and a static plate ahead of it.
+        y = 24.6
+        x = fuse_hw(y, -0.62)
+        tube(g, [V((s * (x - 0.01), y, -0.62)), V((s * (x + 0.09), y, -0.62))], 0.02, "steel", n=8)
+        g.plate([V((s * (x + 0.075), y + 0.02, -0.605)), V((s * (x + 0.075), y - 0.16, -0.59)), V((s * (x + 0.075), y - 0.16, -0.65)), V((s * (x + 0.075), y + 0.02, -0.635))], V((1, 0, 0)), 0.004, "steel")
     g.finish("nose section")
 
     # The windscreen: the glare shield's deck from the opening's front edge
@@ -633,12 +697,26 @@ def fuselage():
     g.strip(shell, "glass", toward=V((0, 25, 60)))
     pivot = V((0, (VISOR_Y[0] + VISOR_Y[1]) / 2, fuse_top((VISOR_Y[0] + VISOR_Y[1]) / 2) + 0.02))
     g.finish("visor", smooth=60, pivot=pivot, axis=VISOR_SLIDE, angle=VISOR_TRAVEL, parent="nose")
+    # Its frame: flat white-painted straps, flush but for their own thickness: two
+    # panes ahead of the pilots, a curved one each side of them, then a small triangular one.
     g = Geo()
     n = len(arc)
-    for row in (shell[0], shell[len(shell) // 2], shell[-1]):
-        tube(g, row, 0.016, "frame", n=6, ref=V((0, 1, 0)))
-    for j in (0, n // 4, n // 2, 3 * n // 4, n - 1):
-        tube(g, [row[j] for row in shell], 0.016, "frame", n=6)
+    out = lambda p: (fuse_out(p) - p).normalized()
+    strap(g, shell[0], out, 0.09, 0.012, "white", "frame")
+    strap(g, shell[-1], out, 0.10, 0.012, "white", "frame")
+    for j, w in ((0, 0.11), (n // 4 + 1, 0.050), (n // 2, 0.050), (n - 2 - n // 4, 0.050), (n - 1, 0.11)):
+        strap(g, [row[j] for row in shell], out, w, 0.012, "white", "frame")
+    # (the triangular pane low on each side, aft)
+    q, last = n // 4 + 1, len(shell) - 1
+    for side in (1, -1):
+        pts = []
+        for k in range(9):
+            u = k / 8
+            rf, jf = last * (0.30 + 0.70 * u), 0.62 * q * u
+            r0, j0 = min(int(rf), last - 1), int(jf)
+            at = lambda r, i: shell[r][i if side > 0 else n - 1 - i]
+            pts.append(at(r0, j0).lerp(at(r0, j0 + 1), jf - j0).lerp(at(r0 + 1, j0).lerp(at(r0 + 1, j0 + 1), jf - j0), rf - r0))
+        strap(g, pts, out, 0.050, 0.012, "white", "frame")
     g.finish("visor frame", smooth=80, pivot=pivot, axis=VISOR_SLIDE, angle=VISOR_TRAVEL, parent="nose")
     # Stowed, it must be out of sight inside the nose.
     worst = min(fuse_depth(p + VISOR_SLIDE * VISOR_TRAVEL) for row in shell for p in row)
@@ -660,14 +738,28 @@ def fuselage():
     g = Geo()
     ys = stations(-13.0, -28.0, 1.0) + [-28.4, -28.66]
     g.loft([ring_at(y) for y in ys], "skin")
-    yb = -21.0
-    zb = fuse_z(yb, 0, False)
-    drop = 1.05  # a long leg: it meets the runway as the nozzles would, at 11.5 degrees nose up
-    tube(g, [V((0, yb + 0.45, zb + 0.05)), V((0, yb, zb - drop))], 0.05, "strut", n=10)
-    tube(g, [V((-0.16, yb, zb - drop)), V((0.16, yb, zb - drop))], 0.025, "steel", n=8)
-    for x in (-0.11, 0.11):
-        wheel(g, V((x, yb, zb - drop)), 0.17, 0.05)
-    g.finish("tail cone")
+    # The fuel jettison pipe under the very tail.
+    tube(g, [V((0, -27.2, fuse_z(-27.2, 0, False) + 0.03)), V((0, -27.9, fuse_z(-27.9, 0, False) - 0.05)), V((0, -28.5, fuse_z(-28.4, 0, False) - 0.06))], 0.045, "steel", n=10)
+    ob = g.finish("tail cone")
+    hw, y0, y1, zt = TAIL_WELL
+    carve(ob, [once("tail well", [[V((-hw, y, -2.4)), V((hw, y, -2.4)), V((hw, y, zt)), V((-hw, y, zt))] for y in (y1, y0)])])
+
+    # The bumper: a pair of small wheels on an arm trailing from its hinge,
+    # which swings back and up into its own well. (It meets the runway as the
+    # nozzles would, at 11.5 degrees nose up: tail_pts in mod.rs.)
+    g = Geo()
+    w, p = TAIL_WHEEL, TAIL_PIVOT
+    ax, ang = stow(p, w, TAIL_STOWED)
+    d = (w - p).normalized()
+    tube(g, [p + V((-0.20, 0, 0)), p + V((0.20, 0, 0))], 0.045, "strut", n=10)
+    for x in (-0.10, 0.10):
+        tube(g, [p + V((x, 0, 0)), w + V((x * 0.45, 0, 0)) - d * 0.12], 0.038, "strut", n=8)
+    g.box(p.lerp(w, 0.55), (0.09, 0.03, 0.03), "strut")
+    tube(g, [p.lerp(w, 0.30) + V((0, -0.02, 0.10)), w - d * 0.10 + V((0, 0, 0.05))], lambda t: 0.045 if t < 0.5 else 0.028, "chrome", n=10)
+    tube(g, [w + V((-0.17, 0, 0)), w + V((0.17, 0, 0))], 0.025, "steel", n=8)
+    for x in (-0.115, 0.115):
+        wheel(g, w + V((x, 0, 0)), 0.17, 0.05, n=20, grooves=(0.0,), slots=0)
+    g.finish("tail leg", pivot=p, axis=ax, angle=ang)
 
     g = Geo()
     g.box(V((0, -28.60, 1.05)), (0.05, 0.05, 0.04), "tail_white")
@@ -680,7 +772,12 @@ def fuselage():
 # the wing the leg lies in, from the bay out to its pivot.
 NOSE_WELL = (0.40, 14.95, 19.80, -0.55)
 WHEEL_BAY = (0.04, 1.37, -1.06, -4.14, -0.20)
-LEG_TRENCH = (1.30, 4.02, -2.28, -2.92)
+LEG_TRENCH = (1.30, 4.02, -1.72, -2.92)
+# The tail bumper's well (half width, aft end, front end, roof), its arm's hinge and its wheels' axle, down and stowed.
+TAIL_WELL = (0.27, -21.62, -19.62, -0.02)
+TAIL_PIVOT = V((0, -19.80, -0.70))
+TAIL_WHEEL = V((0, -21.0, -1.69))
+TAIL_STOWED = V((0, -21.24, -0.32))
 
 
 _CUTTERS = {}
@@ -738,16 +835,28 @@ def wing_c(x):
 
 
 def wing_zm(x):
-    return W_Z0 - W_ANH * max(x - W_ANH_X, 0.0)
+    """The chord line's height; outboard of the engines the whole section curves down a
+    little more (the flight model's wing, `wing_sect`, keeps the straight line)."""
+    return W_Z0 - W_ANH * max(x - W_ANH_X, 0.0) - W_TIP_DROP * max((x - 6.75) / (W_X1 - 6.75), 0.0) ** 2
 
 
 def wing_t(x):
     return lerp(W_T0, W_T1, x / W_X1)
 
 
-def wing_camber(c, xc):
-    """The leading edge's droop: how far below the chord line the section's middle is."""
-    return -min(0.016 * c, 0.0085 * c + 0.09) * max(0.0, 1.0 - xc / 0.25) ** 2
+# The leading edge's droop (m below the chord line) by span station, and how far back along the chord it reaches:
+# level where the strake leaves the fuselage, then well down, the wing's edge a long curve seen from ahead.
+# [est, measured on a head-on photograph: heritageconcorde.com/mainlandinggear, against the 2.88 m fuselage:
+# the edge 0.6 m lower 1.3 m out from the root, about 1 m lower at the engines; taken a little less, to
+# clear the gear and the intakes, which are where the flight model has them.]
+W_DROOP = [(0.9, 0.05), (1.44, 0.09), (2.2, 0.27), (3.5, 0.43), (5.0, 0.42), (6.8, 0.31), (9.0, 0.40), (11.0, 0.30), (12.2, 0.15), (12.8, 0.07)]
+W_TIP_DROP = 0.30
+
+
+def wing_camber(x, xc):
+    """How far below the chord line the section's middle is: the drooped leading edge, conical along the span."""
+    reach = lerp(0.28, 0.48, smoothstep(5.0, 10.0, x))
+    return -hermite(W_DROOP, x, 1) * max(0.0, 1.0 - xc / reach) ** 2
 
 
 def elevon_chord(x):
@@ -768,7 +877,7 @@ def wing_ring(s, x, a, b, m=20):
     xs = [a + (b - a) * (1 - math.cos(math.pi * k / m)) / 2 for k in range(m + 1)]
 
     def pt(xc, sgn):
-        return V((x * s, yl - c * xc, zm + wing_camber(c, xc) + sgn * max(c * naca_t(xc, t), 0.004)))
+        return V((x * s, yl - c * xc, zm + wing_camber(x, xc) + sgn * max(c * naca_t(xc, t), 0.004)))
 
     return [pt(xc, 1) for xc in xs] + [pt(xc, -1) for xc in reversed(xs)]
 
@@ -778,7 +887,7 @@ def wing_z(x, y, top):
     x = min(max(abs(x), W_X0), W_X1)
     c = wing_c(x)
     xc = min(max((wing_le(x) - y) / c, 0.0), 1.0)
-    return wing_zm(x) + wing_camber(c, xc) + (1 if top else -1) * max(c * naca_t(xc, wing_t(x)), 0.004)
+    return wing_zm(x) + wing_camber(x, xc) + (1 if top else -1) * max(c * naca_t(xc, wing_t(x)), 0.004)
 
 
 def in_wing(p, tol=0.0):
@@ -800,7 +909,24 @@ def belly_z(x, y):
 def wing_hinge(x):
     c = wing_c(x)
     h = hinge_frac(x)
-    return V((x, wing_le(x) - c * h, wing_zm(x) + wing_camber(c, h)))
+    return V((x, wing_le(x) - c * h, wing_zm(x) + wing_camber(x, h)))
+
+
+# The fairings under the wing over the elevons' jacks, two to each elevon: span station, half width, depth (estimates).
+JACKS = ((2.25, 0.16, 0.20), (3.40, 0.16, 0.20), (7.45, 0.15, 0.18), (8.90, 0.14, 0.17), (10.35, 0.12, 0.14), (11.55, 0.10, 0.11))
+
+
+def fairing(g, s, x, y0, y1, w, d, grows):
+    """A half-round pod on the wing's underside from station y0 aft to y1: `grows` from a
+    point at its front to its full section at the hinge, or (on the elevon) fades to a point behind it."""
+    rings = []
+    for k in range(9):
+        u = k / 8
+        f = math.sin(math.pi / 2 * u) ** 0.8 if grows else math.cos(math.pi / 2 * u * 0.98) ** 0.9
+        y = lerp(y0, y1, u)
+        c = V((x * s, y, wing_z(x, y, False)))
+        rings.append([c + V((s * w * f * math.cos(a), 0, 0.03 if math.sin(a) > 0.01 else d * f * math.sin(a))) for a in (2 * math.pi * j / 16 for j in range(16))])
+    g.loft(rings, "skin")
 
 
 def wings():
@@ -824,6 +950,9 @@ def wings():
         for k, (x0, x1) in enumerate(zip(bounds[2:], bounds[3:])):
             cut = k % 2 == 1  # an elevon behind this stretch
             g.loft([wing_ring(s, x, 0.0, hinge_frac(x) if cut else 1.0) for x in stations(x0, x1, 0.28)], "skin")
+        for fx, w, d in JACKS:
+            y = wing_hinge(fx).y
+            fairing(g, s, fx, y + 1.75, y - 0.02, w, d, True)
         join(g.finish(side + " wing", smooth=30), root, smooth=30)
 
         for name, x0, x1 in ELEVONS:
@@ -831,6 +960,10 @@ def wings():
             g.loft([wing_ring(s, x, hinge_frac(x) + 0.02 / wing_c(x), 1.0, m=8) for x in stations(x0 + 0.012, x1 - 0.012, 0.3)], "skin")
             for xw in (lerp(x0, x1, 0.3), lerp(x0, x1, 0.8)):
                 wick(g, V((xw * s, wing_te(xw), wing_zm(xw))))
+            for fx, w, d in JACKS:
+                if x0 < fx < x1:
+                    y = wing_hinge(fx).y
+                    fairing(g, s, fx, y - 0.05, y - min(1.0, elevon_chord(fx) * 0.45), w, d, False)
             p0, p1 = wing_hinge(x0), wing_hinge(x1)
             g.finish(f"{side} {name} elevon", smooth=30, pivot=M(p0, s), axis=pair_axis((p1 - p0).normalized(), s))
 
@@ -845,10 +978,17 @@ def wings():
 # take over. Span stations of its sides, its top (in the wing) and bottom,
 # the lip's station (at its bottom; the top is RAKE further forward), its end.
 NAC_X = (4.08, 6.78)
-NAC_Z = (-1.22, -2.62)
-NAC_LIP = -7.6
-NAC_RAKE = 0.55
-NAC_END = -17.5
+NAC_LIP = -7.95     # the lower lip's station; the roof's is RAKE further forward
+NAC_RAKE = 1.10
+NAC_END = -17.45
+# Down the nacelle: station, height of its top (in the wing but for the first
+# metre, where a gap stands between the intakes' roof and the wing) and of its
+# bottom, how far its sides are drawn in.
+# [est: heritageconcorde.com/variable-exhaust-nozzles, the section through the
+# whole powerplant, and a head-on photograph for the intakes' height. The
+# flight model's pods (mod.rs contacts) are 2.62 m below the datum.]
+NAC_ROWS = ((-8.9, -1.40, -2.86, 0.0), (-9.8, -1.22, -2.86, 0.0), (-11.6, -1.22, -2.80, 0.0), (-13.4, -1.22, -2.70, 0.0), (-15.0, -1.22, -2.63, 0.0), (-16.4, -1.22, -2.585, 0.01), (NAC_END, -1.26, -2.565, 0.03))
+NAC_ROOF, NAC_FLOOR = -1.56, -2.86  # at the lips
 ENGINE_X = (4.755, 6.105)  # the engines' centrelines
 ENGINE_Z = -1.92
 NOZZLE_EXIT = -18.9
@@ -857,72 +997,153 @@ NOZZLE_RISE = 0.10  # how far the buckets' exits sit above the engines' centreli
 
 def nacelles():
     xa, xb = NAC_X
-    zt, zb = NAC_Z
-    wall, split = 0.04, 0.08
+    zt, zb = NAC_ROOF, NAC_FLOOR
+    wall, split = 0.035, 0.09
     xm = (xa + xb) / 2
-    cz = (zt + zb) / 2
     cells = ((xa + wall, xm - split / 2), (xm + split / 2, xb - wall))
+    lip_y = lambda z: NAC_LIP + NAC_RAKE * (z - zb) / (zt - zb)
 
-    def rect(s, x0, x1, z0, z1, y, rake=0.0):
-        return [V((x * s, y + rake * (z - zb) / (zt - zb), z)) for x, z in ((x0, z0), (x1, z0), (x1, z1), (x0, z1))]
+    def rect(s, x0, x1, z0, z1, y=None):
+        """A cross-section; y None: along the raked lips."""
+        return [V((x * s, lip_y(z) if y is None else y, z)) for x, z in ((x0, z0), (x1, z0), (x1, z1), (x0, z1))]
+
+    def box(s, x0, x1, z0, z1, r, y=None):
+        """A cross-section with corners of radius r, and a point a little in from each
+        corner on both sides, which keeps the flat faces' shading flat."""
+        pts = []
+        for cx, cz, a0 in ((x1 - r, z0 - r, 90), (x0 + r, z0 - r, 180), (x0 + r, z1 + r, 270), (x1 - r, z1 + r, 0)):
+            pts.append([(cx + r * math.cos(math.radians(a0 - t)), cz + r * math.sin(math.radians(a0 - t))) for t in (0, 30, 60, 90)])
+        order = [pts[0], pts[3], pts[2], pts[1]]  # clockwise from the top right
+        out = []
+        for k, arc in enumerate(order):
+            p, q = V((arc[0][0], 0, arc[0][1])), V((arc[-1][0], 0, arc[-1][1]))
+            prev, nxt = order[k - 1][-1], order[(k + 1) % 4][0]
+            d0 = (V((prev[0], 0, prev[1])) - p).normalized() * (2 * r)
+            d1 = (V((nxt[0], 0, nxt[1])) - q).normalized() * (2 * r)
+            out += [p + d0] + [V((c[0], 0, c[1])) for c in arc] + [q + d1]
+        return [V((p.x * s, lip_y(p.z) if y is None else y, p.z)) for p in out]
 
     for s, side in ((1, "right"), (-1, "left")):
         g = Geo()
-        # The box.
-        rings = [rect(s, xa, xb, zt, zb, NAC_LIP, NAC_RAKE), rect(s, xa, xb, zt, zb, -9.6), rect(s, xa, xb, zt, zb, -14.0), rect(s, xa + 0.02, xb - 0.02, zt - 0.02, zb + 0.08, -16.2), rect(s, xa + 0.06, xb - 0.06, zt - 0.05, zb + 0.20, NAC_END)]
+        # The box, its lips drawn to a thin edge, its corners hardly rounded.
+        rings = [box(s, xa, xb, zt, zb, 0.012)] + [box(s, xa + dx, xb - dx, z0, z1, 0.02 + 0.045 * smoothstep(-9.0, -13.0, y), y) for y, z0, z1, dx in NAC_ROWS]
+        cz = (zt + zb) / 2
         g.loft(rings, "skin", False, False)
-        aim(g, 0, lambda c: c + V((c.x - xm * s, 0, c.z - cz)).normalized() * 20)
-        g.poly(rings[-1], "skin", toward=V((xm * s, -60, cz)))
-        # The lips round the two intakes.
+        aim(g, 0, lambda c: c + V((c.x - xm * s, 0, (c.z - cz) * 1.9)).normalized() * 20)
+        # The nozzles' bay, dark behind the buckets.
+        g.poly(rings[-1], "inlet", toward=V((xm * s, -60, cz)))
+        # The lips round the two intakes, black where they are heated, and as far inside.
         n0 = len(g.bm.faces)
         bars = [(xa, xb, zt, zt - wall), (xa, xb, zb + wall, zb), (xa, xa + wall, zt - wall, zb + wall), (xb - wall, xb, zt - wall, zb + wall), (xm - split / 2, xm + split / 2, zt - wall, zb + wall)]
         for x0, x1, z0, z1 in bars:
-            g.poly(rect(s, x0, x1, z0, z1, NAC_LIP, NAC_RAKE), "skin")
+            g.poly(rect(s, x0, x1, z0, z1), "lip")
         aim(g, n0, lambda c: c + V((0, 20, 0)))
+        ztop = zt - wall
+        zfl = zb + wall
+        shift = lambda ring, d: [p + V((0, -d, 0)) for p in ring]
         for (x0, x1), ex in zip(cells, ENGINE_X):
-            # The duct running back into the dark toward the engine's face.
+            # The duct: white inside, running back to the dark round the engine's face.
             n0 = len(g.bm.faces)
-            duct = [rect(s, x0, x1, zt - wall, zb + wall, NAC_LIP, NAC_RAKE), rect(s, x0, x1, zt - wall, zb + wall, -9.4), rect(s, ex - 0.52, ex + 0.52, ENGINE_Z + 0.52, ENGINE_Z - 0.52, -11.8)]
-            g.loft(duct, "inlet", False, False)
-            aim(g, n0, lambda c, ex=ex: V((ex * s, c.y, ENGINE_Z)))
-            g.poly(duct[-1], "inlet", toward=V((ex * s, 60, ENGINE_Z)))
-            # The ramp hanging from the intake's roof.
-            y0 = NAC_LIP + NAC_RAKE - 0.05
-            g.poly([V((x0 * s, y0, zt - wall - 0.01)), V((x1 * s, y0, zt - wall - 0.01)), V((x1 * s, y0 - 2.0, zt - 0.50)), V((x0 * s, y0 - 2.0, zt - 0.50))], "ramp", toward=V((ex * s, 10, -60)))
-        # The splitter between the two, standing ahead of the lips.
-        yt = NAC_LIP + NAC_RAKE
-        g.plate([V((xm * s, yt + 0.55, zt)), V((xm * s, NAC_LIP + 0.02, zb)), V((xm * s, NAC_LIP - 0.5, zb)), V((xm * s, yt - 0.5, zt))], V((1, 0, 0)), split / 2, "skin")
+            mouth = rect(s, x0, x1, ztop, zfl)
+            g.loft([mouth, shift(mouth, 0.13)], "lip", False, False)
+            g.loft([shift(mouth, 0.13), rect(s, x0, x1, ztop, zfl, -9.3), rect(s, x0 + 0.02, x1 - 0.02, ztop + 0.05, zfl, -10.4)], "duct", False, False)
+
+            def bore(y, k):
+                """From the square duct (k 0) to the engine's round face (1)."""
+                pts = []
+                for j in range(24):
+                    a = 2 * math.pi * j / 24
+                    c, sn = math.cos(a), math.sin(a)
+                    m = max(abs(c), abs(sn))
+                    sq = V(((x0 + x1) / 2 + (x1 - x0 - 0.04) / 2 * c / m, 0, (ztop + 0.05 + zfl) / 2 + (ztop + 0.05 - zfl) / 2 * sn / m))
+                    rd = V((ex + 0.58 * c, 0, ENGINE_Z - 0.12 + 0.58 * sn))
+                    p = sq.lerp(rd, k)
+                    pts.append(V((p.x * s, y, p.z)))
+                return pts
+
+            g.loft([bore(-10.4, 0.0), bore(-10.9, 0.35), bore(-11.5, 0.9), bore(-11.9, 1.0)], "duct", False, False)
+            aim(g, n0, lambda c, xc=(x0 + x1) / 2: V((xc * s, c.y, (ztop + zfl) / 2)))
+            # The engine's face: seventeen inlet guide vanes round a bullet.
+            ce = V((ex * s, -11.9, ENGINE_Z - 0.12))
+            g.poly(bore(-11.9, 1.0), "inlet", toward=V((ce.x, 60, ce.z)))
+            lathe(g, ce, V((0, 1, 0)), [(0.20, 0.0), (0.19, 0.14), (0.13, 0.28), (0.0, 0.36)], "steel", n=16, caps=(False, False))
+            for j in range(17):
+                a = 2 * math.pi * j / 17
+                u = V((math.cos(a), 0, math.sin(a)))
+                g.box(ce + u * 0.38 + V((0, 0.05, 0)), (0.19, 0.045, 0.010), "steel", (u, V((0, 1, 0)), u.cross(V((0, 1, 0)))))
+            # The two ramps hanging from the roof, a slot between them for the air bled off over the engine.
+            for (ya, za), (yb, zb_), m in (((lip_y(ztop) - 0.16, ztop - 0.012), (-8.95, ztop - 0.27), "duct"), ((-9.30, ztop - 0.25), (-10.75, ztop - 0.10), "duct")):
+                w0, w1 = (x0 + 0.012) * s, (x1 - 0.012) * s
+                g.poly([V((w0, ya, za)), V((w1, ya, za)), V((w1, yb, zb_)), V((w0, yb, zb_))], m, toward=V((ex * s, 10, -60)))
+                g.poly([V((w0, yb, zb_)), V((w1, yb, zb_)), V((w1, yb, zb_ + 0.05)), V((w0, yb, zb_ + 0.05))], "ramp", toward=V((ex * s, -60, za)))
+        # The splitter between the two standing ahead of the lips, its edge black.
+        yt = lip_y(zt)
+        for d0, d1, m, t in ((0.34, 0.20, "lip", 0.5), (0.20, -0.5, "skin", 1.0)):
+            g.plate([V((xm * s, yt + d0, zt + 0.01)), V((xm * s, NAC_LIP + d0 * 0.3, zb)), V((xm * s, NAC_LIP + d1 * 0.3 if d1 > 0 else NAC_LIP + d1, zb)), V((xm * s, yt + d1, zt + 0.01))], V((1, 0, 0)), split / 2 * t, m)
+        # The wedge that holds the roof off the wing, set back from the lip.
+        za = zt - 0.02
+        top = [V((xm * s, yt - 0.45, 0)), V(((xb - 0.10) * s, yt - 1.9, 0)), V(((xa + 0.10) * s, yt - 1.9, 0))]
+        g.loft([[V((p.x, p.y, za)) for p in top], [V((p.x, p.y, zt + 0.32)) for p in top]], "skin")
         g.finish(side + " intake", smooth=30)
 
-        # The secondary nozzles: a pair of clamshell buckets round each jet pipe.
-        def oval(ex, hw, hh, y, n=28):
-            zc = ENGINE_Z + NOZZLE_RISE * smoothstep(NAC_END, NOZZLE_EXIT, y)
+        # The secondary nozzles: a twin box, its side walls carrying upper and lower
+        # clamshell buckets round each jet pipe, open 21 degrees below Mach 0.55 so that air is
+        # drawn in between them and the nacelle [heritageconcorde.com/variable-exhaust-nozzles:
+        # 2.80 m wide, 1.55 m high, 2.10 m long, stainless honeycomb]. The exits are where the flight model's are.
+        def arc(ex, hw, hh, y, zc, a0, a1, n=22):
             out = []
-            for k in range(n):
-                a = 2 * math.pi * k / n
+            for k in range(n + 1):
+                a = lerp(a0, a1, k / n)
                 c, sn = math.cos(a), math.sin(a)
-                out.append(V((ex * s + hw * math.copysign(abs(c) ** 0.55, c), y, zc + hh * math.copysign(abs(sn) ** 0.55, sn))))
+                out.append(V((ex * s + hw * math.copysign(abs(c) ** 0.62, c), y, zc + hh * math.copysign(abs(sn) ** 0.62, sn))))
             return out
 
         g = Geo()
+        zx = ENGINE_Z + NOZZLE_RISE
         for ex in ENGINE_X:
-            axis = lambda c, ex=ex: V((ex * s, c.y, ENGINE_Z))
+            axis = lambda c, ex=ex: V((ex * s, c.y, zx))
+            for sg in (1, -1):
+                a0, a1 = sg * math.radians(0.7), sg * math.radians(179.3)
+                hf = 0.735 if sg > 0 else 0.665
+                rows_o = [(0.655, hf, -17.66), (0.662, hf - 0.005, -17.95), (0.655, hf - 0.045, -18.30), (0.625, hf - 0.11, -18.62), (0.580, 0.505, NOZZLE_EXIT)]
+                rows_i = [(0.555, 0.475, NOZZLE_EXIT), (0.585, hf - 0.15, -18.60), (0.605, hf - 0.10, -18.25), (0.610, hf - 0.07, -17.90), (0.625, hf - 0.045, -17.68)]
+                z_at = lambda y: lerp(ENGINE_Z + 0.02, zx, smoothstep(-17.7, NOZZLE_EXIT, y))
+                outer = [arc(ex, w, h, y, z_at(y), a0, a1) for w, h, y in rows_o]
+                inner = [arc(ex, w, h, y, z_at(y), a0, a1) for w, h, y in rows_i]
+                n0 = len(g.bm.faces)
+                g.strip(outer, "exhaust")
+                aim(g, n0, lambda c, axis=axis: c + (c - axis(c)).normalized() * 20)
+                n0 = len(g.bm.faces)
+                g.strip([outer[-1], inner[0]], "exhaust")
+                aim(g, n0, lambda c: c + V((0, -20, 0)))
+                n0 = len(g.bm.faces)
+                g.strip([inner[-1], outer[0]], "exhaust")
+                aim(g, n0, lambda c: c + V((0, 20, 0)))
+                n0 = len(g.bm.faces)
+                g.strip(inner, "nozzle_in")
+                aim(g, n0, axis)
+                # Two ball-screw jacks along each bucket from the nacelle's end.
+                for a in (55, 125):
+                    c, sn = math.cos(math.radians(a)), math.sin(math.radians(a))
+                    p = [V((ex * s + 0.66 * math.copysign(abs(c) ** 0.62, c), y, z_at(y) + sg * h * abs(sn) ** 0.62)) for y, h in ((-17.40, hf - 0.10), (-17.75, hf - 0.02), (-18.08, hf - 0.02))]
+                    tube(g, p, lambda t: 0.034 - 0.010 * t, "steel", n=8)
+                    g.box(p[-1], (0.05, 0.06, 0.035), "exhaust")
+            # The primary nozzle: 36 petals [same source] closing to the jet pipe's end, deep inside the buckets.
             n0 = len(g.bm.faces)
-            g.loft([oval(ex, 0.64, 0.56, NAC_END + 0.05), oval(ex, 0.63, 0.55, NOZZLE_EXIT + 0.8), oval(ex, 0.56, 0.47, NOZZLE_EXIT)], "exhaust", False, False)
+            c0 = V((ex * s, -17.40, ENGINE_Z))
+            lathe(g, c0, V((0, -1, 0)), [(0.60, 0.0), (0.59, 0.10), (0.515, 0.42), (0.50, 0.42)], "exhaust", n=72, caps=(False, False), zig=[0.0, 0.025, 0.03, 0.03])
             aim(g, n0, lambda c, axis=axis: c + (c - axis(c)).normalized() * 20)
             n0 = len(g.bm.faces)
-            g.loft([oval(ex, 0.56, 0.47, NOZZLE_EXIT), oval(ex, 0.52, 0.43, NOZZLE_EXIT)], "exhaust", False, False)
-            aim(g, n0, lambda c: c + V((0, -20, 0)))
-            n0 = len(g.bm.faces)
-            g.loft([oval(ex, 0.52, 0.43, NOZZLE_EXIT), oval(ex, 0.50, 0.48, NOZZLE_EXIT + 0.6), oval(ex, 0.48, 0.48, NOZZLE_EXIT + 1.2)], "nozzle_in", False, False)
+            lathe(g, c0, V((0, -1, 0)), [(0.50, 0.42), (0.55, 0.12), (0.52, 0.0)], "nozzle_in", n=36, caps=(False, False))
             aim(g, n0, axis)
             # The reheat's flame holder and the turbine's exit cone, deep inside.
             n0 = len(g.bm.faces)
-            lathe(g, V((ex * s, NOZZLE_EXIT + 1.2, ENGINE_Z)), V((0, -1, 0)), [(0.50, 0.0), (0.40, 0.0), (0.39, 0.06), (0.34, 0.06), (0.33, 0.0), (0.22, 0.0), (0.21, 0.05), (0.16, 0.05), (0.13, 0.12), (0.0, 0.36)], "burner", n=24, caps=(False, False))
+            lathe(g, V((ex * s, NOZZLE_EXIT + 1.45, ENGINE_Z)), V((0, -1, 0)), [(0.56, 0.0), (0.40, 0.0), (0.39, 0.06), (0.34, 0.06), (0.33, 0.0), (0.22, 0.0), (0.21, 0.05), (0.16, 0.05), (0.13, 0.12), (0.0, 0.36)], "burner", n=24, caps=(False, False))
             aim(g, n0, lambda c: c + V((0, -20, 0)))
-            # The split between the upper and lower bucket.
-            for k in (-1, 1):
-                g.box(V((ex * s + k * 0.60, NOZZLE_EXIT + 0.65, ENGINE_Z + NOZZLE_RISE / 2)), (0.012, 0.60, 0.022), "inlet")
+        # The three walls between nacelle and buckets, which their hinge pins stand in.
+        for x, t in ((ENGINE_X[0] - 0.675, 0.018), (xm, 0.014), (ENGINE_X[1] + 0.675, 0.018)):
+            g.plate([V((x * s, y, z)) for y, z in ((-17.35, ENGINE_Z + 0.52), (-17.80, ENGINE_Z + 0.36), (-18.42, zx + 0.11), (-18.50, zx), (-18.42, zx - 0.11), (-17.80, ENGINE_Z - 0.36), (-17.35, ENGINE_Z - 0.52))], V((1, 0, 0)), t, "exhaust")
+            lathe(g, V((x * s - 0.04, -18.25, zx)), V((1, 0, 0)), [(0.0, 0.0), (0.075, 0.0), (0.075, 0.08), (0.0, 0.08)], "steel", n=14)
         g.finish(side + " nozzle", smooth=30)
 
 
@@ -962,6 +1183,7 @@ FIN_LE = (-12.5, -22.4)  # the leading edge's station at the root and the tip
 FIN_C = (10.5, 2.2)  # chords
 FIN_Z = (1.45, 6.6)  # heights
 FIN_T = 0.03
+FIN_FILLET = (0.26, 2.6)  # how far up the leading edge's foot curves forward, and by how much at the root (est, from photographs)
 # The rudder's two sections: from, to (fractions of the fin's height); the hinge line (of the chord).
 RUDDERS = (("lower rudder", 0.05, 0.50), ("upper rudder", 0.52, 0.94))
 RUDDER_HINGE = 0.78
@@ -976,7 +1198,15 @@ def fin():
     g = Geo()
     cuts = [-0.03] + [u for _, a, b in RUDDERS for u in (a, b)] + [1.0]
     for k, (u0, u1) in enumerate(zip(cuts, cuts[1:])):
-        surface(g, fin_sect, u0, u1, 0.0, RUDDER_HINGE if k % 2 == 1 else 1.0, FIN_T, nu=max(2, round((u1 - u0) * 16)))
+        back = RUDDER_HINGE if k % 2 == 1 else 1.0
+        rings = []
+        for u in stations(u0, u1, 0.03 if u0 < FIN_FILLET[0] else 0.0625):
+            # The foot of the leading edge curves forward into the fuselage's spine.
+            le, c, cdir, up = fin_sect(u)
+            ext = FIN_FILLET[1] * max(0.0, 1.0 - u / FIN_FILLET[0]) ** 2
+            thick = lambda x, ext=ext, c=c: FIN_T * c / (c + ext)
+            rings.append(foil_ring((le - cdir * ext, c + ext, cdir, up), thick, 0.0, (back * c + ext) / (c + ext), m=18))
+        g.loft(rings, "skin")
     g.finish("fin")
     for name, u0, u1 in RUDDERS:
         g = Geo()
@@ -1007,7 +1237,10 @@ BOGIE_HALF = 0.83  # the axles, fore and aft of it
 WHEEL_X = 0.30  # the wheels, either side of it
 MAIN_SWING = math.radians(97.0)
 MAIN_SHORTEN = 0.60  # how far the leg's lower part slides up into it as it retracts, as the real one's does: the bays are no wider than the fuselage
-LEG_DOOR = (1.42, 3.78, -2.32, -2.88)
+LEG_DOOR = (1.42, 3.78, -1.76, -2.88)
+# The side brace, from a pin on the leg up and inboard to the wing's root: it folds up along the leg.
+BRACE_LOW = V((3.99, -2.43, -2.75))
+BRACE_TOP = V((2.42, -2.43, -1.40))
 
 
 def main_stowed(p):
@@ -1015,7 +1248,7 @@ def main_stowed(p):
     return MAIN_PIVOT + Matrix.Rotation(MAIN_SWING, 3, V((0, 1, 0))) @ (p + V((0, 0, MAIN_SHORTEN)) - MAIN_PIVOT)
 
 
-def skin_patch(g, s, x0, x1, y0, y1, zf, drop, t, nx, ny):
+def skin_patch(g, s, x0, x1, y0, y1, zf, drop, t, nx, ny, inner="door_in"):
     """A patch of the underside's skin (x0..x1 out from the centreline on side
     s, stations y0 back to y1, at height zf(x, y) less `drop`), t thick: a
     door, shut. Returns its vertices."""
@@ -1027,22 +1260,22 @@ def skin_patch(g, s, x0, x1, y0, y1, zf, drop, t, nx, ny):
     for j in range(ny):
         for i in range(nx):
             g.face([lo[j][i], lo[j][i + 1], lo[j + 1][i + 1], lo[j + 1][i]], "skin")
-            g.face([hi[j][i], hi[j + 1][i], hi[j + 1][i + 1], hi[j][i + 1]], "door_in")
+            g.face([hi[j][i], hi[j + 1][i], hi[j + 1][i + 1], hi[j][i + 1]], inner)
     rim = [(j, 0) for j in range(ny)] + [(ny, i) for i in range(nx)] + [(j, nx) for j in range(ny, 0, -1)] + [(0, i) for i in range(nx, 0, -1)]
     for (ja, ia), (jb, ib) in zip(rim, rim[1:] + rim[:1]):
-        g.face([lo[ja][ia], lo[jb][ib], hi[jb][ib], hi[ja][ia]], "door_in")
+        g.face([lo[ja][ia], lo[jb][ib], hi[jb][ib], hi[ja][ia]], inner)
     if s < 0:
         g.bm.faces.ensure_lookup_table()
         bmesh.ops.reverse_faces(g.bm, faces=g.bm.faces[n0:])  # mirrored: wound the other way
     return [v for row in lo + hi for v in row]
 
 
-def patch_door(name, s, x0, x1, y0, y1, hinge_x, open_angle, zf, nx=10, ny=12, t=0.02):
+def patch_door(name, s, x0, x1, y0, y1, hinge_x, open_angle, zf, nx=10, ny=12, t=0.02, inner="door_in"):
     """A gear door cut from the skin itself, so that shut it lies flush in its
     opening; hinged along the line x = hinge_x. Modelled open: it turns by
     open_angle about the hinge, its free edge going down."""
     g = Geo()
-    vs = skin_patch(g, s, x0, x1, y0, y1, zf, 0.002, t, nx, ny)
+    vs = skin_patch(g, s, x0, x1, y0, y1, zf, 0.002, t, nx, ny, inner)
     h0 = V((s * hinge_x, y0, zf(hinge_x, y0)))
     h1 = V((s * hinge_x, y1, zf(hinge_x, y1)))
     axis = (h1 - h0).normalized()
@@ -1072,6 +1305,14 @@ def gear():
     tube(g, [NOSE_PIVOT + V((-0.30, 0, 0)), NOSE_PIVOT + V((0.30, 0, 0))], 0.07, "strut", n=10)
     tube(g, [NOSE_PIVOT, low], 0.10, "strut", n=14)
     lathe(g, low + along * 0.12, -along, [(0.0, 0.0), (0.135, 0.0), (0.135, 0.16), (0.0, 0.16)], "strut", n=14)
+    # The braces spread from the strut up to the trunnion's ends, the two
+    # steering jacks across the collar, rings where the leg's parts screw together.
+    for k in (-1, 1):
+        tube(g, [NOSE_PIVOT + V((k * 0.29, -0.02, 0)), NOSE_PIVOT - along * 1.15 + V((k * 0.10, -0.02, 0))], 0.042, "strut", n=10)
+        tube(g, [low + along * 0.22 + V((k * 0.10, 0.10, 0)), low + along * 0.22 + V((k * 0.32, 0.10, 0))], 0.052, "strut", n=12)
+        tube(g, [low + along * 0.22 + V((k * 0.32, 0.10, 0)), low + along * 0.22 + V((k * 0.38, 0.10, 0))], 0.030, "chrome", n=10)
+    for d in (0.75, 1.15, 1.62):
+        lathe(g, NOSE_PIVOT - along * d, -along, [(0.0, 0.0), (0.122, 0.0), (0.122, 0.07), (0.0, 0.07)], "strut", n=16)
     # Landing and taxi lights on a bracket ahead of the strut.
     g.box(NOSE_PIVOT - along * 1.30 + V((0, 0.14, 0)), (0.16, 0.04, 0.06), "strut")
     for x in (-0.09, 0.09):
@@ -1085,7 +1326,13 @@ def gear():
     g = Geo()
     tube(g, [low + along * 0.10, NOSE_AXLE], 0.075, "chrome", n=12)
     g.box(NOSE_AXLE + along * 0.05, (0.08, 0.07, 0.08), "strut")
-    tube(g, [NOSE_AXLE + V((-0.34, 0, 0)), NOSE_AXLE + V((0.34, 0, 0))], 0.045, "strut")
+    tube(g, [NOSE_AXLE + V((-0.36, 0, 0)), NOSE_AXLE + V((0.36, 0, 0))], 0.045, "strut")
+    # The spray guard: a bar bent round the outside of each wheel, from the axle's end over the top to the fork.
+    for k in (-1, 1):
+        arc = [NOSE_AXLE + V((k * 0.365, (NOSE_R + 0.055) * math.cos(a), (NOSE_R + 0.055) * math.sin(a))) for a in (math.radians(t) for t in range(-10, 171, 18))]
+        tube(g, arc, 0.013, "strut", n=6)
+        for q in (arc[2], arc[-3]):
+            tube(g, [q, V((k * 0.06, q.y * 0.35 + NOSE_AXLE.y * 0.65, NOSE_AXLE.z + 0.42))], 0.012, "strut", n=6)
     scissors(g, low + V((0, -0.09, 0)), NOSE_AXLE + along * 0.08 + V((0, -0.07, 0)), V((0, -0.22, 0)))
     g.finish("nose fork", pivot=NOSE_AXLE, axis=down, parent="nose leg")
 
@@ -1102,34 +1349,67 @@ def gear():
     for s, side in ((1, "right"), (-1, "left")):
         g = Geo()
         # The trunnion it swings on, the strut's outer cylinder and its oleo.
-        tube(g, [M(MAIN_PIVOT + V((0, 0.30, 0)), s), M(MAIN_PIVOT + V((0, -0.30, 0)), s)], 0.075, "strut", n=10)
-        tube(g, [M(MAIN_PIVOT, s), M(mid, s)], 0.115, "strut", n=14)
-        lathe(g, M(mid, s), V((0, 0, -1)), [(0.0, 0.0), (0.145, 0.0), (0.145, 0.10), (0.0, 0.10)], "strut", n=14)
-        for y in (-0.05, 0.05):
-            tube(g, [M(MAIN_PIVOT + V((-0.12, y, -0.1)), s), M(mid + V((-0.12, y, 0.1)), s)], 0.011, "steel", n=5)
+        # (The trunnion's front end is well ahead of the leg, with two rods down to the leg from it.)
+        tube(g, [M(MAIN_PIVOT + V((0.03, 0.80, -0.05)), s), M(MAIN_PIVOT + V((0, -0.30, 0)), s)], 0.055, "strut", n=12)
+        tube(g, [M(MAIN_PIVOT, s), M(mid, s)], 0.115, "strut", n=20)
+        lathe(g, M(mid, s), V((0, 0, -1)), [(0.0, 0.0), (0.145, 0.0), (0.150, 0.03), (0.150, 0.09), (0.13, 0.12), (0.0, 0.12)], "strut", n=20)
+        for z in (0.45, 0.95, 1.40):
+            lathe(g, M(MAIN_PIVOT - V((0, 0, z)), s), V((0, 0, -1)), [(0.0, 0.0), (0.14, 0.01), (0.14, 0.08), (0.0, 0.09)], "strut", n=20)
+        for x in (-0.03, 0.05):
+            tube(g, [M(MAIN_PIVOT + V((x + 0.02, 0.76, -0.08)), s), M(MAIN_PIVOT + V((x * 1.6, 0.10, -1.42)), s)], 0.036, "strut", n=10)
+        # The pin the side brace works on, the retraction jack's lug, a valve block.
+        tube(g, [M(V((3.86, -2.42, BRACE_LOW.z)), s), M(BRACE_LOW + V((0.07, 0, 0)), s)], 0.05, "steel", n=10)
+        g.box(M(MAIN_PIVOT + V((0.13, -0.10, -0.62)), s), (0.05, 0.07, 0.12), "steel")
+        g.box(M(MAIN_PIVOT + V((-0.02, -0.14, -1.10)), s), (0.06, 0.04, 0.09), "strut")
+        # Hydraulic lines and brake hoses down its back and side.
+        for x, y, r in ((-0.125, -0.05, 0.011), (-0.125, 0.0, 0.009), (-0.125, 0.05, 0.011), (0.06, -0.125, 0.013), (0.02, -0.135, 0.010)):
+            tube(g, [M(MAIN_PIVOT + V((x, y, -0.1)), s), M(MAIN_PIVOT + V((x * 1.12, y * 1.12, -0.9)), s), M(mid + V((x, y, 0.1)), s)], r, "rubber" if y < -0.1 else "steel", n=6)
         # The leg's door: a patch of the wing's lower skin, laid out shut and
         # swung down with the leg.
         x0, x1, y0, y1 = LEG_DOOR
-        for v in skin_patch(g, 1, x0, x1, y0, y1, lambda x, y: wing_z(x, y, False), 0.004, 0.02, 12, 3):
+        for v in skin_patch(g, 1, x0, x1, y0, y1, lambda x, y: wing_z(x, y, False), 0.004, 0.02, 12, 6, "primer"):
             v.co = M(unstow @ v.co, s)
         g.finish(side + " main leg", pivot=M(MAIN_PIVOT, s), axis=pair_axis(V((0, 1, 0)), s), angle=MAIN_SWING)
+
+        # The side brace: a telescopic strut from the leg to the wing's root. The leg carries it, and it
+        # folds up along the leg as that swings in (the real one shortens; here only its ends' places are right).
+        g = Geo()
+        up = BRACE_LOW + V((0, 0, (BRACE_TOP - BRACE_LOW).length))
+        ax, ang = stow(BRACE_LOW, BRACE_TOP, up)
+        at = lambda f: M(BRACE_LOW.lerp(BRACE_TOP, f), s)
+        tube(g, [at(0.0), at(0.10)], 0.055, "strut", n=12)
+        tube(g, [at(0.08), at(0.46)], 0.038, "chrome", n=12)
+        tube(g, [at(0.44), at(0.97)], 0.062, "strut", n=14)
+        lathe(g, at(0.43), M(BRACE_TOP - BRACE_LOW, s), [(0.0, 0.0), (0.075, 0.0), (0.075, 0.07), (0.0, 0.07)], "strut", n=14)
+        lathe(g, at(1.0) + V((0, -0.08, 0)), V((0, 1, 0)), [(0.0, 0.0), (0.05, 0.0), (0.05, 0.13), (0.0, 0.13)], "strut", n=12)
+        g.finish(side + " main brace", pivot=M(BRACE_LOW, s), axis=pair_axis(ax, s), angle=ang, parent=side + " main leg")
 
         # The leg's lower part: the oleo's piston, which the bogie hangs from.
         # It slides up into the leg as the leg swings up (`angle`: how far, m;
         # `axis`: which way).
         g = Geo()
-        tube(g, [M(mid + V((0, 0, 0.65)), s), M(knee, s)], 0.085, "chrome", n=12)
+        tube(g, [M(mid + V((0, 0, 0.65)), s), M(knee, s)], 0.085, "chrome", n=18)
+        lathe(g, M(knee + V((0, 0, 0.16)), s), V((0, 0, -1)), [(0.0, 0.0), (0.115, 0.0), (0.125, 0.05), (0.125, 0.16), (0.0, 0.16)], "strut", n=18)
         scissors(g, M(mid + V((0, 0.12, -0.15)), s), M(knee + V((0, 0.10, 0.05)), s), M(V((0, 0.22, 0)), s))
         g.finish(side + " main strut", pivot=M(MAIN_PIVOT, s), axis=V((0, 0, 1)), angle=MAIN_SHORTEN, parent=side + " main leg")
 
         # The bogie: a beam with an axle at each end, pivoted under the leg.
         g = Geo()
         g.box(M(knee - V((0, 0, 0.06)), s), (0.10, 0.12, 0.10), "strut")
-        tube(g, [M(axles[0], s), M(axles[1], s)], 0.08, "strut", n=12)
+        tube(g, [M(axles[0], s), M(MAIN_BOGIE + V((0, 0.25, 0.02)), s), M(MAIN_BOGIE - V((0, 0.25, -0.02)), s), M(axles[1], s)], lambda t: 0.075 + 0.03 * math.sin(math.pi * t), "strut", n=16)
+        # The brakes' torque rods either side of the beam, the pitch damper from its front, the brake hoses.
+        for x in (-0.115, 0.115):
+            tube(g, [M(axles[0] + V((x, -0.10, 0.15)), s), M(axles[1] + V((x, 0.10, 0.15)), s)], 0.018, "steel", n=8)
+        tube(g, [M(axles[0] + V((0, -0.12, 0.09)), s), M(knee + V((0, 0.16, 0.10)), s)], 0.030, "chrome", n=10)
+        for a, k in ((axles[0], 1), (axles[1], -1)):
+            for x in (-0.09, 0.09):
+                tube(g, [M(knee + V((x, 0.05 * k, 0.05)), s), M(knee.lerp(a, 0.5) + V((x * 1.4, 0, 0.16)), s), M(a + V((x * 1.4, -0.14 * k, 0.10)), s)], 0.010, "rubber", n=6)
+        # The water deflector between the front wheels (it keeps their spray out of the intakes).
+        g.plate([M(axles[0] + V((x, y, z)), s) for x, y, z in ((-0.11, 0.20, -0.16), (0.11, 0.20, -0.16), (0.11, 0.42, -0.30), (-0.11, 0.42, -0.30))], M(V((0, 0.55, 0.85)), s), 0.008, "strut")
         for a in axles:
             tube(g, [M(a + V((-WHEEL_X - 0.05, 0, 0)), s), M(a + V((WHEEL_X + 0.05, 0, 0)), s)], 0.055, "steel", n=10)
             for k in (-1, 1):
-                lathe(g, M(a + V((k * (WHEEL_X - MAIN_HW - 0.035), 0, 0)), s), V((k * s, 0, 0)), [(0.0, 0.0), (0.26, 0.0), (0.26, 0.05), (0.0, 0.05)], "steel", n=16)
+                lathe(g, M(a + V((k * (WHEEL_X - MAIN_HW - 0.035), 0, 0)), s), V((k * s, 0, 0)), [(0.0, 0.0), (0.27, 0.0), (0.27, 0.05), (0.0, 0.05)], "steel", n=20)
         g.finish(side + " main bogie", pivot=M(MAIN_BOGIE, s), axis=V((1, 0, 0)), parent=side + " main strut")
 
         for a, name in zip(axles, ("main wheel", "rear main wheel")):
@@ -1148,7 +1428,10 @@ def doors():
         # Nose: a pair meeting on the centreline, hinged at the well's sides.
         patch_door(side + " nose door", s, gap, hw - gap, ny1 - gap, ny0 + gap, hw, math.radians(86), lambda x, y: fuse_z(y, x, False), ny=14)
         # Main: over the wheel bay, hinged along its inboard edge.
-        patch_door(side + " main door", s, bx0 + gap, bx1 - gap, by0 - gap, by1 + gap, bx0, math.radians(88), belly_z, nx=14, ny=12)
+        patch_door(side + " main door", s, bx0 + gap, bx1 - gap, by0 - gap, by1 + gap, bx0, math.radians(88), belly_z, nx=14, ny=12, inner="primer")
+        # The tail bumper's, a pair hinged at its well's sides.
+        th, ty0, ty1, _ = TAIL_WELL
+        patch_door(side + " tail door", s, gap, th - gap, ty1 - gap, ty0 + gap, th, math.radians(80), lambda x, y: fuse_z(y, x, False), nx=6, ny=10)
 
 
 def check_gear():
@@ -1165,7 +1448,7 @@ def check_gear():
         a = o.get("angle", 0.0)
         if n.endswith("main strut"):
             return Matrix.Translation(V(o["axis"]) * a * (1 - smoothstep(0.15, 0.85, g)))
-        if abs(a) < 1e-6 or not n.endswith(" leg"):
+        if abs(a) < 1e-6 or not n.endswith((" leg", " brace")):
             return Matrix.Identity(4)
         a *= 1 - smoothstep(0.15, 0.85, g)
         p = V(o["pivot"])
@@ -1179,7 +1462,7 @@ def check_gear():
         hw, y0, y1, zt = NOSE_WELL
         return abs(p.x) < hw and y0 < p.y < y1 and p.z < zt
 
-    gear = [n for n in obs if "door" not in n and any(k in n for k in ("leg", "strut", "wheel", "fork", "bogie"))]
+    gear = [n for n in obs if "door" not in n and any(k in n for k in ("leg", "strut", "wheel", "fork", "bogie", "brace"))]
     bad = 0
     for k in range(21):
         g = k / 20
@@ -1193,6 +1476,9 @@ def check_gear():
                 if "main" in n:
                     if g == 0.0 and d < -0.01 and not in_wing(p, -0.01):
                         e = 0.02 if d < -0.5 else -d  # stowed: inside the fuselage or the wing (the leg's door is the wing's skin)
+                elif "tail" in n:
+                    if g == 0.0 and d < 0.018:
+                        e = 0.018 - d
                 else:
                     if d > 0.0 and not in_well(p):
                         e = 1.0  # inside the fuselage, out of its well
@@ -1209,8 +1495,8 @@ def check_gear():
 
 # ---------------------------------------------------------------- export
 # Every piece the game looks for (PIECES in src/aircraft/concorde/mod.rs); other objects are ignored.
-EXPECTED = ["nose", "visor", "visor frame", "nose section", "fuselage", "tail cone", "canopy", "canopy frame", "fin", "lower rudder", "upper rudder", "tail light", "nose leg", "nose fork", "nose wheel", "afterburner"] + [
-    f"{s} {n}" for s in ("left", "right") for n in ("wing", "inner elevon", "middle elevon", "outer elevon", "intake", "nozzle", "nav light", "main leg", "main strut", "main bogie", "main wheel", "rear main wheel", "nose door", "main door")]
+EXPECTED = ["nose", "visor", "visor frame", "nose section", "fuselage", "tail cone", "canopy", "canopy frame", "fin", "lower rudder", "upper rudder", "tail light", "nose leg", "nose fork", "nose wheel", "tail leg", "afterburner"] + [
+    f"{s} {n}" for s in ("left", "right") for n in ("wing", "inner elevon", "middle elevon", "outer elevon", "intake", "nozzle", "nav light", "main leg", "main brace", "main strut", "main bogie", "main wheel", "rear main wheel", "nose door", "main door", "tail door")]
 
 
 def game_mat(m):
@@ -1296,7 +1582,8 @@ def render_previews(outdir):
     target = V((0, 2, 0.5))
     views = (("three_quarter", V((48, 62, 24)), 50, target), ("side", V((98, 2.0, 1.0)), 50, target), ("top", V((0.01, 2.2, 150)), 50, target), ("front", V((0.01, 84, 2.0)), 85, V((0, 0, 0))), ("rear_low", V((-34, -52, -6)), 50, target),
              ("rear", V((14, -50, 8)), 60, V((0, -16, 0.5))), ("nozzles", V((10, -29, -0.5)), 70, V((4.5, -19, -1.6))), ("cockpit", V((7.5, 36, 4.5)), 70, V((0, 25, 0.2))), ("under", V((26, 30, -14)), 50, V((0, 0, -1.0))),
-             ("gear", V((16, 14, -3.2)), 50, V((1.5, 0, -2.6))))
+             ("gear", V((16, 14, -3.2)), 50, V((1.5, 0, -2.6))), ("head_on", V((0.01, 95, -3.0)), 110, V((0, 0, -1.6))), ("intakes", V((3.0, 6.5, -4.4)), 50, V((5.2, -7.5, -2.0))), ("buckets", V((9.5, -27, -1.0)), 85, V((5.3, -18, -1.9))),
+             ("tail", V((7, -33, -2.5)), 50, V((0, -20, 0.2))), ("nose_close", V((7, 32, 2.0)), 50, V((0, 24.5, 0.0))))
 
     def shoot(name, eye, lens, look):
         cam.location = eye
@@ -1322,13 +1609,13 @@ def render_previews(outdir):
 
 
 # The paint is projected straight down, straight up and from each side: these
-# are the rectangles (m) those pictures cover (2:3, as the other painted
-# aircraft's, so the pictures are 1024 x 1536). plane.wgsl must be given the same numbers.
-GUIDE_SPAN = 44.0   # across the top and bottom views; up the side views
+# are the rectangles (m) those pictures cover: just the wing's span and the
+# aircraft's length, so that a pixel is as small as it can be (19 mm). `Paint` in mod.rs must be given the same numbers.
+GUIDE_SPAN = 26.4   # across the top and bottom views; up the side views
 GUIDE_LEN = 66.0    # fore and aft in all of them
 GUIDE_Y = 2.17      # station at the middle of the pictures
 GUIDE_Z = 1.0       # height at the middle of the side views
-GUIDE_PX = 1536     # pixels fore and aft
+GUIDE_PX = 3440     # pixels fore and aft
 GUIDE_EYE = 120.0   # how far off the cameras stand
 
 
@@ -1342,7 +1629,7 @@ def render_guides(outdir):
     sc.world = world
     sh = sc.display.shading
     # Gear up: only what the paint goes on.
-    hidden = [o for o in COLL.all_objects if any(k in o.name for k in ("leg", "wheel", "fork", "bogie", "door", "afterburner"))]
+    hidden = [o for o in COLL.all_objects if any(k in o.name for k in ("leg", "wheel", "fork", "bogie", "brace", "strut", "door", "afterburner"))]
     for o in hidden:
         o.hide_render = True
     cam, cam_data = camera()
@@ -1407,6 +1694,8 @@ def geometry_pass(outdir, views):
         mat = np.full((h, w), 255, np.uint8)
         for j in range(h):
             row = eye + up * ((h / 2 - j - 0.5) * step)
+            if abs(look.x) > 0.5 and not -4.5 < row.z < 7.2:
+                continue  # (above and below the aircraft seen from a side: nothing there)
             for i in range(w):
                 hit, n, f, _ = tree.ray_cast(row + right * ((i + 0.5 - w / 2) * step), look)
                 if hit is not None:

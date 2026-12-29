@@ -1,4 +1,4 @@
-//! The damage model's checks (`damage.rs`), on the H145: a rotor strike at
+//! The damage model's checks (`damage.rs`), on the H145 (and the scenarios on the UH-1H): a rotor strike at
 //! full rotor speed breaks blades and throws the pieces; a sustained
 //! overspeed bends the blades before one lets go; a gentle touchdown breaks
 //! nothing; a hard landing spreads the skids without a crash; nothing goes
@@ -25,11 +25,15 @@ fn rc() -> &'static Rotorcraft {
 
 /// Hovering over flat ground with the skids `agl` metres up, then set up as `scenario` (`Plane::apply_damage`).
 fn near_ground(agl: f64, damage: &str) -> Plane {
-    let low = h145::SPEC.gear.iter().map(|l| l.at.y).fold(f64::MAX, f64::min);
-    let mut p = Plane::spawn(&h145::SPEC, 0.6, -2.1, agl - low, 0.0, 0.0);
-    p.fuel = 0.5 * h145::SPEC.fuel_kg;
+    near_ground_in(&h145::SPEC, agl, damage)
+}
+
+fn near_ground_in(spec: &'static crate::aircraft::Spec, agl: f64, damage: &str) -> Plane {
+    let low = spec.gear.iter().map(|l| l.at.y).fold(f64::MAX, f64::min);
+    let mut p = Plane::spawn(spec, 0.6, -2.1, agl - low, 0.0, 0.0);
+    p.fuel = 0.5 * spec.fuel_kg;
     let (_, n, u) = crate::geo::enu(p.pos);
-    p.heli_air_start(rc(), n, u, 0.0);
+    p.heli_air_start(spec.rotor.unwrap(), n, u, 0.0);
     p.apply_damage(damage);
     p
 }
@@ -52,7 +56,7 @@ fn run_with(p: &mut Plane, w: &World, secs: f64, c: &Controls, mut each: impl Fn
         if std::env::var("HELI_TRACE").is_ok() && k % 18 == 0 {
             let up = p.pos.normalize();
             let h = p.heli().unwrap();
-            eprintln!("{:5.2} s alt {:6.2} vs {:+5.2} gnd {} skid {:.2} nr {:.3} up {:.2} w {:.2} blades {:?} unb {:.0} vibe {:.2}", k as f64 / 180.0, p.pos.length() - crate::geo::R, p.vel.dot(up), p.on_ground, h.skid_load, h.nr(rc()), (p.rot.inverse() * up).y, p.omega.length(), blades_left(p), h.harm.unbalance, p.dmg.vibe);
+            eprintln!("{:5.2} s alt {:6.2} vs {:+5.2} gnd {} skid {:.2} nr {:.3} up {:.2} w {:.2} blades {:?} unb {:.0} vibe {:.2}", k as f64 / 180.0, p.pos.length() - crate::geo::R, p.vel.dot(up), p.on_ground, h.skid_load, h.nr(p.spec.rotor.unwrap()), (p.rot.inverse() * up).y, p.omega.length(), blades_left(p), h.harm.unbalance, p.dmg.vibe);
         }
         each(p, k as f64 / 180.0);
     }
@@ -60,7 +64,7 @@ fn run_with(p: &mut Plane, w: &World, secs: f64, c: &Controls, mut each: impl Fn
 }
 
 fn blades_left(p: &Plane) -> Vec<f32> {
-    p.dmg.blades[..rc().main.blades].to_vec()
+    p.dmg.blades[..p.spec.rotor.unwrap().main.blades].to_vec()
 }
 
 #[test]
@@ -424,4 +428,88 @@ fn a_stiff_tube_rests_on_the_highest_ground_under_it() {
     let tilt = support(&pts, [-0.9, 0.9]);
     assert!(tilt[0] > tilt[1] && (tilt[0] - 0.065).abs() < 1e-9 && (tilt[1] + 0.025).abs() < 1e-9, "{tilt:?}");
     assert_eq!(support(&[], [-0.9, 0.9]), [0.0; 2]);
+}
+
+/// The same scenarios on the Huey: two blades, aluminium skin, an open tail rotor.
+#[test]
+fn the_huey_breaks_where_it_is_struck() {
+    let w = flat_world();
+    for (scenario, agl) in [("rotor-strike", 2.0), ("tail-strike", 1.5), ("rollover", 0.02), ("collapse", 0.3), ("hard-landing", 0.3), ("skid-tear", 0.3)] {
+        let mut p = near_ground_in(&crate::aircraft::uh1::SPEC, agl, &format!("crash={scenario}"));
+        let (mut shed, mut notes) = (0, Vec::new());
+        let end = run(&mut p, &w, 30.0, |p, _| {
+            shed += p.shed.drain(..).count();
+            notes.extend(p.notes.drain(..));
+        });
+        eprintln!("uh1 {scenario}: ended {} ({}), blades {:?}, {shed} pieces, mast {}, tail rotor {}, tail {}, skids {:?}, notes {notes:?}", end.is_some(), p.cause, blades_left(&p), p.dmg.mast, p.dmg.tail_rotor, p.dmg.tail.is_some(), p.dmg.skid);
+        match scenario {
+            "rotor-strike" | "rollover" => {
+                assert!(end.is_some(), "{scenario}: the wreck should come to an end");
+                assert!(shed >= 2 && blades_left(&p).iter().any(|b| *b < 0.9), "{scenario}: the rotor breaks");
+            }
+            "tail-strike" => assert!(p.dmg.tail_rotor < 1.0 || p.dmg.tail.is_some()),
+            "collapse" => assert!(p.dmg.skid.iter().any(|s| *s >= crate::damage::SKID_COLLAPSED)),
+            "hard-landing" => {
+                assert!(end.is_none(), "a hard landing is not a crash: {}", p.cause);
+                assert!(p.dmg.skid.iter().any(|s| *s > 0.0) && blades_left(&p).iter().all(|b| *b == 1.0));
+            }
+            _ => assert!(shed > 0 || p.dmg.skid.iter().any(|s| *s > 0.0)),
+        }
+    }
+}
+
+/// A block standing in for a building, `d0`..`d1` m north of the test
+/// spawn and `half` m either side of it, `top` m tall.
+fn block(w: &mut World, d0: f64, d1: f64, half: f64, top: f64) {
+    let (lat, lon, r) = (0.6f64, -2.1f64, crate::geo::R);
+    let dl = half / (r * lat.cos());
+    w.test_blocks.push(([lat + d0 / r, lon - dl], [lat + d1 / r, lon + dl], 0.0, top));
+}
+
+/// Flown level into the side of a building, slow or fast, it crashes into
+/// it, there at the wall, rather than coming out the other side.
+#[test]
+fn flown_into_a_building_it_crashes_into_it() {
+    for spec in [&h145::SPEC, &crate::aircraft::uh1::SPEC] {
+        let mut w = flat_world();
+        block(&mut w, 60.0, 100.0, 30.0, 120.0);
+        for speed in [15.0, 30.0, 60.0] {
+            let mut p = Plane::spawn(spec, 0.6, -2.1, 40.0, 0.0, speed);
+            p.fuel = 0.5 * spec.fuel_kg;
+            let (_, n, u) = crate::geo::enu(p.pos);
+            p.heli_air_start(spec.rotor.unwrap(), n, u, speed);
+            let start = p.pos;
+            let end = run(&mut p, &w, 12.0, |_, _| {});
+            let at = (p.pos - start).dot(n);
+            let imp = end.unwrap_or_else(|| panic!("{} at {speed} m/s: no crash, {at:.1} m on", spec.name));
+            let into = (imp.pos - start).dot(n);
+            eprintln!("{} at {speed} m/s: {} at {into:.1} m, building {:?}", spec.name, p.cause, imp.building.is_some());
+            assert!(imp.building.is_some(), "{} at {speed} m/s: {}", spec.name, p.cause);
+            assert!(into < 62.0, "{} at {speed} m/s: {into:.1} m in", spec.name);
+        }
+    }
+}
+
+/// A roof is stood on as the ground is: set down on one gently, it stays.
+#[test]
+fn it_lands_on_a_roof() {
+    let mut w = flat_world();
+    block(&mut w, -25.0, 25.0, 25.0, 30.0);
+    let mut p = near_ground(30.6, "");
+    let up = p.pos.normalize();
+    p.vel = -up * 0.8;
+    let lever = p.throttle;
+    let (mut down, mut lv, mut end) = (false, lever, None);
+    for _ in 0..100 {
+        down |= p.on_ground;
+        let vs = p.vel.dot(p.pos.normalize());
+        lv = if down { 0.4 * lever } else { (lv - 0.02 * (vs + 0.6)).clamp(0.5 * lever, 1.2 * lever) };
+        let c = Controls { throttle_set: Some(lv), ..Default::default() };
+        end = end.or(run_with(&mut p, &w, 0.1, &c, |_, _| {}));
+    }
+    let agl = p.pos.length() - crate::geo::R;
+    eprintln!("on the roof at {agl:.2} m");
+    assert!(end.is_none(), "{}", p.cause);
+    assert!(p.on_ground && agl > 30.0 && agl < 32.5, "{agl:.2}");
+    assert!(blades_left(&p).iter().all(|b| *b == 1.0) && p.dmg.hull == 0.0 && !p.dmg.tail.is_some());
 }

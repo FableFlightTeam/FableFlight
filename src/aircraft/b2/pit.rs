@@ -6,7 +6,7 @@
 //! Grumman releases) and the public descriptions (USAF fact sheet; Air & Space
 //! Forces Magazine, "The Spirit of the B-2"; Northrop Grumman):
 //!
-//! - two flat front windscreens either side of a centre post and a side
+//! - two wide front windscreens either side of a centre post and a side
 //!   window beyond each (b2.py `WINDOWS`), the dark lined hump close overhead;
 //! - a glare shield over a panel running the cockpit's width: each crew
 //!   station two displays over two (the photographs show two rows), the
@@ -68,7 +68,7 @@ pub mod screens {
 
 const FLOOR: f32 = 0.55;
 /// The lining's front edge (under the glare shield), the bulkhead behind the rest area, the side walls.
-const Z_FRONT: f32 = -6.95;
+const Z_FRONT: f32 = -7.04;
 const Z_REAR: f32 = -2.80;
 const X_WALL: f32 = 1.62;
 /// The pedal well's front wall.
@@ -86,7 +86,10 @@ fn srp(s: f32) -> Vec3 {
     Vec3::new(s * 0.55, 0.66, -4.82)
 }
 /// The windows, right side: (span station, station aft of the nose) corners, b2.py `WINDOWS`.
-const WINDOWS: [[[f32; 2]; 4]; 2] = [[[0.06, 3.15], [0.98, 3.42], [0.90, 4.30], [0.06, 4.15]], [[1.10, 3.55], [1.45, 4.55], [1.20, 4.88], [1.00, 4.35]]];
+const WINDOWS: [&[[f32; 2]]; 2] = [
+    &[[0.07, 3.02], [0.62, 3.08], [1.00, 3.32], [1.12, 3.62], [0.94, 4.33], [0.07, 4.26]],
+    &[[1.25, 3.78], [1.46, 4.30], [1.53, 4.84], [1.38, 5.04], [1.14, 4.94], [0.99, 4.50]],
+];
 
 /// The inside of the lining under the hump: the skin less its frames.
 fn lin(x: f32, z: f32) -> f32 {
@@ -96,14 +99,14 @@ fn skin(x: f32, z: f32) -> f32 {
     zu(x.abs(), z + NOSE)
 }
 /// A window's corners moved out from its middle by `d`, as (x, z), on side s.
-fn window(k: usize, s: f32, d: f32) -> [Vec2; 4] {
+fn window(k: usize, s: f32, d: f32) -> Vec<Vec2> {
     let w = WINDOWS[k];
-    let c = w.iter().fold(Vec2::ZERO, |a, p| a + Vec2::new(p[0], p[1])) / 4.0;
-    w.map(|p| {
+    let c = w.iter().fold(Vec2::ZERO, |a, p| a + Vec2::new(p[0], p[1])) / w.len() as f32;
+    w.iter().map(|p| {
         let q = Vec2::new(p[0], p[1]);
         let q = q + (q - c).normalize() * d;
         Vec2::new(s * q.x, q.y - NOSE)
-    })
+    }).collect()
 }
 fn inside(poly: &[Vec2], p: Vec2) -> bool {
     let mut c = false;
@@ -199,11 +202,11 @@ fn lining(m: &mut Mesh) {
     for s in [-1.0f32, 1.0] {
         for k in 0..2 {
             let (inner, outer) = (window(k, s, 0.0), window(k, s, 0.05));
-            let ring = |w: &[Vec2; 4], n: usize| -> Vec<Vec2> {
-                (0..4).flat_map(|e| (0..n).map(move |t| w[e].lerp(w[(e + 1) % 4], t as f32 / n as f32))).collect()
+            let ring = |w: &[Vec2], n: usize| -> Vec<Vec2> {
+                (0..w.len()).flat_map(|e| (0..n).map(move |t| w[e].lerp(w[(e + 1) % w.len()], t as f32 / n as f32))).collect()
             };
             let (ri, ro) = (ring(&inner, 12), ring(&outer, 12));
-            let c = inner.iter().fold(Vec2::ZERO, |a, p| a + *p) / 4.0;
+            let c = inner.iter().fold(Vec2::ZERO, |a, p| a + *p) / inner.len() as f32;
             let cy = lin(c.x, c.y) - 0.3;
             let below = Vec3::new(c.x, cy, c.y);
             for t in 0..ri.len() {
@@ -296,7 +299,8 @@ fn glare_y(x: f32, z: f32) -> f32 {
 
 fn glare_shield(m: &mut Mesh) {
     let half = 1.30;
-    m.patch(&GLARE.pat(pat::PIT), 40, 16, true, |u, v| {
+    // (Fine enough that its edge against the windscreens is a clean curve.)
+    m.patch(&GLARE.pat(pat::PIT), 88, 44, true, |u, v| {
         let x = (u * 2.0 - 1.0) * half;
         let z = GS_Z + (Z_FRONT - 0.02 - GS_Z) * v;
         (Vec3::new(x, glare_y(x, z), z), [x, z], 0.0)

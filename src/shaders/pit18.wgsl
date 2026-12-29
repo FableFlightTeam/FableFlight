@@ -1015,3 +1015,222 @@ fn hud22(in: VOut, px: f32) -> vec4f {
   let coat = vec3f(0.04, 0.05, 0.03) * l.amb;
   return vec4f(G18 * ink * k + coat, 0.06);
 }
+
+// ---------------------------------------------------------------- the Hornet's skin and nozzles (fa18.py, fa18_paint.py)
+
+// Thin skins riveted to frames and stringers never lie dead flat: a very
+// shallow unevenness, seen only in how the light slides over them.
+fn waves18(L: vec3f, px: f32) -> f32 {
+  let w = nz(L * vec3f(0.42, 0.42, 0.26)).r;
+  return (w - 0.5) * 0.0022 * (1.0 - smoothstep(0.02, 0.08, px));
+}
+
+// How flat its paint is. The tactical greys are matt, but handling, cleaning
+// and fluids polish them unevenly, drawn out along the airflow; the radome's
+// rain-erosion coating is smoother, the walkways on the leading-edge
+// extensions are grit.
+fn rough18(L: vec3f, Nl: vec3f, paint: vec3f, n: f32, px: f32) -> f32 {
+  let flow = nz(vec3f(L.x * 3.1, L.y * 3.1, L.z * 0.34)).g;
+  let grain = nz(L * 6.3).r;
+  var r = 0.49 + 0.10 * (n - 0.5) + 0.16 * (flow - 0.5) + 0.10 * (grain - 0.5);
+  // oil and hydraulic stains (browner than the greys) shine a little
+  r -= 0.14 * smoothstep(0.0, 0.05, paint.r - paint.b + 0.02);
+  // fresh touch-up, paler, is dead flat
+  r += 0.10 * smoothstep(0.29, 0.36, paint.g);
+  r = mix(r, 0.40 + 0.08 * flow, smoothstep(-7.19, -7.21, L.z));
+  let ax = abs(L.x);
+  let walk = step(0.60, ax) * step(-3.55, L.z) * step(L.z, -0.95) * step(0.6, Nl.y) * step(ax, 1.42 + 0.17 * L.z + 0.25);
+  r = mix(r, 0.86, walk);
+  return clamp(r, 0.30, 0.92);
+}
+
+// The nozzles' flaps outside: rgb their colour, a their roughness. q: from the
+// engine's centreline; s: 0 at the hinge ring .. 1 at the lip. Bare high
+// temperature alloy, each flap heated a little differently: straw by the
+// hinges, then violet-grey, sooted in the seams and at the lip.
+fn nozzle18(L: vec3f, q: vec2f, s: f32, grain: f32) -> vec4f {
+  let a = atan2(q.y, q.x) / 0.5235988;
+  let k = round(a);
+  let d = abs(a - k);
+  let h = hash2(vec2f(k + 13.0 * step(0.0, L.x), 5.0));
+  let h2 = hash2(vec2f(k * 1.7 + 3.0, 11.0 + step(0.0, L.x)));
+  var c = mix(vec3f(0.185, 0.182, 0.180), vec3f(0.130, 0.128, 0.130), smoothstep(0.10, 0.75, s));
+  let straw = smoothstep(0.10, 0.26, s) * smoothstep(0.52, 0.30, s) * (0.35 + 0.65 * h2);
+  c = mix(c, vec3f(0.185, 0.145, 0.100), straw * 0.45);
+  let blue = smoothstep(0.42, 0.62, s) * smoothstep(0.92, 0.72, s) * (0.3 + 0.7 * h);
+  c = mix(c, vec3f(0.095, 0.100, 0.130), blue * 0.50);
+  c *= 0.80 + 0.36 * h;
+  // rubbed and sooted fore and aft
+  let st = nz(vec3f(a * 1.9, 0.37 + k * 0.11, L.z * 0.55)).r;
+  let st2 = nz(vec3f(a * 7.0, 0.71, L.z * 0.9)).g;
+  c *= 0.72 + 0.40 * st + 0.16 * st2;
+  let edge = smoothstep(0.30, 0.405, d);
+  let seal = smoothstep(0.400, 0.412, d);
+  c *= 1.0 - 0.35 * edge;
+  c = mix(c, vec3f(0.040, 0.038, 0.037), seal * 0.75);
+  c = mix(c, vec3f(0.028, 0.026, 0.025), smoothstep(0.86, 1.0, s) * 0.85);
+  return vec4f(c, clamp(0.34 + 0.14 * st + 0.12 * grain + 0.20 * seal + 0.20 * smoothstep(0.8, 1.0, s), 0.25, 0.85));
+}
+
+// Inside the Hornet's nozzles: the divergent flaps' pale, sooted ceramic with
+// a dark gap at each seal, blackening toward the throat (`deep` 0 at the lip).
+fn inside18(q: vec2f, z: f32, deep: f32, grain: f32) -> vec3f {
+  let a = atan2(q.y, q.x) / 0.5235988;
+  let d = abs(a - round(a));
+  let st = nz(vec3f(a * 2.3, 0.53, z * 0.7)).r;
+  var c = mix(vec3f(0.075, 0.070, 0.064), vec3f(0.012, 0.011, 0.011), smoothstep(0.04, 0.42, deep));
+  c *= (0.45 + 0.85 * st) * (0.8 + 0.3 * grain);
+  return c * (1.0 - 0.75 * smoothstep(0.385, 0.415, d));
+}
+
+// ---------------------------------------------------------------- the Phantom's skin, bare metal and nozzles (f4.py, f4_paint.py)
+
+// Its painted skins between their frames, as waves18.
+fn waves4(L: vec3f, px: f32) -> f32 {
+  let w = nz(L * vec3f(0.44, 0.44, 0.29) + 0.37).r;
+  return (w - 0.5) * 0.0021 * (1.0 - smoothstep(0.02, 0.08, px));
+}
+
+// How far the skin is bare titanium and steel: the end of the body round the jet
+// pipes, the boom under a climbing line, the inner stabilators (f4_paint.py, metal_at).
+fn metal4(L: vec3f) -> f32 {
+  let ax = abs(L.x);
+  let edge = 0.16 + 0.62 * smoothstep(4.9, 7.0, L.z);
+  let boom = smoothstep(4.685, 4.70, L.z) * (1.0 - smoothstep(-0.012, 0.012, L.y - edge));
+  return boom * (1.0 - smoothstep(1.250, 1.262, ax)) * max(1.0 - smoothstep(8.78, 8.80, L.z), step(0.42, ax));
+}
+
+// How flat its paint is: a satin camouflage, chalked flatter on top and polished
+// unevenly along the airflow; the radome's coating is smoother, the metal smoother still.
+fn rough4(L: vec3f, Nl: vec3f, n: f32, m: f32) -> f32 {
+  let flow = nz(vec3f(L.x * 2.9, L.y * 2.9, L.z * 0.31)).g;
+  var r = 0.45 + 0.10 * (n - 0.5) + 0.15 * (flow - 0.5) + 0.05 * max(Nl.y, 0.0);
+  r = mix(r, 0.34 + 0.08 * flow, smoothstep(-8.09, -8.11, L.z));
+  r = mix(r, 0.36 + 0.22 * (flow - 0.5) + 0.10 * (n - 0.5), m);
+  return clamp(r, 0.26, 0.80);
+}
+
+// The nozzles' twenty-four flaps outside: rgb their colour, a their roughness.
+// q: from the engine's centreline; s: 0 at the hinge ring .. 1 at the lip. Bare
+// steel gone silver-blue and brown with heat, each flap its own shade, dark
+// slots between them.
+fn nozzle4(L: vec3f, q: vec2f, s: f32, grain: f32) -> vec4f {
+  let a = atan2(q.y, q.x) / 0.2617994;
+  let k = round(a);
+  let d = abs(a - k);
+  let h = hash2(vec2f(k + 29.0 * step(0.0, L.x), 7.0));
+  let h2 = hash2(vec2f(k * 1.7 + 3.0, 17.0 + step(0.0, L.x)));
+  var c = mix(vec3f(0.300, 0.290, 0.275), vec3f(0.205, 0.210, 0.225), smoothstep(0.15, 0.65, s));
+  c = mix(c, vec3f(0.235, 0.180, 0.125), 0.40 * h2 * smoothstep(0.08, 0.28, s) * smoothstep(0.62, 0.36, s));
+  c *= 0.76 + 0.42 * h;
+  let st = nz(vec3f(a * 1.7, 0.41 + k * 0.13, L.z * 0.6)).r;
+  c *= 0.70 + 0.55 * st;
+  let slot = smoothstep(0.390, 0.412, d);
+  c = mix(c, vec3f(0.030, 0.029, 0.028), slot * 0.8);
+  c *= 1.0 - 0.45 * smoothstep(0.86, 1.0, s);
+  return vec4f(c, clamp(0.34 + 0.16 * st + 0.10 * grain + 0.25 * slot, 0.25, 0.85));
+}
+
+// Inside them: grey, sooted flaps with a dark gap at each seal, black toward the
+// burner (`deep` 0 at the lip).
+fn inside4(q: vec2f, z: f32, deep: f32, grain: f32) -> vec3f {
+  let a = atan2(q.y, q.x) / 0.2617994;
+  let d = abs(a - round(a));
+  let st = nz(vec3f(a * 1.9, 0.53, z * 0.7)).r;
+  let c = mix(vec3f(0.125, 0.115, 0.105), vec3f(0.013, 0.012, 0.011), smoothstep(0.10, 0.85, deep));
+  return c * (0.50 + 0.80 * st) * (0.8 + 0.3 * grain) * (1.0 - 0.75 * smoothstep(0.385, 0.415, d));
+}
+
+// ---------------------------------------------------------------- the Raptor's coats and nozzles (f22.py, f22_paint.py)
+
+// Its filled and sanded skins are flatter than riveted ones, but a metallic
+// coat shows the least unevenness: broad, shallow swells.
+fn waves22(L: vec3f, px: f32) -> f32 {
+  let w = nz(L * vec3f(0.50, 0.50, 0.30) + 0.19).r;
+  return (w - 0.5) * 0.0017 * (1.0 - smoothstep(0.03, 0.10, px));
+}
+
+// The tail code is on the fins' outer faces only. The pictures from the side
+// show both faces, so on the inner ones the letters (told by their colour,
+// cool on the warm patch) take the colour of the dark patch they stand on
+// (f22_paint.py `lines_side`: where they are).
+fn inner22(c: vec3f, L: vec3f, Nl: vec3f) -> vec3f {
+  if (L.x * Nl.x >= 0.0 || abs(L.x) < 1.2) { return c; }
+  let code = vec2f(0.44, 0.33) - abs(vec2f(L.z, L.y) - vec2f(4.35, 1.42));
+  let serial = vec2f(0.64, 0.13) - abs(vec2f(L.z, L.y) - vec2f(4.33, 0.92));
+  let m = max(smoothstep(0.0, 0.03, min(code.x, code.y)), smoothstep(0.0, 0.03, min(serial.x, serial.y)));
+  let patch22 = vec3f(0.122, 0.113, 0.106);
+  let plain = mix(c, patch22, m * smoothstep(-0.0165, -0.011, c.b - c.r));
+  // (and the patch's own mottling fades out round them, so that they leave no trace)
+  let calm = smoothstep(-0.10, 0.12, min(0.55 - abs(L.z - 4.35), 0.46 - abs(L.y - 1.24)));
+  return mix(plain, patch22, 0.75 * calm * (1.0 - smoothstep(0.125, 0.16, plain.g)));
+}
+
+// The topcoat is a grey paint loaded with metal flake: about half of what it
+// sends back is the paint's own even grey, the rest is the light it faces, so
+// that the same panel is bright silver from one side and dull grey from
+// another. (What it mirrors loses most of its colour: `env22`.) No official figure for it is public: the
+// strengths here are by eye, from photographs. The painted picture tells the
+// coats apart: warm greys are the two silvers, cool ones the flat edge
+// treatments, the radome and the markings, black the vents and seams.
+fn finish22(f0: Finish320, id: u32, pt: u32, L: vec3f, part: u32, paint: vec4f, px: f32) -> Finish320 {
+  var f = f0;
+  let flow = nz(vec3f(L.x * 2.7, L.y * 2.7, L.z * 0.31)).g;
+  let mott = nz(L * 0.83).r;
+  if (id == 15u && pt == P_HORNET && paint.a > 0.5) {
+    var c = paint.rgb;
+    let y = luma(c);
+    let silver = smoothstep(-0.11, -0.01, (c.r - c.b) / max(y, 0.01)) * smoothstep(0.05, 0.085, y);
+    let dark = 1.0 - smoothstep(0.13, 0.25, y);
+    f.metal = silver * mix(0.50, 0.42, dark);
+    f.rough = mix(0.54, mix(0.45, 0.50, dark), silver) + 0.12 * (flow - 0.5) + 0.10 * (mott - 0.5);
+    // (The warmth is mostly there to tell the coats apart: hardly a trace of it is the metal's own.)
+    let own = mix(c * vec3f(0.95, 1.0, 1.05), y * vec3f(0.88, 1.0, 1.11), 0.94 * silver);
+    f.c = own * mix(1.12, mix(0.86, 1.05, dark), silver) * (0.93 + 0.14 * mott);
+    return f;
+  }
+  if (id == 11u) {
+    let ax = abs(L.x) - F22_NOZZLE.x;
+    let st = nz(vec3f(L.x * 5.0, 0.3, L.z * 0.45)).r;
+    let grain = nz(L * 11.0).g;
+    if (part == 0u) {
+      // The flaps outside: bare metal near the silver of the skin, browned toward the edge.
+      let s = sat((L.z - 5.95) / 1.4);
+      f.c = mix(vec3f(0.36, 0.358, 0.352), vec3f(0.27, 0.245, 0.218), smoothstep(0.35, 1.0, s)) * (0.74 + 0.42 * st) * (0.92 + 0.16 * grain);
+      f.metal = 0.85;
+      f.rough = 0.36 + 0.14 * st;
+    } else if (part == 1u) {
+      // Inside: perforated liners, baked brown and grey, streaked by the jet, black toward the turbine.
+      var c = mix(vec3f(0.215, 0.180, 0.148), vec3f(0.160, 0.154, 0.148), smoothstep(0.35, 0.65, nz(vec3f(L.x * 2.0, L.y * 2.0, L.z * 1.1)).b));
+      c *= 0.55 + 0.75 * st;
+      let rust = smoothstep(0.62, 0.72, nz(vec3f(L.x * 9.0, 0.8, L.z * 0.35)).g);
+      c = mix(c, vec3f(0.185, 0.095, 0.045), rust * 0.45);
+      let g = (vec2f(L.x + 0.5 * L.y, L.z) / 0.016);
+      let q = fract(vec2f(g.x + 0.5 * floor(g.y), g.y)) - 0.5;
+      c *= 1.0 - 0.6 * (1.0 - smoothstep(0.13, 0.22, length(q))) * (1.0 - smoothstep(0.003, 0.008, px));
+      c = mix(vec3f(0.012, 0.011, 0.011), c, smoothstep(5.35, 6.35, L.z));
+      f.c = c;
+      f.metal = 0.25;
+      f.rough = 0.62;
+    }
+    return f;
+  }
+  // The gear's white enamel, dulled and grubby low down.
+  if (id == 0u && pt == 0u) {
+    f.rough = 0.34 + 0.14 * flow;
+    f.c *= 0.80 + 0.22 * mott - 0.18 * smoothstep(0.55, 0.8, nz(L * 7.0).g);
+  }
+  return f;
+}
+
+// What the flake mirrors, scattered by the grains and seen through the grey
+// they lie in: nearly without colour, whatever the land and the haze are.
+fn env22(env: vec3f, metal: f32) -> vec3f {
+  return mix(env, luma(env) * vec3f(0.97, 1.0, 1.045), 0.88 * sat(metal * 2.4));
+}
+
+// Light the land and the sea send up onto the skins that face them (the even
+// share the shared ambient term gives is small there): its belly shows its panels.
+fn under22(amb: vec3f, sun: vec3f, up: f32) -> vec3f {
+  return (luma(amb) * vec3f(0.95, 1.0, 1.07) * 0.32 + sun * 0.022) * smoothstep(0.25, -0.75, up);
+}

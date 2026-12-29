@@ -18,6 +18,18 @@
 //!   toward the heading, 20° at most), IAS (pitch for the speed), ALT and VS
 //!   through the collective (the fourth axis).
 //!
+//! A helicopter without an autopilot (the UH-1H) uses the same parts in two
+//! other ways:
+//!
+//! - its stabiliser bar (`Afcs::bar`): a gyroscopic bar over the rotor
+//!   mixed into the cyclic's linkage, which resists pitch and roll rates and
+//!   forgets a steady one over some three seconds. It is always at work.
+//! - the "steady hand": the weak attitude and heading hold that stands in for
+//!   the small corrections a pilot makes without thinking, which a game's
+//!   keys and sticks cannot. It is an aid, not a system of the real
+//!   aircraft, and the SAS key turns it off. The game's autopilot flies it
+//!   through the same upper modes, as it flies every type.
+//!
 //! Not modelled (documented for later segments): the hover and
 //! ground-speed modes (GTC, GTC.H, hover hold), NAV and approach coupling
 //! (NAV/APR fly the heading bug for now), go-around, CRHT (radio height),
@@ -71,12 +83,15 @@ pub struct AfcsState {
     /// how fast it moves the collective (lever per second) and the trim (stick units per second)
     pub coll_rate: f64,
     pub trim_rate: DVec3,
+    /// what a stabiliser bar adds (stick units), and the steady rates it has forgotten
+    pub bar: DVec3,
+    bar_lag: [f64; 2],
     i_ias: f64,
 }
 
 impl Default for AfcsState {
     fn default() -> Self {
-        AfcsState { sas: true, att: None, hdg: None, upper: Upper::default(), series: DVec3::ZERO, coll_rate: 0.0, trim_rate: DVec3::ZERO, i_ias: 0.0 }
+        AfcsState { sas: true, att: None, hdg: None, upper: Upper::default(), series: DVec3::ZERO, coll_rate: 0.0, trim_rate: DVec3::ZERO, bar: DVec3::ZERO, bar_lag: [0.0; 2], i_ias: 0.0 }
     }
 }
 
@@ -98,6 +113,16 @@ impl AfcsState {
     pub fn step(&mut self, g: &Afcs, s: &Sense, dev: DVec3, ftr: bool, beep: [f64; 2], dt: f64) {
         self.trim_rate = DVec3::ZERO;
         self.coll_rate = 0.0;
+        // The stabiliser bar: mechanical, so there whatever is switched off. It
+        // resists a rate at once and follows it round over its lag.
+        if let Some([kp, kr, lag]) = g.bar {
+            let w = [s.rates.x, -s.rates.z];
+            for k in 0..2 {
+                self.bar_lag[k] += (w[k] - self.bar_lag[k]) * (dt / lag).min(1.0);
+            }
+            let on = if s.on_ground { 0.0 } else { 1.0 };
+            self.bar = DVec3::new(-kp * (w[0] - self.bar_lag[0]), 0.0, -kr * (w[1] - self.bar_lag[1])).clamp(DVec3::splat(-0.3), DVec3::splat(0.3)) * on;
+        }
         if !self.sas || g.axes == 0 || s.on_ground {
             self.series *= (1.0 - 4.0 * dt).max(0.0);
             self.sync();
@@ -165,7 +190,7 @@ impl AfcsState {
         // the trim actuators wash the series actuators out
         // (not while the pilot holds a control off its trim: the trim stays put under the hand)
         let free = |d: f64| (!hands(d)) as u8 as f64;
-        self.trim_rate = DVec3::new(self.series.x * free(dev.x), self.series.y * free(dev.y), self.series.z * free(dev.z)) * 1.5;
+        self.trim_rate = DVec3::new(self.series.x * free(dev.x), self.series.y * free(dev.y), self.series.z * free(dev.z)) * g.wash;
         // ---- the collective: altitude and vertical speed
         if g.axes >= 4 {
             let vs_want = match (self.upper.alt, self.upper.vs) {

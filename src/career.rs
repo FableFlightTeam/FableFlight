@@ -254,6 +254,8 @@ pub fn price_of(spec: &aircraft::Spec) -> Option<f64> {
         "bonanza" => 380_000.0,
         // (a 1999 Archer III on the used market: a round figure, not a quotation)
         "pa28" => 140_000.0,
+        // (a surplus airframe put back in the air: a round figure, not a quotation)
+        "uh1" => 1_500_000.0,
         _ => match class_of(spec) {
             Class::Light => 120_000.0,
             Class::BizJet => 9_000_000.0,

@@ -1019,6 +1019,7 @@ fn icao_type(key: &str) -> &'static str {
         "a380" => "A388",
         // (the H145 keeps the EC145's designator, ICAO Doc 8643)
         "h145" => "EC45",
+        "uh1" => "UH1",
         "concorde" => "CONC",
         "fa18" => "F18S",
         "f22" => "F22",

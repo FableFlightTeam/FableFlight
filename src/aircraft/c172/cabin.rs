@@ -1337,7 +1337,9 @@ pub const MOUSE_ACTIONS: &[&str] = &["prop_up", "prop_down", "cowl_open", "cowl_
     // (a helicopter's engine main switches, each a step up or down: the H145's ENG 1 and ENG 2, OFF, IDLE, FLT)
     "eng1_up", "eng1_down", "eng2_up", "eng2_down",
     // (the H145's overhead: the generators and the fuel prime pumps)
-    "gen_1", "gen_2", "prime_pump_1", "prime_pump_2"];
+    "gen_1", "gen_2", "prime_pump_1", "prime_pump_2",
+    // (the Huey's main fuel switch and main inverter)
+    "main_fuel", "inverter"];
 
 pub fn action_label(id: &str) -> &str {
     crate::i18n::try_tr(&format!("action.{id}")).unwrap_or(id)

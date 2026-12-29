@@ -208,6 +208,8 @@ pub const STRINGS: &[&str] = &[
     "IGN START", "STEERING", "FLOOD LT", "CONSOLE", "PACK",
     "1+F", "1 FD 2", "ALL ENG FAIL", "ALT*", "CONFIG", "DELTA P", "FOB", "FUEL LO LVL", "F-PLN", "G/S", "KG", "LDG LT", "L/G", "N3", "QNH", "SPEED BRK",
     "UNLK", "----", "FD",
+    // (the 747's CDU keys, the lights over its EICAS and the yoke's checklist)
+    "ALTN FLAPS", "GEAR OVRD", "FAIL", "MSG", "OFST", "SET", "CLOSED",
 ];
 
 /// Index of a string in `STRINGS` (panics if it is missing: a typo in the layout).
@@ -260,6 +262,8 @@ pub fn strings_wgsl() -> String {
     }
     // (the H145's display texts, packed in place: deck145.wgsl `t5`)
     out += &crate::aircraft::h145::cockpit::text_wgsl();
+    // (and the Huey's engraved words and dials': deckuh1.wgsl)
+    out += &crate::aircraft::uh1::cockpit::text_wgsl();
     out
 }
 
@@ -565,17 +569,50 @@ fn annunciator(m: &mut Mesh, f: &Face, u: f32, v: f32, hw: f32, hh: f32, s: u32,
     rect(m, &legend_mat(if lit { style::BUTTON_LIT } else { style::BUTTON }, s, col), f.at_h(u, v, 0.0042), f.ax, f.ay, hw, hh);
 }
 
-/// Fill a panel with controls: rows of knobs, switches and buttons with
-/// their legends, made up from `seed` the way Boeing panels look.
+/// The title and legends of the panel populated from `seed`: the systems the
+/// 747-400's panels carry, column by column. (Which control bears which word,
+/// and the order within a column, are approximate; these controls are
+/// decorative.)
+fn panel_words(seed: f32) -> (&'static str, &'static [&'static str]) {
+    match seed.round() as i32 {
+        604 => ("ANTI-ICE", &["NACELLE", "WING", "WINDOW HEAT", "WIPER", "AUTO", "OFF"]),
+        // The left column, from its forward edge aft; beside the battery switch.
+        620 => ("HYD", &["DEMAND", "ENG", "PRESS", "AUTO", "AUX PUMP", "FAULT"]),
+        623 => ("ELEC", &["GEN CONT", "DRIVE DISC", "BUS TIE", "UTILITY", "GALLEY"]),
+        626 => ("ELEC", &["EXT PWR", "APU GEN", "BUS TIE", "GEN CONT"]),
+        629 => ("IRS", &["ALIGN", "NAV", "ATT", "OFF"]),
+        633 => ("ELEC", &["STBY POWER", "APU", "START", "ON"]),
+        // The right column.
+        682 => ("LIGHTS", &["OUTBD", "INBD", "RWY TURNOFF", "TAXI", "BEACON", "NAV", "STROBE", "WING", "LOGO"]),
+        685 => ("BLEED AIR", &["ISLN", "ENG", "APU", "DUCT", "VALVE"]),
+        688 => ("PACKS", &["TRIM AIR", "RECIRC", "AFT CARGO", "NORM", "RESET"]),
+        691 => ("TEMP", &["CABIN", "FWD", "AFT", "AUTO", "MAN"]),
+        694 => ("CABIN ALT", &["OUTFLOW", "AUTO", "MAN", "LANDING", "VALVE"]),
+        // The aft overhead's centre.
+        700 | 703 => ("FLT CTRL", &["WING", "TAIL", "VALVE", "NORM", "SHUTOFF"]),
+        706 => ("GEN", &["ENG", "FUEL", "TEST", "RESET", "NORM"]),
+        709 => ("CARGO FIRE", &["FWD", "AFT", "ARM", "DISCH", "TEST"]),
+        // The aft pedestal's sides.
+        572 | 592 => ("INTERPHONE", &["CALL", "PA", "MIC", "INTERPHONE", "VOL"]),
+        573 => ("LIGHTS", &["DOME", "FLOOD", "PANEL", "STORM", "GLARESHIELD"]),
+        593 => ("CABIN", &["SEAT BELT", "NO SMOKE", "CALL", "CAB", "DOOR"]),
+        574 | 594 => ("TRIM", &["AIL", "RUD", "LEFT", "RIGHT"]),
+        _ => ("LIGHTS", &["MAP", "CHART", "FLOOD", "PANEL", "OXYGEN"]),
+    }
+}
+
+/// Fill a panel with controls: rows of knobs, switches and buttons laid out
+/// from `seed` the way Boeing panels look, with the legends of `panel_words`.
 fn populate(m: &mut Mesh, f: &Face, u0: f32, v0: f32, u1: f32, v1: f32, seed: f32) {
     let w = u1 - u0;
     let h = v1 - v0;
     let rows = ((h / 0.052).floor() as usize).max(1);
     let rh = h / rows as f32;
     let g = f.sub(0.0, 0.0, 0.0043);
-    // A title along the top of some panels.
-    if hash(seed * 1.7) > 0.4 && h > 0.06 {
-        label(m, &g, (u0 + u1) * 0.5, v1 - 0.0075, (w * 0.22).min(0.04), 0.0038, style::TEXT, 0);
+    let (title, words) = panel_words(seed);
+    // A title along the top.
+    if h > 0.06 {
+        label(m, &g, (u0 + u1) * 0.5, v1 - 0.0075, (w * 0.22).min(0.04), 0.0038, style::TEXT, sid(title));
     }
     for r in 0..rows {
         let vy = v1 - (r as f32 + 0.6) * rh - 0.003;
@@ -592,23 +629,24 @@ fn populate(m: &mut Mesh, f: &Face, u0: f32, v0: f32, u1: f32, v1: f32, seed: f3
             let x = start + i as f32 * pitch;
             let s2 = seed + r as f32 * 13.0 + i as f32 * 1.37;
             let pick = hash(s2);
+            let name = sid(words[(r * 2 + i) % words.len()]);
             if pick < 0.12 {
                 continue;
             }
             match kind {
                 0 | 1 => {
                     knob(m, &g, x, vy - 0.004, 0.0062, s2, true);
-                    label(m, &g, x, vy + 0.016, 0.014, 0.0032, style::TEXT, 0);
+                    label(m, &g, x, vy + 0.016, 0.014, 0.0032, style::TEXT, name);
                 }
                 2 => {
                     toggle(m, &g, x, vy - 0.003, pick > 0.55);
-                    label(m, &g, x, vy + 0.013, 0.012, 0.003, style::TEXT, 0);
-                    label(m, &g, x, vy - 0.016, 0.009, 0.0028, style::TEXT, 0);
+                    label(m, &g, x, vy + 0.013, 0.012, 0.003, style::TEXT, name);
+                    label(m, &g, x, vy - 0.016, 0.009, 0.0028, style::TEXT, sid("OFF"));
                 }
                 3 => {
                     let st = if pick > 0.93 { style::BUTTON_AMBER } else if pick > 0.88 { style::BUTTON_ON } else { style::BUTTON };
-                    pbutton(m, &g, x, vy - 0.003, 0.0115, 0.0105, st, 0);
-                    label(m, &g, x, vy + 0.0155, 0.013, 0.003, style::TEXT, 0);
+                    pbutton(m, &g, x, vy - 0.003, 0.0115, 0.0105, st, sid("AUTO"));
+                    label(m, &g, x, vy + 0.0155, 0.013, 0.003, style::TEXT, name);
                 }
                 4 => {
                     if pick > 0.6 {
@@ -616,11 +654,10 @@ fn populate(m: &mut Mesh, f: &Face, u0: f32, v0: f32, u1: f32, v1: f32, seed: f3
                     } else {
                         toggle(m, &g, x, vy - 0.003, pick > 0.35);
                     }
-                    label(m, &g, x, vy + 0.016, 0.013, 0.003, style::TEXT, 0);
+                    label(m, &g, x, vy + 0.016, 0.013, 0.003, style::TEXT, name);
                 }
                 _ => {
-                    annunciator(m, &g, x, vy, 0.012, 0.0065, 0, pick > 0.95);
-                    label(m, &g, x, vy - 0.013, 0.012, 0.0028, style::TEXT, 0);
+                    annunciator(m, &g, x, vy, 0.012, 0.0065, name, pick > 0.95);
                 }
             }
         }
@@ -1460,11 +1497,11 @@ fn main_panel(m: &mut Mesh) -> Face {
         for k in 0..5 {
             let u = sx * (0.27 + k as f32 * 0.085);
             if k % 2 == 0 {
-                pbutton(m, &gq, u, -0.145, 0.012, 0.0105, style::BUTTON, 0);
+                pbutton(m, &gq, u, -0.145, 0.012, 0.0105, style::BUTTON, sid("ALTN"));
             } else {
                 toggle(m, &gq, u, -0.148, k == 1);
             }
-            label(m, &gq, u, -0.126, 0.018, 0.003, style::TEXT, 0);
+            label(m, &gq, u, -0.126, 0.018, 0.003, style::TEXT, sid(["FMC", "EFIS", "EIU", "NAV", "IRS"][k]));
         }
     }
     // Over the EICAS: the EICAS event record button and the brake pressure gauge.
@@ -1472,7 +1509,7 @@ fn main_panel(m: &mut Mesh) -> Face {
     let gq = g.sub(0.0, 0.0, 0.0043);
     for k in 0..4 {
         let u = -0.075 + k as f32 * 0.05;
-        annunciator(m, &gq, u, 0.142, 0.016, 0.009, 0, false);
+        annunciator(m, &gq, u, 0.142, 0.016, 0.009, sid(["GND PROX", "ALTN FLAPS", "ALTN GEAR", "GEAR OVRD"][k]), false);
     }
     // Under the upper EICAS: the EICAS display select buttons (the
     // autobrakes selector is over the gear lever).
@@ -1667,7 +1704,7 @@ fn glareshield(m: &mut Mesh, f: &Face, b: &mut Builder) {
         pbutton(m, &dd, c + 0.075, -0.026, 0.012, 0.009, style::BUTTON, sid("CANC"));
         pbutton(m, &dd, c + 0.045, -0.026, 0.012, 0.009, style::BUTTON, sid("RCL"));
         label(m, &dd, c - 0.04, -0.03, 0.04, 0.004, style::TEXT, sid("EICAS"));
-        label(m, &dd, c, 0.043, 0.05, 0.0035, style::TEXT, 0);
+        label(m, &dd, c, 0.043, 0.05, 0.0035, style::TEXT, sid("DSPL"));
     }
     // Sunlight round the windshield's lower frame: the standby compass on the
     // centre post, the lights under the shroud.
@@ -1713,8 +1750,9 @@ fn cdu(m: &mut Mesh, f: &Face, id: f32, seed: f32) {
         for c in 0..5 {
             let u = -0.030 + c as f32 * 0.017;
             let v = -0.056 - r as f32 * 0.0105;
+            let key = [["A", "B", "C", "D", "E"], ["F", "G", "H", "I", "J"], ["K", "L", "M", "N", "O"], ["P", "Q", "R", "S", "T"], ["U", "V", "W", "X", "Y"], ["Z", "SP", "DEL", "/", "CLR"]][r][c];
             m.rbox(&BTN, g.at_h(u, v, 0.0025), Vec3::new(0.0065, 0.0042, 0.0028), 0.0015, g.rot());
-            rect(m, &legend_mat(style::KEY, 0, Vec3::new(0.025, 0.025, 0.027)), g.at_h(u, v, 0.0054), g.ax, g.ay, 0.006, 0.004);
+            rect(m, &legend_mat(style::KEY, sid(key), Vec3::new(0.025, 0.025, 0.027)), g.at_h(u, v, 0.0054), g.ax, g.ay, 0.006, 0.004);
         }
     }
     for r in 0..4 {
@@ -1722,11 +1760,13 @@ fn cdu(m: &mut Mesh, f: &Face, id: f32, seed: f32) {
             let u = -0.062 + c as f32 * 0.011;
             let v = -0.056 - r as f32 * 0.013;
             m.rbox(&mt(mat::PLASTIC, 0.5, 0.48, 0.42), g.at_h(u, v, 0.0025), Vec3::new(0.0045, 0.0052, 0.0028), 0.002, g.rot());
+            let key = [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"], [".", "0", "+/-"]][r][c];
+            rect(m, &legend_mat(style::ENGRAVED, sid(key), Vec3::new(0.5, 0.48, 0.42)), g.at_h(u, v, 0.0054), g.ax, g.ay, 0.0034, 0.0034);
         }
     }
     // Annunciators down the side (EXEC, MSG, OFST...)
     for k in 0..4 {
-        rect(m, &legend_mat(style::BUTTON, 0, Vec3::new(0.02, 0.02, 0.02)), g.at_h(0.066, -0.06 - k as f32 * 0.012, 0.0005), g.ax, g.ay, 0.004, 0.0035);
+        rect(m, &legend_mat(style::BUTTON, sid(["DSPL", "FAIL", "MSG", "OFST"][k]), Vec3::new(0.02, 0.02, 0.02)), g.at_h(0.066, -0.06 - k as f32 * 0.012, 0.0005), g.ax, g.ay, 0.004, 0.0035);
     }
 }
 
@@ -1917,7 +1957,7 @@ fn pedestal_fixed(m: &mut Mesh, b: &mut Builder) {
                     // Radio tuning panel: two frequency windows, transfer switch, knobs, mode buttons.
                     readout(m, &gg, cu - 0.034, v1 - 0.022, 0.026, 0.0075, screen::RADIO);
                     readout(m, &gg, cu + 0.034, v1 - 0.022, 0.026, 0.0075, screen::RADIO);
-                    pbutton(m, &gg, cu, v1 - 0.022, 0.0065, 0.006, style::BUTTON, 0);
+                    pbutton(m, &gg, cu, v1 - 0.022, 0.0065, 0.006, style::BUTTON, sid("XFR"));
                     knob(m, &gg, cu + 0.052, mid - 0.018, 0.0075, 530.0 + ci as f32, false);
                     for b in 0..5 {
                         pbutton(m, &gg, cu - 0.06 + b as f32 * 0.02, mid - 0.016, 0.0072, 0.0058, style::BUTTON, [sid("VHF L"), sid("VHF C"), sid("VHF R"), sid("HF L"), sid("HF R")][b]);
@@ -1927,7 +1967,7 @@ fn pedestal_fixed(m: &mut Mesh, b: &mut Builder) {
                     // Audio control panel: mic select buttons with their volume knobs.
                     for b in 0..6 {
                         let u = cu - 0.055 + b as f32 * 0.022;
-                        pbutton(m, &gg, u, v1 - 0.02, 0.0075, 0.0065, style::BUTTON, 0);
+                        pbutton(m, &gg, u, v1 - 0.02, 0.0075, 0.0065, style::BUTTON, sid(["VHF L", "VHF C", "VHF R", "FLT", "CAB", "PA"][b]));
                         m.lathe(&CREAM, gg.at(u, mid - 0.005), gg.n(), &[[0.0055, 0.0], [0.0055, 0.008], [0.004, 0.0095], [0.0, 0.0095]], 10, false);
                         m.lathe(&CREAM, gg.at(u, v0 + 0.025), gg.n(), &[[0.0055, 0.0], [0.0055, 0.008], [0.004, 0.0095], [0.0, 0.0095]], 10, false);
                     }
@@ -1941,7 +1981,7 @@ fn pedestal_fixed(m: &mut Mesh, b: &mut Builder) {
                 (1, 2) => {
                     // Weather radar: mode buttons, tilt and gain knobs.
                     for b in 0..5 {
-                        pbutton(m, &gg, cu - 0.05 + b as f32 * 0.02, mid + 0.02, 0.0075, 0.0065, style::BUTTON, 0);
+                        pbutton(m, &gg, cu - 0.05 + b as f32 * 0.02, mid + 0.02, 0.0075, 0.0065, style::BUTTON, sid(["TEST", "WX", "TURB", "MAP", "STAB"][b]));
                     }
                     knob(m, &gg, cu - 0.03, mid - 0.018, 0.0075, 560.0, true);
                     knob(m, &gg, cu + 0.03, mid - 0.018, 0.0075, 561.0, true);
@@ -2238,7 +2278,8 @@ fn control_wheel(y: &mut Mesh, ap: &mut Mesh, hub: Vec3, rot: Quat, outboard: f3
     y.rbox(&mt(mat::ALU, 0.5, 0.5, 0.51), w(0.0, 0.048, 0.040), Vec3::new(0.043, 0.008, 0.005), 0.003, rot);
     y.lathe(&BTN, w(0.034, 0.048, 0.045), rot * Vec3::Z, &[[0.004, 0.0], [0.004, 0.002], [0.0, 0.0025]], 10, false);
     y.rbox(&mt(mat::PLASTIC, 0.80, 0.74, 0.52), w(0.0, -0.038, 0.0385), Vec3::new(0.037, 0.078, 0.0008), 0.0005, rot);
-    rect(y, &legend_mat(style::PLACARD, 0, Vec3::new(0.80, 0.74, 0.52)), w(0.0, -0.038, 0.0396), rot * Vec3::X, rot * Vec3::Y, 0.035, 0.076);
+    // (PLACARD with a string: the checklist itself, deck747.wgsl `checklist747`)
+    rect(y, &legend_mat(style::PLACARD, sid("CHECK"), Vec3::new(0.80, 0.74, 0.52)), w(0.0, -0.038, 0.0396), rot * Vec3::X, rot * Vec3::Y, 0.035, 0.076);
     (trim, disc)
 }
 
@@ -2446,7 +2487,12 @@ fn breakers(m: &mut Mesh, f: &Face, u0: f32, v0: f32, u1: f32, v1: f32, seed: f3
     let nv = ((v1 - v0) / pv) as usize;
     for j in 0..nv {
         let v = v1 - (j as f32 + 0.6) * pv;
-        label(m, f, (u0 + u1) * 0.5, v + 0.013, (u1 - u0) * 0.48, 0.0026, style::TEXT, 0);
+        // (the system each run of breakers feeds)
+        const FEEDS: [&str; 14] = ["ELEC", "FUEL", "HYD", "NAV", "AUTOPILOT", "LIGHTS", "ANTI-ICE", "ENG", "INTERPHONE", "FLT CTRL", "PACKS", "FIRE", "GEAR", "EICAS"];
+        for q in 0..3 {
+            let s = FEEDS[(seed as usize + j * 3 + q) % FEEDS.len()];
+            label(m, f, u0 + (u1 - u0) * (q as f32 + 0.5) / 3.0, v + 0.013, (u1 - u0) * 0.14, 0.0026, style::TEXT, sid(s));
+        }
         for i in 0..nu {
             let u = u0 + (i as f32 + 0.5) * pu;
             if hash(seed + (j * 31 + i) as f32) < 0.08 {
@@ -2774,10 +2820,10 @@ mod tests {
     #[test]
     fn plane_shader_validates() {
         use naga::back::msl;
-        let src = format!("{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}", include_str!("../../shaders/common.wgsl"), include_str!("../../shaders/plane.wgsl"), strings_wgsl(), include_str!("../../shaders/deck747.wgsl"), include_str!("../../shaders/pit18.wgsl"), include_str!("../../shaders/deck650.wgsl"), include_str!("../../shaders/deck350.wgsl"), include_str!("../../shaders/skin320.wgsl"), include_str!("../../shaders/deck380.wgsl"), include_str!("../../shaders/skin380.wgsl"), include_str!("../../shaders/deck145.wgsl"));
+        let src = format!("{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}", include_str!("../../shaders/common.wgsl"), include_str!("../../shaders/plane.wgsl"), strings_wgsl(), concat!(include_str!("../../shaders/deck747.wgsl"), "\n", include_str!("../../shaders/skin747.wgsl"), "\n", include_str!("../../shaders/skindr400.wgsl"), "\n", include_str!("../../shaders/skinpa28.wgsl"), "\n", include_str!("../../shaders/skinbonanza.wgsl"), "\n", include_str!("../../shaders/skinc130.wgsl"), "\n", include_str!("../../shaders/skinb2.wgsl"), "\n", include_str!("../../shaders/skinstarship.wgsl"), "\n", include_str!("../../shaders/skinconcorde.wgsl"), "\n", include_str!("../../shaders/skinsr71.wgsl")), include_str!("../../shaders/pit18.wgsl"), include_str!("../../shaders/deck650.wgsl"), include_str!("../../shaders/deck350.wgsl"), include_str!("../../shaders/skin320.wgsl"), include_str!("../../shaders/deck380.wgsl"), include_str!("../../shaders/skin380.wgsl"), include_str!("../../shaders/deck145.wgsl"), include_str!("../../shaders/deckuh1.wgsl"), include_str!("../../shaders/skinuh1.wgsl"));
         // the generic shader, and each kind's specialised one (render.rs `specialise`).
         let mut all = vec![("plane (generic)".to_string(), src.clone())];
-        all.extend((0..19).map(|k| (format!("plane #{k}"), crate::render::specialise(&src, k))));
+        all.extend((0..20).map(|k| (format!("plane #{k}"), crate::render::specialise(&src, k))));
         assert!(all[1].1.contains("const KIND: u32 = 0u;") && all[1].1.contains("const INSTR: u32 = 0u;"), "specialise found nothing to rewrite");
         for (label, src) in &all {
             let m = naga::front::wgsl::parse_str(src).unwrap_or_else(|e| panic!("{label}:\n{}", e.emit_to_string(src)));

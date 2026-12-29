@@ -151,7 +151,7 @@
 //!
 //! - The chin windows are mostly below the deck floor here (`dims::WINDOWS`
 //!   puts them low): from inside only their top edge shows, at the floor.
-//! - 16 window openings (8 a side, `dims::WINDOWS`) stand for the real 23;
+//! - 21 window openings (the centre pane and 10 a side, `dims::WINDOWS`) stand for the real 23;
 //!   their outlines are estimates.
 //! - All four engine columns read the same (one simulated engine).
 //! - The posts are as wide as `FR_POST` makes them everywhere; the real

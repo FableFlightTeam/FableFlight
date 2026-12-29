@@ -44,35 +44,34 @@ const fn st(y: f64) -> f64 {
 
 /// Fuselage stations: y forward (Blender frame), half width out to the
 /// chine's edge, top, height of the chine, bottom, half width of the round
-/// body inside the chines. (The section: the body an ellipse, the chine a
-/// blade thinning to its edge, joined as the cube root of the sum of their
-/// cubes: sr71.py `section_h`.)
-const FUSE: [[f32; 6]; 22] = [
-    [16.70, 0.00, -0.10, -0.10, -0.10, 0.00],
-    [16.40, 0.10, -0.02, -0.10, -0.17, 0.07],
-    [15.80, 0.24, 0.10, -0.10, -0.27, 0.17],
-    [15.00, 0.40, 0.24, -0.10, -0.38, 0.28],
-    [14.00, 0.58, 0.38, -0.10, -0.48, 0.40],
-    [13.00, 0.74, 0.50, -0.10, -0.56, 0.50],
-    [12.00, 0.88, 0.60, -0.10, -0.63, 0.58],
-    [11.00, 0.98, 0.68, -0.10, -0.69, 0.64],
-    [10.00, 1.06, 0.74, -0.10, -0.74, 0.70],
-    [9.00, 1.14, 0.78, -0.10, -0.78, 0.75],
-    [8.00, 1.22, 0.80, -0.10, -0.80, 0.79],
-    [6.50, 1.36, 0.81, -0.10, -0.81, 0.81],
-    [5.00, 1.52, 0.81, -0.10, -0.81, 0.81],
-    [3.20, 1.66, 0.81, -0.10, -0.81, 0.81],
-    [1.20, 1.72, 0.81, -0.10, -0.81, 0.81],
-    [-2.00, 1.72, 0.81, -0.10, -0.83, 0.86],
-    [-4.20, 1.72, 0.82, -0.10, -0.86, 0.90],
-    [-6.40, 1.72, 0.81, -0.10, -0.83, 0.86],
-    [-9.00, 1.68, 0.72, -0.10, -0.70, 0.76],
-    [-11.00, 1.50, 0.54, -0.10, -0.48, 0.58],
-    [-13.00, 0.90, 0.28, -0.10, -0.28, 0.32],
-    [-14.74, 0.04, -0.07, -0.10, -0.13, 0.02],
+/// body inside the chines, above and below. (The section between them:
+/// sr71.py `section_h`.)
+const FUSE: [[f32; 7]; 22] = [
+    [16.70, 0.00, -0.26, -0.26, -0.26, 0.00, 0.00],
+    [16.40, 0.17, -0.14, -0.26, -0.33, 0.12, 0.12],
+    [15.80, 0.45, 0.01, -0.26, -0.41, 0.29, 0.28],
+    [15.00, 0.78, 0.17, -0.26, -0.49, 0.50, 0.40],
+    [14.00, 1.10, 0.33, -0.25, -0.58, 0.72, 0.52],
+    [13.00, 1.35, 0.47, -0.25, -0.65, 0.90, 0.60],
+    [12.00, 1.53, 0.60, -0.24, -0.71, 1.04, 0.66],
+    [11.00, 1.66, 0.70, -0.23, -0.75, 1.10, 0.70],
+    [10.00, 1.75, 0.77, -0.22, -0.78, 1.07, 0.74],
+    [9.00, 1.81, 0.82, -0.21, -0.80, 1.00, 0.77],
+    [8.00, 1.845, 0.86, -0.20, -0.81, 0.94, 0.79],
+    [6.50, 1.855, 0.88, -0.18, -0.81, 0.88, 0.81],
+    [5.00, 1.855, 0.88, -0.15, -0.81, 0.85, 0.81],
+    [3.20, 1.855, 0.88, -0.12, -0.81, 0.84, 0.81],
+    [1.20, 1.83, 0.87, -0.10, -0.81, 0.84, 0.81],
+    [-2.00, 1.76, 0.86, -0.10, -0.83, 0.86, 0.86],
+    [-4.20, 1.72, 0.85, -0.10, -0.86, 0.88, 0.90],
+    [-6.40, 1.70, 0.81, -0.10, -0.83, 0.85, 0.86],
+    [-9.00, 1.50, 0.72, -0.10, -0.70, 0.75, 0.76],
+    [-11.00, 1.05, 0.54, -0.10, -0.48, 0.60, 0.58],
+    [-13.00, 0.46, 0.28, -0.10, -0.28, 0.36, 0.32],
+    [-14.74, 0.045, -0.07, -0.10, -0.13, 0.035, 0.03],
 ];
 
-fn fuse_at(y: f32) -> [f32; 6] {
+fn fuse_at(y: f32) -> [f32; 7] {
     if y >= FUSE[0][0] {
         return FUSE[0];
     }
@@ -80,8 +79,8 @@ fn fuse_at(y: f32) -> [f32; 6] {
         let (a, b) = (w[0], w[1]);
         if a[0] >= y && y >= b[0] {
             let t = (a[0] - y) / (a[0] - b[0]);
-            let mut r = [0.0; 6];
-            for k in 0..6 {
+            let mut r = [0.0; 7];
+            for k in 0..7 {
                 r[k] = a[k] + (b[k] - a[k]) * t;
             }
             return r;
@@ -338,7 +337,7 @@ pub static SPEC: Spec = Spec {
     origin: None,
     ext: None,
     still: include_bytes!("../../../assets/aircraft/sr71.png"),
-    paint: Some(Paint { jpg: include_bytes!("../../../assets/sr71_paint.jpg"), views: 4, span: 24.0, length: 36.0, centre: [1.63 + CG, 1.0], relief: 12.0, sheen: 0.3 }),
+    paint: Some(Paint { jpg: include_bytes!("../../../assets/sr71_paint.jpg"), views: 4, span: 33.0 * 1440.0 / 2688.0, length: 33.0, centre: [1.10 + CG, 1.0], relief: 7.0, sheen: 0.3 }),
     build,
     groups: [("fuselage", 12_000.0), ("tail", 600.0), ("left wing", 7_500.0), ("right wing", 7_500.0), ("nose section", 1_800.0), ("radome", 400.0), ("gear", 1_800.0)],
     span: W_X1,
@@ -499,7 +498,7 @@ pub static SPEC: Spec = Spec {
     // settles near Mach 3.2 to 3.25, under its limit). Without the
     // afterburners there is none of that (`dry_mach`): military power will
     // not keep it supersonic, and at Mach 3 it is next to nothing.
-    engine: Engine::Fan(Fan { n: 2, thrust: 80_070.0, idle: 0.65, idle_thrust: 0.05, n1_rpm: 7_400.0, spool_up: 0.6, spool_down: 0.5, reverse: 0.0, reverser_time: 1.0, boost: 1.4167, mach_lapse: [0.15, 0.5752], nozzle_z: 12.4 - CG }),
+    engine: Engine::Fan(Fan { n: 2, thrust: 80_070.0, idle: 0.65, idle_thrust: 0.05, n1_rpm: 7_400.0, spool_up: 0.6, spool_down: 0.5, reverse: 0.0, reverser_time: 1.0, boost: 1.4167, mach_lapse: [0.15, 0.5752], nozzle_z: 11.85 - CG }),
     // Estimates: a big, heavy delta flown through stability augmentation,
     // slow to answer in pitch and roll, with little stick to pull g with.
     handling: Handling {
@@ -595,6 +594,6 @@ mod tests {
         };
         let (slow, fast) = (at(1.2), at(3.2));
         println!("spike tip at z {slow:.2} below Mach 1.6, {fast:.2} at Mach 3.2");
-        assert!((slow - st(4.10) as f32).abs() < 0.01 && (fast - slow - 0.66).abs() < 0.02, "{slow} {fast}");
+        assert!((slow - st(1.06) as f32).abs() < 0.01 && (fast - slow - 0.66).abs() < 0.02, "{slow} {fast}");
     }
 }

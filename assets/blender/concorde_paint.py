@@ -27,10 +27,11 @@
 # lettering reads the right way on both sides, and where the fuselage curves
 # over into the view from above it is the same paint.
 #
-# A picture's pixel is 43 mm of aircraft (66 m in 1536 pixels: the Phantom's is
-# 13 mm), so everything is drawn for that: cabin windows four pixels by three,
+# A picture's pixel is 19 mm of aircraft (66 m in 3440 pixels: the Phantom's is
+# 13 mm), so everything is drawn for that: cabin windows nine pixels by seven,
 # seams and fastener rows wider apart than the real ones and faint, as they
-# are on a well-kept airliner seen from across the apron. The game takes the
+# are on a well-kept airliner seen from across the apron. (The finest work, and
+# how each finish takes the light, is skinconcorde.wgsl's.) The game takes the
 # darker lines to lie below the skin round them (plane.wgsl), so they are
 # relief there, not only ink.
 #
@@ -58,13 +59,14 @@ OUT = ARGS[1] if len(ARGS) > 1 else os.path.join(os.path.dirname(HERE), "concord
 
 # The rectangles the pictures cover (GUIDE_* in concorde.py): metres across and
 # fore and aft, the station and height at their middle, pixels per metre.
-SPAN, LEN, MID_Y, MID_Z = 44.0, 66.0, 2.17, 1.0
-PX = 1536 / LEN
+SPAN, LEN, MID_Y, MID_Z = 26.4, 66.0, 2.17, 1.0
+PX = 3440 / LEN
 
 # ---------------------------------------------------------------- the livery (sRGB; metres, Blender frame: x right, y forward, z up)
 WHITE = (247, 247, 244)
 BLUE = (22, 38, 92)           # the cheatline, the fin, the lettering
 GOLD = (196, 158, 62)         # the pinstripe, the fin's ring
+CREAM = (233, 230, 221)         # what the white has become underneath, where it is not washed: Commons, "Concorde viewed from under.jpg"
 METAL = (158, 158, 156)       # leading edges, the nacelles' aft ends
 STEEL = (104, 100, 96)        # round the jet pipes
 STRAW, BLUED, SOOT = (150, 126, 88), (92, 94, 116), (46, 44, 42)
@@ -72,7 +74,7 @@ GLASS, FRAME = (34, 38, 42), (30, 31, 33)
 WINDOW = (40, 46, 56)
 DOOR_LINE = (112, 116, 124)
 EXIT_RED = (176, 40, 36)
-GRIME = (92, 86, 76)
+GRIME = (96, 86, 70)
 
 AIRLINE = "CALLISTO"                     # (made up)
 REGISTRATION = "QX-CLO"                  # (Q is no country's prefix)
@@ -93,24 +95,25 @@ DOORS = ((19.60, 18.85, -0.55, 1.05), (5.05, 4.30, -0.55, 1.05), (-9.60, -10.25,
 # (as concorde.py) The fuselage's centre line by station; the wing's leading edge by span station.
 MID_LINE = ((-28.66, 1.05), (-27.0, 1.00), (-23.0, 0.76), (-19.0, 0.44), (-15.0, 0.14), (-11.0, 0.0), (18.0, 0.0), (20.0, -0.07), (22.0, -0.25), (25.0, -0.52), (28.0, -0.70), (33.0, -0.80))
 WING_LE = ((0.9, 19.8), (1.44, 15.0), (2.0, 10.0), (3.0, 3.5), (4.0, -0.5), (5.5, -4.3), (7.0, -7.2), (9.0, -10.5), (11.0, -13.6), (12.2, -15.6), (12.8, -16.8))
-FRAMES = tuple(np.round(np.arange(31.0, -28.5, -1.1), 2)) + (25.3, 20.0, -13.0)   # the fuselage's main frames, and where its pieces join
-SPARS = tuple(np.round(np.arange(17.2, -19.0, -1.55), 2))                        # the wing's spars lie across the aircraft
+FRAMES = tuple(np.round(np.arange(31.0, -28.5, -2.2), 2)) + (25.3, 20.0, -13.0)   # the fuselage's main frames, and where its pieces join
+SPARS = tuple(np.round(np.arange(17.2, -19.0, -3.1), 2))                        # the wing's spars lie across the aircraft
 FIN_SPARS = (0.12, 0.30, 0.52, 0.78)                                             # (the rudders hinge at 0.78)
 PANEL_SEED = 8
-PANEL_PITCH = (1.25, 1.5, 1.1)             # how far apart the crossing seams are: round the fuselage (m of girth), along the wing, up the fin
-SEAM, RIVET_PITCH, RIVET_INSET = 0.034, 0.172, 0.085   # a seam's width; fasteners 4 pixels apart, this far in from the seam
+PANEL_PITCH = (2.2, 2.6, 1.6)             # how far apart the crossing seams are: round the fuselage (m of girth), along the wing, up the fin
+SEAM, RIVET_PITCH, RIVET_INSET = 0.024, 0.115, 0.060   # a seam's width; fasteners 6 pixels apart, this far in from the seam
 FIN_Z, FIN_H = 1.45, 5.15                  # the fin's root and how tall it is above that
 # How dark the structure shows through the white: a seam, a fastener, the dirt gathered along a seam, and how
 # much one panel's white differs from the next. Faint on top and on the sides (a clean airliner seen from across
 # the apron: no tiles); the underside and the bare metal, which are not washed as often, get the second figure more.
-SEAM_DARK, RIVET_DARK, SEAM_DIRT, PANEL_TONE = (0.13, 0.16), (0.05, 0.08), (0.03, 0.05), (0.014, 0.03)
+SEAM_DARK, RIVET_DARK, SEAM_DIRT, PANEL_TONE = (0.13, 0.17), (0.05, 0.08), (0.03, 0.05), (0.014, 0.032)
 NACELLE = (4.08, 6.78, -7.3, -17.5)        # each engine pair's box: |x| from, to; station from, to
 ENGINES = (4.755, 6.105)                   # the engines' centrelines, and the station their jet pipes end at
 JET_Y = -18.9
-ELEVON_FAIRINGS = ((2.2, 3.0), (3.4, 3.0), (7.4, 2.5), (8.9, 2.15), (10.3, 1.8), (11.6, 1.1))  # |x|, the elevon's chord there: the jacks' fairings underneath
+ELEVON_FAIRINGS = ((2.25, 3.0), (3.4, 3.0), (7.45, 2.46), (8.9, 2.15), (10.35, 1.68), (11.55, 1.14))  # |x|, the elevon's chord there: the jacks' fairings underneath
 TANK_PANELS = ((2.6, 10.6, 14.0, -13.0), (4.4, 7.2, 1.5, -5.0), (7.6, 11.0, -9.0, -14.5))      # rows of oval tank doors under the wing: |x| from, to; station from, to
 GEAR_BAY = (0.04, 1.37, -1.06, -4.14)      # the main wheel bays' doors; the legs' own doors beside them
-LEG_DOOR = (1.37, 4.02, -2.28, -2.92)
+LEG_DOOR = (1.37, 4.02, -1.72, -2.92)
+TAIL_BAY = (0.0, 0.27, -19.62, -21.62)     # the tail bumper's doors
 NOSE_BAY = (0.0, 0.40, 19.80, 14.95)
 WALKWAY = (1.6, 3.4, 1.5, -3.2)            # the escape path over each wing, aft of the middle door: |x| from, to; station from, to
 
@@ -222,7 +225,28 @@ GLYPHS = {
     "X": [[(0, 0), (4, 6)], [(0, 6), (4, 0)]],
     "-": [[(0.8, 3), (3.2, 3)]],
 }
-SS = 6  # sheets are drawn this many times too big and scaled down, for clean edges
+
+
+def rounded(stroke, rounds=3):
+    """A stroke with its bevelled corners (the 45 degree ones) worn round: C, O, S and their like."""
+    for _ in range(rounds):
+        shut, out = stroke[0] == stroke[-1], []
+        n = len(stroke) - 1 if shut else len(stroke)
+        for i in range(n):
+            p = np.array(stroke[i], np.float64)
+            if not shut and i in (0, n - 1):
+                out.append(stroke[i])
+                continue
+            a, b = np.array(stroke[i - 1 if i else n - 1], np.float64), np.array(stroke[(i + 1) % len(stroke) if not shut else (i + 1) % n], np.float64)
+            u, w = p - a, b - p
+            cut = np.dot(u, w) > 0.3 * np.linalg.norm(u) * np.linalg.norm(w)   # (a right angle or sharper stays)
+            out += [tuple(p - u / 4), tuple(p + w / 4)] if cut else [stroke[i]]
+        stroke = out + out[:1] if shut else out
+    return stroke
+
+
+GLYPHS = {k: [rounded(st) if k in "CDOQRS" else st for st in v] for k, v in GLYPHS.items()}
+SS = 3  # sheets are drawn this many times too big and scaled down, for clean edges
 
 
 class Sheet:
@@ -295,7 +319,7 @@ def over(rgb, a, where):
 # station (the nose to the left on the left side's, to the right on the right
 # side's) and height, at the pictures' own scale.
 SIDE_TOP, SIDE_BOTTOM = 8.6, -3.0
-SIDE_W, SIDE_H = 1536, int(round((SIDE_TOP - SIDE_BOTTOM) * PX))
+SIDE_W, SIDE_H = 3440, int(round((SIDE_TOP - SIDE_BOTTOM) * PX))
 
 
 def fin_at(u, f):
@@ -310,10 +334,11 @@ def side_sheet(s):
     hw, hh = WINDOW_SIZE[0] / 2, WINDOW_SIZE[1] / 2
     for y0, y1 in CABINS:
         for y in np.arange(y0, y1 - 1e-3, -WINDOW_PITCH):
+            k.rrect(y - hw - 0.024, y + hw + 0.024, WINDOW_Z - hh - 0.024, WINDOW_Z + hh + 0.024, 0.055, fill=(206, 208, 208))   # its frame
             k.rrect(y - hw, y + hw, WINDOW_Z - hh, WINDOW_Z + hh, 0.04, fill=WINDOW)
     # The doors: an outline, a handle, a small window; red corners on the middle one (the way out over the wing).
     for n, (y0, y1, z0, z1) in enumerate(DOORS):
-        k.rrect(y0, y1, z0, z1, 0.10, outline=DOOR_LINE, width=0.045)
+        k.rrect(y0, y1, z0, z1, 0.10, outline=DOOR_LINE, width=0.026)
         k.rrect((y0 + y1) / 2 - 0.07, (y0 + y1) / 2 + 0.07, WINDOW_Z - hh, WINDOW_Z + hh, 0.03, fill=WINDOW)
         k.path([(y1 + 0.12, z0 + 0.62), (y1 + 0.30, z0 + 0.62)], 0.05, DOOR_LINE)
         if n == 1:
@@ -361,8 +386,8 @@ def hashf(*ks, seed=0):
 
 
 def dots(along):
-    """Fasteners along a row: on for a pixel and a half every RIVET_PITCH metres."""
-    return (np.mod(along, RIVET_PITCH) < 0.065).astype(np.float32)
+    """Fasteners along a row: on for a pixel or two every RIVET_PITCH metres."""
+    return (np.mod(along, RIVET_PITCH) < 0.026).astype(np.float32)
 
 
 class Detail:
@@ -422,9 +447,9 @@ def panels(out, mask, a, b, breaks, b0, b1, pitch, seed, ma=1.0, mb=1.0):
     inside = (d < 0) & has
     # Stencilling: a row or two of dashes in a corner of the panel.
     la, lb = (a - lo_a) * ma - 0.20, (b - lo_b) * mb - 0.18
-    rows, wide = 1 + (h(6) * 2).astype(np.int32), 0.35 + 0.6 * h(7)
-    st = (h(5) < 0.34) & ~inside & (la > 0) & (la < wide) & (lb > 0) & (lb < rows * 0.11) & (np.mod(lb, 0.11) < 0.05) & (ha < 30) & (hb < 30)
-    st &= hashf(np.floor(la / 0.085), np.floor(lb / 0.11), i, j, seed=seed) > 0.32
+    rows, wide = 1 + (h(6) * 3).astype(np.int32), 0.12 + 0.25 * h(7)
+    st = (h(5) < 0.22) & ~inside & (la > 0) & (la < wide) & (lb > 0) & (lb < rows * 0.065) & (np.mod(lb, 0.065) < 0.03) & (ha < 30) & (hb < 30)
+    st &= hashf(np.floor(la / 0.04), np.floor(lb / 0.065), i, j, seed=seed) > 0.25
     out.seam[idx] = np.maximum(out.seam[idx], seam)
     out.rivet[idx] = np.maximum(out.rivet[idx], rivet)
     out.tone[idx] = h(0)
@@ -470,6 +495,9 @@ def paint(v, sheets):
 
     rgb = np.empty(v.ok.shape + (3,), np.float32)
     rgb[:] = WHITE
+    # The underside gone cream (under the lettering, which is painted over it).
+    fade = noise(v.pos, (4.0, 6.0, 3.0), 11)
+    rgb = mix(rgb, np.asarray(CREAM, np.float32), np.clip(smoothstep(0.05, 0.9, -v.nz) * (0.60 + 0.10 * fade), 0, 1))
 
     # ---- the livery
     # The cheatline under the windows: it runs out to a point along the nose and sweeps up into the fin.
@@ -513,9 +541,9 @@ def paint(v, sheets):
     streaky = noise(v.pos, (0.35, 6.0, 0.35), 31)  # streaked along the airflow
     # The wing's leading edge, and the fin's.
     sweep_le = np.hypot(1.0, (interp(ax + 0.05, WING_LE) - interp(ax - 0.05, WING_LE)) / 0.1)   # (the strip is measured square to the edge)
-    metal = np.maximum(wing * smoothstep(0.30, 0.20, from_le / sweep_le), fin * smoothstep(0.26, 0.18, ff * fin_c * 0.5))
+    metal = np.maximum(wing * smoothstep(0.14, 0.09, from_le / sweep_le), fin * smoothstep(0.13, 0.09, ff * fin_c * 0.5) * (v.z > FIN_Z + 0.9))
     # The nacelles' aft ends, hot from the reheat pipes inside; the buckets and the jet pipes themselves.
-    n_aft = nacelle * smoothstep(-13.6, -14.6, v.y)
+    n_aft = nacelle * smoothstep(-13.38, -13.42, v.y)
     hot = np.maximum(n_aft, v.mat("exhaust", "ramp", "steel").astype(np.float32))
     m = np.empty_like(rgb)
     m[:] = STEEL
@@ -525,10 +553,10 @@ def paint(v, sheets):
     m *= (1.0 + 0.07 * streaky)[..., None]
     rgb = mix(rgb, METAL, metal * (1 - band))
     rgb = mix(rgb, m, hot)
-    # The intakes' lips are bare, their ramps and the splitter between each pair dark.
-    lip = nacelle * smoothstep(-8.15, -7.95, v.y)
-    rgb = mix(rgb, METAL, lip)
-    bare = np.clip(metal + hot + lip, 0, 1)
+    # The very tip of the nose, bare.
+    tip = body * smoothstep(32.52, 32.56, v.y)
+    rgb = mix(rgb, (120, 118, 114), tip)
+    bare = np.clip(metal + hot + tip, 0, 1)
     fresh = rgb.copy()  # as it left the paint shop
 
     # ---- the structure showing through: skin panels, fasteners, doors
@@ -551,7 +579,7 @@ def paint(v, sheets):
     for axis in (0, 1):
         d = (np.roll(v.piece_id, 1, axis) != v.piece_id) & v.ok & np.roll(v.ok, 1, axis) & (np.abs(np.roll(depth, 1, axis) - depth) < 0.25)
         joint = np.maximum(joint, d.astype(np.float32))
-    seam = np.maximum(seam, np.clip(blur(joint, 0.6) * 1.6, 0, 1))
+    seam = np.maximum(seam, np.clip(blur(joint, 1.0) * 2.4, 0, 1))
     # The radome's joint (it was white, like the rest); the rudders' and elevons' close-set ribs.
     seam = np.maximum(seam, 0.6 * line(v.y - 29.6) * body)
     rivet = np.maximum(rivet, (np.mod(v.z, 0.42) < 0.045) * dots(v.y) * v.piece("rudder"))
@@ -559,9 +587,9 @@ def paint(v, sheets):
     fairing = np.zeros(v.ok.shape, np.float32)
     if v.name == "bottom":
         # The gear's doors (the wheel bays, the legs' own, the nose's pair meeting on the centreline).
-        for box in (GEAR_BAY, LEG_DOOR, NOSE_BAY):
+        for box in (GEAR_BAY, LEG_DOOR, NOSE_BAY, TAIL_BAY):
             seam = np.maximum(seam, line(box_d(ax, v.y, box)))
-        seam = np.maximum(seam, line(ax, 0.03) * (v.y < NOSE_BAY[2]) * (v.y > NOSE_BAY[3]))
+        seam = np.maximum(seam, line(ax, 0.03) * (((v.y < NOSE_BAY[2]) & (v.y > NOSE_BAY[3])) | ((v.y < TAIL_BAY[2]) & (v.y > TAIL_BAY[3]))))
         # Rows of oval tank doors under the wing, each with its ring of fasteners.
         for x0, x1, ya, yb in TANK_PANELS:
             qx, qy = np.mod(ax - x0, 1.1) - 0.55, np.mod(v.y - yb, 1.55) - 0.78
@@ -579,20 +607,23 @@ def paint(v, sheets):
 
     # ---- weathering (a well-kept airliner's: slight)
     # Every skin panel's white a little different, greyed in broad patches; a fine mottle so nowhere is one flat colour.
-    fade = noise(v.pos, (4.0, 6.0, 3.0), 11)
     low = np.clip(-v.nz, 0, 1)   # how far underneath: where the dirt is left
+    # The great sections it was built in (and has been resprayed in), each a slightly different white.
+    part = np.where(fin, 40, np.where(wing | nacelle, 10 + np.floor(ax / 3.1), 0))
+    sect = hashf(np.floor((v.y + 0.35 * ax) / 5.5), part, left.astype(np.int32), (v.nz < 0).astype(np.int32), seed=77) - 0.5
+    rgb *= 1.0 + (1 - bare)[..., None] * sect[..., None] * np.array([0.014, 0.016, 0.022], np.float32)
     rgb *= (1.0 + 0.010 * fade + (PANEL_TONE[0] + PANEL_TONE[1] * low) * (D.tone - 0.5) + 0.008 * noise(v.pos, (0.5, 0.5, 0.5), 13))[..., None]
     warm = 0.5 + 0.5 * np.tanh(noise(v.pos, (2.2, 3.0, 2.2), 12))
-    rgb *= 1.0 - (1 - bare)[..., None] * warm[..., None] * np.array([0.004, 0.010, 0.026], np.float32)   # the paint yellowing where the sun and the heat get at it
-    rgb = mix(rgb, fresh * 1.01, 0.7 * ((D.tone > 0.92) | (D.access > 0)) * (1 - bare))                    # panels repainted since
-    rgb *= (1.0 + 0.008 * grain(0.8) + 0.008 * grain(3.0) + 0.010 * grain(10.0))[..., None]
+    rgb *= 1.0 - (1 - bare)[..., None] * warm[..., None] * np.array([0.006, 0.011, 0.022], np.float32)   # the paint yellowing where the sun and the heat get at it
+    rgb = mix(rgb, fresh * 1.01, (0.30 * (D.tone > 0.94) + 0.35 * (D.access > 0)) * (1 - bare))                    # panels repainted since
+    rgb *= (1.0 + 0.006 * grain(1.0) + 0.008 * grain(6.0) + 0.010 * grain(22.0))[..., None]
     # Grime streaked back along the airflow, more of it underneath; rain run down the fuselage's sides and the fin.
     streaks = smoothstep(0.5, 1.8, noise(v.pos, (0.30, 9.0, 0.30), 14) + 0.5 * noise(v.pos, (4.0, 12.0, 4.0), 15))
     dirty = np.clip(-v.nz, 0, 1)
-    rgb = mix(rgb, GRIME, streaks * (0.015 + 0.10 * dirty) * (1 - band))
+    rgb = mix(rgb, GRIME, streaks * (0.030 + 0.09 * dirty) * (1 - band))
     rain = noise(v.pos, (16.0, 0.22, 6.0), 18) + 0.6 * noise(v.pos, (16.0, 2.5, 8.0), 19)
-    rgb = mix(rgb, GRIME, 0.05 * smoothstep(0.7, 1.9, rain) * steep * (body | fin) * (1 - band))
-    rgb = mix(rgb, GRIME, 0.05 * smoothstep(0.2, 1.4, noise(v.pos, (1.2, 1.6, 1.2), 24)) * dirty)           # the belly's general dirt
+    rgb = mix(rgb, GRIME, 0.09 * smoothstep(0.7, 1.9, rain) * steep * (body | fin) * (1 - band))
+    rgb = mix(rgb, GRIME, 0.08 * smoothstep(0.2, 1.4, noise(v.pos, (1.2, 1.6, 1.2), 24)) * dirty)           # the belly's general dirt
     # The way out over the wing: scuffed by feet.
     if v.name == "top":
         x0, x1, ya, yb = WALKWAY
@@ -604,18 +635,18 @@ def paint(v, sheets):
     leak = np.clip(seam * (leaky > 0.5), 0, 1)
     wet = np.zeros(v.ok.shape, np.float32)
     if v.name == "bottom":
-        for box in (GEAR_BAY, LEG_DOOR, NOSE_BAY):
+        for box in (GEAR_BAY, LEG_DOOR, NOSE_BAY, TAIL_BAY):
             wet = np.maximum(wet, line(box_d(ax, v.y, box), 0.05) * (leaky > -0.6))
         wet = np.maximum(wet, nacelle * line(v.y + 13.0, 0.08))   # the engine bay doors' drains
-    reach = np.clip(0.93 + 0.04 * noise(v.pos, (1.0, 1.0, 1.0), 23), 0.80, 0.985)
+    reach = np.clip(0.93 + 0.04 * noise(v.pos, (1.0, 1.0, 1.0), 23), 0.80, 0.985) ** (1536 / 3440)   # (a pixel at a time)
     axis, step = (1, 1 if v.name == "side" else -1) if sides else (0, 1)   # which way aft is in this picture
     trail = smear(np.maximum(leak, wet), axis, step, reach, v.ok)
-    oil = smear(wet, axis, step, np.clip(reach + 0.03, 0, 0.99), v.ok)
+    oil = smear(wet, axis, step, np.clip(reach + 0.013, 0, 0.996), v.ok)
     if sides:
         trail = np.maximum(trail, smear(leak * (leaky > 1.0), 0, 1, reach, v.ok))
-    trail = blur(np.clip(trail - leak, 0, 1), 0.7) * ~not_skin
+    trail = blur(np.clip(trail - leak, 0, 1), 1.6) * ~not_skin
     rgb = mix(rgb, GRIME, np.clip(trail * (0.06 + 0.26 * dirty), 0, 0.5))
-    rgb = mix(rgb, (70, 56, 38), np.clip(blur(oil, 0.8) * 0.40, 0, 0.5) * ~not_skin)
+    rgb = mix(rgb, (70, 56, 38), np.clip(blur(oil, 1.8) * 0.40, 0, 0.5) * ~not_skin)
 
     # Soot: the Olympus smoked. Behind the jet pipes, over and under the wing between the elevons; grey up the rear fuselage and the fin's foot.
     r_jet = np.minimum(np.abs(ax - ENGINES[0]), np.abs(ax - ENGINES[1]))
@@ -626,19 +657,19 @@ def paint(v, sheets):
     if v.name == "bottom":
         k = view_sheet(v)
         srng = np.random.default_rng(7)
-        for _ in range(60):   # hydraulic fluid and oil run back under the belly and the nacelles
+        for _ in range(110):   # hydraulic fluid and oil run back under the belly and the nacelles
             a_ = srng.choice([-1, 1]) * (abs(srng.normal(0.0, 1.0)) if srng.random() < 0.5 else srng.uniform(4.1, 6.8))
-            k.streak(a_, srng.uniform(-17.0, 12.0), srng.uniform(1.2, 5.0), srng.uniform(0.04, 0.09), (86, 70, 50), srng.uniform(50, 130))
-        rgb = over(rgb, k.array(soft=1.0), skin.astype(np.float32))
+            k.streak(a_, srng.uniform(-17.0, 12.0), srng.uniform(1.2, 5.0), srng.uniform(0.02, 0.07), (86, 70, 50), srng.uniform(50, 130))
+        rgb = over(rgb, k.array(soft=2.2), skin.astype(np.float32))
 
     # Seams, fasteners and stencilling. A seam is a dark line with dirt gathered
     # along it and the paint a little light on its edge (the game takes dark
     # lines to lie below the skin round them).
-    grime = blur(seam, 2.5) * (0.6 + 0.4 * noise(v.pos, (1.2, 2.4, 1.2), 16))
+    grime = blur(seam, 5.0) * (0.6 + 0.4 * noise(v.pos, (1.2, 2.4, 1.2), 16))
     rgb *= (1.0 - (SEAM_DIRT[0] + SEAM_DIRT[1] * dirty) * np.clip(grime * 2.2, 0, 1) * (1 + dirty))[..., None]
     rim = np.clip(np.roll(seam, (1, 1), (0, 1)) - seam, 0, 1)
     rgb *= (1.0 + 0.012 * rim)[..., None]
-    rgb = mix(rgb, (60, 64, 76), 0.55 * D.stencil * (1 - bare) * (1 - band))
+    rgb = mix(rgb, (60, 64, 76), 0.40 * D.stencil * (1 - bare) * (1 - band))
     rgb *= (1.0 - 0.07 * fairing)[..., None]   # the jacks' fairings stand in their own shadow
     rgb *= (1.0 - (RIVET_DARK[0] + RIVET_DARK[1] * np.maximum(bare, dirty)) * rivet)[..., None]
     rgb *= (1.0 - (SEAM_DARK[0] + SEAM_DARK[1] * np.maximum(bare, dirty)) * seam)[..., None]
@@ -648,7 +679,7 @@ def paint(v, sheets):
     rgb = mix(rgb, FRAME, v.mat("frame", "inlet", "rubber").astype(np.float32))
     # The guide's shading, and shadow gathered where one piece meets another, so the shapes read.
     rgb *= (np.clip(v.shade, 0.6, 1.15) ** 0.10)[..., None]
-    rgb *= (1.0 - 0.10 * np.clip(blur(joint, 4.0) * 3.0, 0, 1))[..., None]
+    rgb *= (1.0 - 0.10 * np.clip(blur(joint, 9.0) * 7.0, 0, 1))[..., None]
     rgb = np.clip(rgb, 0, 250)
     rgb[~v.ok] = (255, 0, 255)  # (the background: the bake leaves it out)
     Image.fromarray(rgb.astype(np.uint8)).save(os.path.join(SRC, v.name + ".png"), optimize=True)

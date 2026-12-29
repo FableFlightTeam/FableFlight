@@ -19,16 +19,20 @@ use std::f32::consts::TAU;
 /// e.g. https://commons.wikimedia.org/wiki/File:JASDF_KC-130H(85-1080)_T56-A-15_turboprop_engine_nacelle(right_wing,_outside)_right_front_view_at_Komaki_Air_Base_March_2,_2019.jpg ;
 /// the leading edge is 2.45 m behind the propeller plane on both engines (dims)]
 #[rustfmt::skip]
-const NAC: [[f32; 6]; 10] = [
-    [0.00, 0.44, 0.44, -0.44, 2.2, 0.44],
-    [0.12, 0.48, 0.48, -0.62, 2.4, 0.40],
-    [0.35, 0.50, 0.52, -0.84, 2.6, 0.40],
-    [0.70, 0.51, 0.56, -0.93, 2.7, 0.40],
-    [1.20, 0.52, 0.62, -0.95, 2.8, 0.42],
-    [1.80, 0.54, 0.72, -0.95, 2.8, 0.46],
-    [2.40, 0.57, 0.86, -0.94, 2.8, 0.50],
-    [2.90, 0.59, 1.00, -0.92, 2.8, 0.52],
+const NAC: [[f32; 6]; 14] = [
+    [0.34, 0.445, 0.445, -0.445, 2.0, 0.445],
+    [0.42, 0.46, 0.46, -0.62, 2.1, 0.42],
+    [0.50, 0.475, 0.48, -0.91, 2.3, 0.385],
+    [0.70, 0.50, 0.52, -0.955, 2.5, 0.385],
+    [0.95, 0.51, 0.56, -0.96, 2.6, 0.385],
+    [1.22, 0.525, 0.615, -0.965, 2.7, 0.395],
+    [1.36, 0.53, 0.64, -1.12, 2.7, 0.41],
+    [1.80, 0.55, 0.70, -1.10, 2.8, 0.44],
+    [2.20, 0.565, 0.80, -1.04, 2.8, 0.48],
+    [2.50, 0.58, 0.89, -0.99, 2.8, 0.50],
+    [2.90, 0.59, 1.00, -0.94, 2.8, 0.52],
     [3.60, 0.58, 1.00, -0.90, 2.8, 0.52],
+    [4.00, 0.56, 0.99, -0.86, 2.7, 0.51],
     [4.20, 0.55, 0.98, -0.84, 2.7, 0.50],
 ];
 /// Where the nacelle's tail closes against the wing's lower skin: the
@@ -98,7 +102,7 @@ fn nacelle(e: usize) -> Mesh {
     let s_end = tbl.last().unwrap()[0];
     let cowl = SKIN.pat(pat::NACELLE);
     let mut m = Mesh::default();
-    let ss = stations(0.0, s_end, &|s| if s < 0.5 { 0.04 } else if s > s_end - 1.2 { 0.08 } else { 0.15 });
+    let ss = stations(NAC[0][0], s_end, &|s| if s < 0.54 { 0.03 } else if (1.18..1.42).contains(&s) { 0.05 } else if s > s_end - 1.2 { 0.08 } else { 0.15 });
     const NA: usize = 48;
     let rows: Vec<Vec<SP>> = ss
         .iter()
@@ -117,28 +121,33 @@ fn nacelle(e: usize) -> Mesh {
         })
         .collect();
     m.grid(&cowl, &rows, true, false);
-    // The front: a ring round the spinner's back plate.
-    m.lathe(&cowl, hub, Vec3::Z, &[[0.38, 0.0], [0.445, 0.0]], 32, false);
-    // The engine's air intake under the spinner: a polished lip round a dark duct.
-    let ic = hub + Vec3::new(0.0, -0.58, 0.10);
-    let mut intake = Mesh::default();
-    intake.lathe(&mt(mat::ALU, 0.70, 0.71, 0.73), Vec3::ZERO, Vec3::Z, &[[0.15, 0.20], [0.15, 0.04], [0.165, 0.0], [0.19, -0.012], [0.215, 0.0], [0.225, 0.05], [0.22, 0.14]], 24, true);
-    intake.disc(&DARK, Vec3::Z * 0.18, Vec3::NEG_Z, Vec3::Y, 0.155, 20);
-    for v in &mut intake.v {
-        let q = Vec3::from(v.pos);
-        v.pos = (ic + Vec3::new(q.x * 1.35, q.y * 0.95, q.z)).into();
-    }
-    m.append(&intake);
-    // The oil cooler's scoop under the chin, and its exit flap further aft.
-    let oc = hub + Vec3::new(0.0, -0.86, 0.62);
-    m.rbox(&cowl, oc + Vec3::new(0.0, -0.02, 0.18), Vec3::new(0.21, 0.09, 0.22), 0.04, Quat::IDENTITY);
-    m.rbox(&DARK, oc + Vec3::new(0.0, -0.02, -0.035), Vec3::new(0.17, 0.06, 0.012), 0.01, Quat::IDENTITY);
-    let fl = hub + Vec3::new(0.0, nac_at(3, 2.2, &tbl) - 0.01, 2.2);
-    m.rbox(&mt(mat::SATIN, 0.2, 0.2, 0.2), fl, Vec3::new(0.18, 0.02, 0.16), 0.01, Quat::from_rotation_x(0.18));
-    // The cooling-air scoop on top behind the spinner.
-    let tc = hub + Vec3::new(-0.12, nac_at(2, 0.9, &tbl), 0.9);
-    m.rbox(&cowl, tc + Vec3::new(0.0, 0.03, 0.12), Vec3::new(0.08, 0.04, 0.16), 0.025, Quat::IDENTITY);
-    m.rbox(&DARK, tc + Vec3::new(0.0, 0.035, -0.035), Vec3::new(0.06, 0.025, 0.008), 0.006, Quat::IDENTITY);
+    // The front: a ring round the spinner's after-body.
+    m.lathe(&cowl, hub, Vec3::Z, &[[0.36, 0.345], [0.446, 0.340]], 32, false);
+    // The engine's air intake under the spinner: a deep D-shaped mouth with a
+    // thick, heated lip, its underside the nacelle's chin; behind and under it
+    // the oil cooler's flat, wide scoop [from the photographs of 85-1080's
+    // nacelle and of the wing seen from ahead, listed in mod.rs; sizes est].
+    let lip = mt(mat::ALU, 0.42, 0.39, 0.35);
+    let d_shape = |t: f32| {
+        // (flatter on top, under the spinner, than round its chin)
+        let q = oval(0.335, 0.245, 2.6)(t);
+        Vec2::new(q.x * (1.0 + 0.10 * q.y / 0.245), q.y * if q.y > 0.0 { 0.92 } else { 1.0 })
+    };
+    mouth(&mut m, &lip, hub + Vec3::new(0.0, -0.70, 0.22), Vec3::NEG_Z, Vec3::Y, &d_shape, 0.030, 0.07, 0.62);
+    mouth(&mut m, &cowl, hub + Vec3::new(0.0, -0.70, 0.285), Vec3::NEG_Z, Vec3::Y, &d_shape, 0.031, 0.30, 0.10);
+    mouth(&mut m, &lip, hub + Vec3::new(0.0, -1.040, 1.00), Vec3::NEG_Z, Vec3::Y, &oval(0.275, 0.072, 3.4), 0.017, 0.05, 0.20);
+    mouth(&mut m, &cowl, hub + Vec3::new(0.0, -1.040, 1.045), Vec3::NEG_Z, Vec3::Y, &oval(0.275, 0.072, 3.4), 0.018, 0.36, 0.08);
+    // The cooler's exit flap hanging open, and a drain mast behind it.
+    let open = 0.50f32;
+    let fl = hub + Vec3::new(0.0, nac_at(3, 1.95, &tbl) + 0.01, 1.95);
+    m.rbox(&cowl, fl + Vec3::new(0.0, -open.sin() * 0.16, open.cos() * 0.16), Vec3::new(0.19, 0.008, 0.16), 0.006, Quat::from_rotation_x(open));
+    m.rbox(&DARK, fl + Vec3::new(0.0, -0.004, 0.16), Vec3::new(0.175, 0.006, 0.15), 0.0, Quat::IDENTITY);
+    let dm = hub + Vec3::new(0.0, nac_at(3, 2.75, &tbl), 2.75);
+    blade_antenna(&mut m, dm, Vec3::NEG_Y, Vec3::NEG_Z, 0.17, 0.10, &cowl);
+    // A small cooling-air scoop on top, ahead of the wing.
+    let tc = hub + Vec3::new(-0.14, nac_at(2, 2.35, &tbl) - 0.02, 2.35);
+    m.rbox(&cowl, tc + Vec3::new(0.0, 0.035, 0.10), Vec3::new(0.065, 0.04, 0.14), 0.025, Quat::from_rotation_x(-0.12));
+    m.rbox(&DARK, tc + Vec3::new(0.0, 0.035, -0.035), Vec3::new(0.048, 0.025, 0.008), 0.0, Quat::IDENTITY);
     // Cowl latches along the lower cowling's seams, both sides.
     for sx in [-1.0f32, 1.0] {
         for k in 0..5 {
@@ -146,7 +155,7 @@ fn nacelle(e: usize) -> Mesh {
             let a = if sx > 0.0 { 2.15 } else { TAU - 2.15 };
             let p = nac_pt(e, &tbl, s, a);
             let n = (p - (hub + Vec3::new(0.0, -0.2, s))).normalize();
-            m.rbox(&mt(mat::SATIN, 0.40, 0.41, 0.42), p + n * 0.006, Vec3::new(0.012, 0.012, 0.05), 0.004, Quat::from_rotation_arc(Vec3::X, n));
+            m.rbox(&cowl, p + n * 0.006, Vec3::new(0.012, 0.012, 0.05), 0.004, Quat::from_rotation_arc(Vec3::X, n));
         }
     }
     // The jet pipe: out of the nacelle's outboard side just under the wing's
@@ -157,8 +166,8 @@ fn nacelle(e: usize) -> Mesh {
     let start = ex - dir * 0.75 - Vec3::X * 0.18;
     m.tube(&cowl, &[start, ex - dir * 0.10], &|t| EXHAUST_R + 0.03 * (1.0 - t), 20, false);
     m.tube(&EXHAUST_MAT, &[ex - dir * 0.10, ex], &|_| EXHAUST_R + 0.01, 20, false);
-    m.lathe(&EXHAUST_MAT, ex, dir, &[[EXHAUST_R + 0.01, 0.0], [EXHAUST_R - 0.015, 0.0], [EXHAUST_R - 0.015, -0.12]], 20, false);
-    m.disc(&DARK, ex - dir * 0.10, dir, Vec3::Y, EXHAUST_R - 0.014, 20);
+    m.lathe(&EXHAUST_MAT, ex, dir, &[[EXHAUST_R + 0.01, 0.0], [EXHAUST_R - 0.015, 0.0], [EXHAUST_R - 0.025, -0.50]], 20, false);
+    m.disc(&DARK, ex - dir * 0.48, dir, Vec3::Y, EXHAUST_R - 0.024, 20);
     m
 }
 
@@ -177,12 +186,12 @@ fn propeller(hub: Vec3) -> (Mesh, Mesh, Mesh) {
     let prof: Vec<[f32; 2]> = (0..=24)
         .map(|k| {
             let u = k as f32 / 24.0;
-            let r = SPINNER_R * (1.0 - u.powf(1.7)).max(0.0).powf(0.55);
+            let r = SPINNER_R * (1.0 - u.powf(1.55)).max(0.0).powf(0.60);
             [if k == 24 { 0.0 } else { r.max(0.012) }, SPINNER_L * u]
         })
         .collect();
     sp.lathe(&FLAT_BLACK, hub, Vec3::NEG_Z, &prof, 36, true);
-    sp.lathe(&FLAT_BLACK, hub, Vec3::NEG_Z, &[[0.36, -0.06], [SPINNER_R + 0.005, -0.04], [SPINNER_R + 0.005, 0.0], [SPINNER_R, 0.02]], 36, true);
+    sp.lathe(&FLAT_BLACK, hub, Vec3::NEG_Z, &[[0.33, -0.335], [0.432, -0.330], [0.425, -0.30], [SPINNER_R + 0.012, -0.08], [SPINNER_R + 0.005, -0.03], [SPINNER_R + 0.005, 0.0], [SPINNER_R, 0.02]], 36, true);
     // Its fasteners round the joint with the after-body.
     for k in 0..16 {
         let a = k as f32 / 16.0 * TAU;
@@ -196,12 +205,17 @@ fn propeller(hub: Vec3) -> (Mesh, Mesh, Mesh) {
         let blade = Foil {
             at: Box::new(move |r: f32| {
                 let beta = (0.95 / r.max(0.3)).atan() + 0.08;
-                // the round shank, flaring into the broad blade by 0.85 m
-                let flare = smoothstep(0.42, 0.85, r);
-                let mut c = 0.17 + (0.40 - 0.17) * flare + 0.02 * smoothstep(0.9, 1.5, r) * (1.0 - smoothstep(1.6, 2.0, r));
-                let q = ((r - (r_tip - 0.16)) / 0.16).clamp(0.0, 1.0);
-                c *= 0.35 + 0.65 * (1.0 - q.powi(4)).max(0.0).powf(0.25);
-                let tf = 12.0 * (1.0 - flare) + (2.0 - 1.4 * ((r - 0.85) / 1.2).clamp(0.0, 1.0)) * flare;
+                // The de-icing cuff is as broad as the blade right down to
+                // the spinner, where it stops square; then a paddle of
+                // nearly constant chord to a square tip, its corners just
+                // rounded [chords read off the photograph of the wing from
+                // ahead, 176 px/m: 0.50 m at the cuff, 0.45 m mid-blade,
+                // 0.42 m at the tip].
+                let out = smoothstep(0.80, 1.00, r);
+                let mut c = 0.50 - 0.045 * out - 0.035 * smoothstep(1.4, r_tip, r);
+                let q = ((r - (r_tip - 0.07)) / 0.07).clamp(0.0, 1.0);
+                c *= 0.80 + 0.20 * (1.0 - q * q).max(0.0).sqrt();
+                let tf = (2.7 - 1.1 * smoothstep(0.45, 0.80, r)) * (1.0 - out) + (1.35 - 0.80 * ((r - 0.85) / 1.2).clamp(0.0, 1.0)) * out;
                 let cdir = -Vec3::X * beta.cos() + Vec3::Z * beta.sin();
                 let up = Vec3::NEG_Z * beta.cos() - Vec3::X * beta.sin();
                 Sect { le: hub + Vec3::Y * r - cdir * (0.38 * c), c, cdir, up, tf }
@@ -209,9 +223,12 @@ fn propeller(hub: Vec3) -> (Mesh, Mesh, Mesh) {
             t: 0.08,
             camber: 0.03,
         };
-        let cuff = 0.82;
+        let cuff = 0.86;
+        let root = 0.47;
+        bl.tube(&mt(mat::STEEL, 0.20, 0.20, 0.21).x(2.0), &[hub + Vec3::Y * 0.30, hub + Vec3::Y * 0.52], &|_| 0.085, 14, false);
         let tip = r_tip - 0.09;
-        blade.skin(&mut bl, &FLAT_BLACK, 0.30, cuff, 10, &|_| 0.0, &|_| 1.0, 12, false);
+        blade.cap(&mut bl, &FLAT_BLACK, root, 0.0, 1.0, false);
+        blade.skin(&mut bl, &FLAT_BLACK, root, cuff, 8, &|_| 0.0, &|_| 1.0, 12, false);
         let n0 = bl.v.len();
         blade.skin(&mut bl, &mt(mat::PROP, 0.5, 0.5, 0.5), cuff, tip, 20, &|_| 0.0, &|_| 1.0, 12, false);
         // The shader paints mat::PROP's tip band past uv.x 0.86: keep it off these big blades.
@@ -222,9 +239,10 @@ fn propeller(hub: Vec3) -> (Mesh, Mesh, Mesh) {
         blade.cap(&mut bl, &FLAT_BLACK, r_tip, 0.0, 1.0, false);
         // the maker's decal on each face
         for side in [1.0f32, -1.0] {
-            let (p, n) = foil_frame(&blade, 1.45, 0.45, side);
-            bl.disc(&mt(mat::PAINT, 0.80, 0.80, 0.78), p + n * 0.002, n, Vec3::Y, 0.035, 12);
-            bl.disc(&mt(mat::PAINT, 0.55, 0.04, 0.03), p + n * 0.003, n, Vec3::Y, 0.024, 12);
+            let (p, n) = foil_frame(&blade, 1.22, 0.45, side);
+            let along = (blade.pt(1.30, 0.45, side, -1.0) - blade.pt(1.14, 0.45, side, -1.0)).normalize();
+            oval_plate(&mut bl, &mt(mat::PAINT, 0.62, 0.62, 0.60), p + n * 0.002, n, along, 0.030, 0.060, 2.0);
+            oval_plate(&mut bl, &mt(mat::PAINT, 0.36, 0.035, 0.030), p + n * 0.003, n, along, 0.024, 0.052, 2.0);
         }
         bl.transform(0, Mat4::from_translation(hub) * Mat4::from_rotation_z(k as f32 * PI * 0.5 + PI * 0.25) * Mat4::from_translation(-hub));
         blades.append(&bl);

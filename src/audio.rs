@@ -2452,6 +2452,8 @@ mod tests {
             eng_power: [0.75; 2],
             ng_hz: (rc.power.ng_rpm / 60.0) as f32,
             rev_100: rev,
+            fan_100: rev * 9.0,
+            heavy: 0.0,
             torque: 0.75,
             unbalance: 0.0,
             grind: 0.0,
@@ -2461,6 +2463,68 @@ mod tests {
         };
         Params { rpm: 0.0, power: 0.75, airspeed: 0.0, dist: 30.0, cabin, heli, ..flying() }
     }
+    /// The UH-1H the same way: two blades, 10.8 passages a second.
+    fn uh1(cabin: f32) -> Params {
+        let rc = &crate::aircraft::uh1::flight::ROTOR;
+        let rev = (rc.main.omega() / std::f64::consts::TAU) as f32;
+        let fan = rev * rc.anti.gearing as f32;
+        let h = h145(cabin);
+        Params { heli: Heli { rev, blades: 2.0, tip_mach: 0.73, fan_rev: fan, fan_blades: 2.0, fenestron: false, ng: [0.95, 0.0], lit: [true, false], eng_power: [0.8, 0.0], ng_hz: (rc.power.ng_rpm / 60.0) as f32, rev_100: rev, fan_100: fan, heavy: 1.0, ..h.heli }, ..h }
+    }
+    /// Its beat: how deep the sound over 60 Hz swells at `f` Hz, and how much
+    /// louder the loudest tenth of each spacing is than the quietest half (dB).
+    fn beat_of(x: &[[f32; 2]], f: f32) -> (f32, f32) {
+        let mut hp = [Bq::new(Bq::hp, 60.0, 0.7); 2];
+        let env: Vec<f32> = x.iter().map(|s| { let y = hp[0].run(s[0]); hp[1].run(y).abs() }).skip(RATE as usize / 2).collect();
+        let (mut re, mut im, mut dc) = (0.0f64, 0.0f64, 0.0f64);
+        let n = env.len() as f64;
+        let mut bins = [0.0f64; 20];
+        for (i, e) in env.iter().enumerate() {
+            let w = 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / n).cos();
+            let a = std::f64::consts::TAU * f as f64 * i as f64 / RATE as f64;
+            re += *e as f64 * w * a.cos();
+            im += *e as f64 * w * a.sin();
+            dc += *e as f64 * w;
+            bins[((i as f64 / RATE as f64 * f as f64).fract() * 20.0) as usize % 20] += (*e as f64).powi(2);
+        }
+        let mut b = bins;
+        b.sort_by(|p, q| p.total_cmp(q));
+        let (lo, hi) = (b[..10].iter().sum::<f64>() / 10.0, b[18..].iter().sum::<f64>() / 2.0);
+        ((2.0 * re.hypot(im) / dc) as f32, (10.0 * (hi / lo.max(1e-12)).log10()) as f32)
+    }
+
+    /// The Huey's wop: one blow a blade at 10.8 a second, with a lull between,
+    /// loud where speakers play, and no louder than they can give.
+    #[test]
+    fn the_huey_wops() {
+        let c172 = rms(&render(Params { rpm: 2400.0, power: 1.0, throttle: 1.0, airspeed: 25.0, rolling: 25.0, gear: 1.0, ..flying() }, &[], 3.0));
+        let fast = |p: Params, e: f32, f: f32| Params { heli: Heli { tip_mach: 0.88, elev: e, front: f, ..p.heli }, airspeed: 50.0, ..p };
+        let mut wops = Vec::new();
+        for (name, p, depth, lull) in [
+            ("hover", uh1(0.0), 0.8, 9.0),
+            ("hover, cabin", uh1(1.0), 0.45, 4.0),
+            ("cruise, chase camera", fast(Params { dist: 20.0, ..uh1(0.0) }, 0.3, -0.92), 0.5, 5.0),
+            ("cruise, cabin", fast(uh1(1.0), 0.3, -0.9), 0.3, 3.0),
+            ("cruise, heard from ahead", fast(Params { dist: 60.0, ..uh1(0.0) }, 0.0, 0.95), 0.6, 6.0),
+        ] {
+            let bpf = p.heli.rev * 2.0;
+            assert!((bpf - 10.8).abs() < 0.01);
+            let x = render(p, &[], 5.0);
+            let (d, l) = beat_of(&x, bpf);
+            let mut lp = [Bq::new(Bq::lp, 60.0, 0.7); 2];
+            let lo: Vec<[f32; 2]> = x.iter().map(|s| { let y = lp[0].run(s[0]); let y = lp[1].run(y); [y, y] }).collect();
+            let low = (rms(&lo) / rms(&x)).powi(2);
+            let top = x.iter().flatten().fold(0.0f32, |a, b| a.max(b.abs()));
+            println!("Huey {name}: chopped {d:.2} deep, the blow {l:.1} dB over the lull, {:+.1} dB re a light single, {:.0} % under 60 Hz, peak {top:.2}, steps {:.2}", db(rms(&x), c172), low * 100.0, jumps(&x));
+            wops.push((name, d > depth, l > lull, db(rms(&x), c172) > if p.dist > 40.0 { -10.0 } else { -5.0 }, low < 0.45, jumps(&x) < 0.5));
+        }
+        // a descending turn slaps: louder and brighter
+        let (a, b) = (render(uh1(0.0), &[], 3.0), render(Params { heli: Heli { slap: 0.9, front: 0.7, elev: -0.5, ..uh1(0.0).heli }, ..uh1(0.0) }, &[], 3.0));
+        println!("Huey slapping: {:+.1} dB, bright {:.3} -> {:.3}", db(rms(&b), rms(&a)), bright(&a), bright(&b));
+        assert!(db(rms(&b), rms(&a)) > 1.5 && bright(&b) > 1.1 * bright(&a));
+        assert!(wops.iter().all(|w| w.1 && w.2 && w.3 && w.4 && w.5), "{wops:?}");
+    }
+
     /// The strongest frequency between `lo` and `hi` Hz (0.1 Hz steps), by a DFT of the left channel.
     fn peak(x: &[[f32; 2]], lo: f32, hi: f32) -> f32 {
         let n = x.len();
@@ -2787,6 +2851,12 @@ mod tests {
             ("helicopter hover, chase camera", Params { heli: Heli { elev: 0.35, front: -0.9, ..h145(0.0).heli }, dist: 20.0, ..h145(0.0) }, vec![], 5.0),
             ("helicopter cruising, chase camera", Params { heli: Heli { tip_mach: 0.82, elev: 0.3, front: -0.93, ..h145(0.0).heli }, airspeed: 65.0, dist: 22.0, ..h145(0.0) }, vec![], 5.0),
             ("helicopter flying past at 60 m/s",Params { heli: Heli { closing: 60.0, ..h145(0.0).heli }, ..h145(0.0) }, vec![], 3.0),
+            ("huey hovering, outside", uh1(0.0), vec![], 6.0),
+            ("huey hovering, cabin", uh1(1.0), vec![], 6.0),
+            ("huey cruising, chase camera", Params { heli: Heli { tip_mach: 0.88, elev: 0.3, front: -0.92, ..uh1(0.0).heli }, airspeed: 50.0, dist: 20.0, ..uh1(0.0) }, vec![], 6.0),
+            ("huey cruising, cabin", Params { heli: Heli { tip_mach: 0.88, ..uh1(1.0).heli }, airspeed: 50.0, ..uh1(1.0) }, vec![], 6.0),
+            ("huey coming in from ahead", Params { heli: Heli { tip_mach: 0.88, elev: 0.0, front: 0.95, closing: 50.0, ..uh1(0.0).heli }, airspeed: 50.0, dist: 60.0, ..uh1(0.0) }, vec![], 6.0),
+            ("huey descending, blade slap", Params { heli: Heli { slap: 0.9, front: 0.7, elev: -0.5, ..uh1(0.0).heli }, ..uh1(0.0) }, vec![], 6.0),
             ("helicopter starting, engine 1", Params { heli: Heli { ng: [0.17, 0.0], lit: [false; 2], starter: [true, false], rev: 0.0, fan_rev: 0.0, thrust: 0.0, eng_power: [0.0; 2], torque: 0.0, ..h145(0.0).heli }, ..h145(0.0) }, vec![], 3.0),
             ("helicopter rotor strike", Params { heli: Heli { unbalance: 1.0, grind: 0.7, ..h145(0.0).heli }, ..h145(0.0) }, vec![Event::BladeStrike(1.6), Event::Shatter(1.4), Event::Clatter(1.2), Event::Tear(1.0)], 4.0),
             ("helicopter low rotor horn, cabin", Params { warn: Warn { nr_low: true, ..Default::default() }, ..h145(1.0) }, vec![Event::Chime(true)], 3.0),
