@@ -322,9 +322,13 @@ pub(crate) struct Args {
     /// the AI copilot's loopback control service (on unless --no-mcp)
     pub(crate) mcp: bool,
     pub(crate) mcp_port: u16,
+    /// outside control over UDP: its port, and whether other computers may use it (remote.rs)
+    pub(crate) udp: Option<u16>,
+    pub(crate) udp_lan: bool,
+    pub(crate) udp_key: Option<String>,
 }
 
-pub(crate) const CLI_USAGE: &str = "fablegame [--version] [--menu | --no-menu] [--menu-screen main|fly|aircraft|settings|accidents] [--accidents all|FILTERS] [--case NTSB_NO [--briefing] [--end-case-at SECONDS]] [--menu-view LAT,LON,ALT_M] [--hangar mine|download[:FOLDER]] [--place \"city or address\"] [--lat D --lon D] [--alt M | --agl M] [--heading DEG] [--speed KT] [--time HOURS] [--time-rate X] [--day 0..364] [--clouds 0..1] [--storms 0..1] [--alto 0..1] [--wind KT,FROM_DEG] [--haze 0.2..40] [--rain 0..1] [--rain-at KM,BEARING] [--wet 0..1] [--birds off|low|medium|high] [--balloons off|low|medium|high] [--balloons-at KM,BEARING[,N[,AGL_M]]] [--balloon-view YAW,PITCH,DIST,HEIGHT] [--turbines off|low|medium|high] [--boats off|low|medium|high] [--boat-view KIND,YAW,PITCH,DIST] [--trains off|low|medium|high] [--train-view KIND,YAW,PITCH,DIST] [--bird-view KIND,YAW,PITCH,DIST] [--airlife off|low|medium|high] [--airlife-view KIND,YAW,PITCH,DIST] [--ramp off|low|medium|high] [--ramp-view KIND,YAW,PITCH,DIST] [--heli-view KIND,YAW,PITCH,DIST] [--details off|low|medium|high] [--detail-view KIND,YAW,PITCH,DIST] [--power-lines off|low|medium|high] [--power-data DIR_OR_URL] [--flock gull|crow|starling|buzzard|goose,KM[,BEARING[,AGL_M]]] [--snow auto|off|always] [--weather [clear|fair|hazy|overcast|windy|storm]] [--storm-at KM,BEARING[,RADIUS_KM][,shower|thunder|severe|supercell]] [--squall-at KM,BEARING[,LENGTH_KM]] [--strike cg|ic,KM,BEARING@SECONDS] [--flight-menu SECONDS] [--pause-menu flight|places|radio|weather|game|settings[:SECTION]|controls|failures|logbook|briefing[:PAGE]|debrief[@SECONDS]] [--settings general|graphics|sound|camera|vr|controls|map] [--airport CODE [--runway 28L] [--approach | --stand]] [--route \"KSFO OAK 37.9,-122.1 KSMF\"] [--simbrief USER_OR_ID] [--challenge first|crosswind|night|mountain|rain|short|jumbo|paro] [--fly-approach AIRPORT,APPROACH[,TRANSITION] [--missed | --surprise SEED] [--hand] [--approach-student clean|low,drift,fast] [--minimums FT] [--approach-skip SECS|final]] [--pick-approach QUERY[,RUNWAY[,TRANSITION]]] [--trainer-overlays gates,profile,plate|all|none|bare] [--make-approach-video \"CITY, AIRPORT OR RUNWAY\" [--dry-run] [--out FOLDER_OR_FILE.mp4] (and the trainer and --video-* options below)] [--approach-video OUT.mp4 [--video-size WxH|720p|1080p|4k] [--video-fps N] [--video-overlays clean|default|coach,gates,profile,plate,notice] [--video-view cockpit|chase|cuts|360] [--video-quality best|high|compact] [--video-narration brief|full|off] [--video-max-seconds N] [--video-tile-timeout SECS] [--video-head-motion] [--ffmpeg PATH]] [--tag-360 FILE.mp4] [--aircraft KEY] [--max-zoom 8..19] [--cockpit | --chase | --tail-view | --vr] [--fov DEG] [--windowed | --fullscreen] [--width PX --height PX] [--no-vsync] [--no-taa] [--graphics very-low|low|medium|high|ultra] [--storm-quality low|medium|high|ultra] [--contrails | --no-contrails] [--gusts | --no-gusts] [--dynamic FPS] [--render-scale 0.35..2] [--upscaler bilinear|fsr1|fsr3|fsr4] [--fsr4-install] [--atc-install] [--framegen-install] [--full-map] [--no-scenery] [--headless] [--minimap plan|satellite] [--minimap-up north|heading] [--fps-log] [--bench SECONDS] [--mute] [--lang CODE] [--fuel 0..1] [--cold] [--arcade] [--mcp | --no-mcp] [--mcp-port PORT] [--offline] [--imagery URL_TEMPLATE] [--google | --no-google] [--photoreal | --no-photoreal] [--photo-detail low|medium|high|ultra] [--no-pave] [--google-key KEY] [--hold SECONDS] [--livery N] [--still] [--boost-at SECONDS] [--stage-at SECONDS] [--engines GROUP] [--ship] [--damage ...] [--heli-crash rotor-strike|hard-landing|collapse|skid-tear|tail-strike|rollover|overspeed]";
+pub(crate) const CLI_USAGE: &str = "fablegame [--version] [--menu | --no-menu] [--menu-screen main|fly|aircraft|settings|accidents] [--accidents all|FILTERS] [--case NTSB_NO [--briefing] [--end-case-at SECONDS]] [--menu-view LAT,LON,ALT_M] [--hangar mine|download[:FOLDER]] [--place \"city or address\"] [--lat D --lon D] [--alt M | --agl M] [--heading DEG] [--speed KT] [--time HOURS] [--time-rate X] [--day 0..364] [--clouds 0..1] [--storms 0..1] [--alto 0..1] [--wind KT,FROM_DEG] [--haze 0.2..40] [--rain 0..1] [--rain-at KM,BEARING] [--wet 0..1] [--birds off|low|medium|high] [--balloons off|low|medium|high] [--balloons-at KM,BEARING[,N[,AGL_M]]] [--balloon-view YAW,PITCH,DIST,HEIGHT] [--turbines off|low|medium|high] [--boats off|low|medium|high] [--boat-view KIND,YAW,PITCH,DIST] [--trains off|low|medium|high] [--train-view KIND,YAW,PITCH,DIST] [--bird-view KIND,YAW,PITCH,DIST] [--airlife off|low|medium|high] [--airlife-view KIND,YAW,PITCH,DIST] [--ramp off|low|medium|high] [--ramp-view KIND,YAW,PITCH,DIST] [--heli-view KIND,YAW,PITCH,DIST] [--details off|low|medium|high] [--detail-view KIND,YAW,PITCH,DIST] [--power-lines off|low|medium|high] [--power-data DIR_OR_URL] [--flock gull|crow|starling|buzzard|goose,KM[,BEARING[,AGL_M]]] [--snow auto|off|always] [--weather [clear|fair|hazy|overcast|windy|storm]] [--storm-at KM,BEARING[,RADIUS_KM][,shower|thunder|severe|supercell]] [--squall-at KM,BEARING[,LENGTH_KM]] [--strike cg|ic,KM,BEARING@SECONDS] [--flight-menu SECONDS] [--pause-menu flight|places|radio|weather|game|settings[:SECTION]|controls|failures|logbook|briefing[:PAGE]|debrief[@SECONDS]] [--settings general|graphics|sound|camera|vr|controls|map|multiplayer|network] [--airport CODE [--runway 28L] [--approach | --stand]] [--route \"KSFO OAK 37.9,-122.1 KSMF\"] [--simbrief USER_OR_ID] [--challenge first|crosswind|night|mountain|rain|short|jumbo|paro] [--fly-approach AIRPORT,APPROACH[,TRANSITION] [--missed | --surprise SEED] [--hand] [--approach-student clean|low,drift,fast] [--minimums FT] [--approach-skip SECS|final]] [--pick-approach QUERY[,RUNWAY[,TRANSITION]]] [--trainer-overlays gates,profile,plate|all|none|bare] [--make-approach-video \"CITY, AIRPORT OR RUNWAY\" [--dry-run] [--out FOLDER_OR_FILE.mp4] (and the trainer and --video-* options below)] [--approach-video OUT.mp4 [--video-size WxH|720p|1080p|4k] [--video-fps N] [--video-overlays clean|default|coach,gates,profile,plate,notice] [--video-view cockpit|chase|cuts|360] [--video-quality best|high|compact] [--video-narration brief|full|off] [--video-max-seconds N] [--video-tile-timeout SECS] [--video-head-motion] [--ffmpeg PATH]] [--tag-360 FILE.mp4] [--aircraft KEY] [--max-zoom 8..19] [--cockpit | --chase | --tail-view | --vr] [--fov DEG] [--windowed | --fullscreen] [--width PX --height PX] [--no-vsync] [--no-taa] [--graphics very-low|low|medium|high|ultra] [--storm-quality low|medium|high|ultra] [--contrails | --no-contrails] [--gusts | --no-gusts] [--dynamic FPS] [--render-scale 0.35..2] [--upscaler bilinear|fsr1|fsr3|fsr4] [--fsr4-install] [--atc-install] [--framegen-install] [--full-map] [--no-scenery] [--headless] [--minimap plan|satellite] [--minimap-up north|heading] [--fps-log] [--bench SECONDS] [--mute] [--lang CODE] [--fuel 0..1] [--cold] [--arcade] [--mcp | --no-mcp] [--mcp-port PORT] [--udp [PORT]] [--udp-lan] [--udp-key KEY] [--offline] [--imagery URL_TEMPLATE] [--google | --no-google] [--photoreal | --no-photoreal] [--photo-detail low|medium|high|ultra] [--no-pave] [--google-key KEY] [--hold SECONDS] [--livery N] [--still] [--boost-at SECONDS] [--stage-at SECONDS] [--engines GROUP] [--ship] [--damage ...] [--heli-crash rotor-strike|hard-landing|collapse|skid-tear|tail-strike|rollover|overspeed]";
 
 pub(crate) fn parse_args() -> Args {
     let v: Vec<String> = std::env::args().skip(1).collect();
@@ -487,6 +491,9 @@ pub(crate) fn parse_args_from(v: &[String]) -> Result<Args, String> {
         arcade: false,
         mcp: true,
         mcp_port: mcp::rpc::DEFAULT_PORT,
+        udp: None,
+        udp_lan: false,
+        udp_key: None,
     };
     let mut i = 0;
     let req = |flag: &str, i: usize| -> Result<&str, String> {
@@ -1201,6 +1208,24 @@ pub(crate) fn parse_args_from(v: &[String]) -> Result<Args, String> {
                 }
                 a.mcp_port = p;
             }
+            "--udp" => {
+                match v.get(i + 1).filter(|s| !s.starts_with("--")) {
+                    Some(s) => a.udp = Some(s.parse().ok().filter(|p| *p != 0).ok_or_else(|| format!("{flag}: invalid port '{s}'"))?),
+                    None => {
+                        a.udp.get_or_insert(remote::DEFAULT_PORT);
+                        used = 1;
+                    }
+                }
+            }
+            "--udp-key" => {
+                a.udp_key = Some(req(flag, i)?.trim().to_string());
+                a.udp.get_or_insert(remote::DEFAULT_PORT);
+            }
+            "--udp-lan" => {
+                a.udp_lan = true;
+                a.udp.get_or_insert(remote::DEFAULT_PORT);
+                used = 1;
+            }
             "--photo-detail" => {
                 let s = req(flag, i)?;
                 a.photo_detail = Some(gmaps::Detail::parse(s).ok_or_else(|| format!("{flag} takes low, medium, high or ultra, got '{s}'"))?);
@@ -1288,7 +1313,7 @@ pub(crate) fn parse_args_from(v: &[String]) -> Result<Args, String> {
         a.headless = true;
         a.no_hud = true;
         // (a render run serves nobody: no MCP port)
-        a.mcp = false;
+        (a.mcp, a.udp) = (false, None);
         a.start_view = Some(if o.view == crate::approachvideo::View::Chase { 0 } else { 1 });
         a.video = Some(o);
     } else if a.video_flags {
@@ -1358,6 +1383,12 @@ mod cli_tests {
         assert!(parse_args_from(&s(&["--cam-move", "20,10,0,0,30,0,0,30"])).is_err());
         assert!(parse_args_from(&s(&["--cam-fixed", "1,2,3"])).is_err());
         assert!(parse_args_from(&s(&["--mcp-port", "0"])).is_err());
+        assert_eq!(parse_args_from(&s(&["--udp", "--mute"])).unwrap().udp, Some(42762));
+        let a = parse_args_from(&s(&["--udp", "49010", "--udp-lan"])).unwrap();
+        assert_eq!((a.udp, a.udp_lan), (Some(49010), true));
+        assert!(parse_args_from(&s(&["--udp", "0"])).is_err());
+        let a = parse_args_from(&s(&["--udp-key", "abc"])).unwrap();
+        assert_eq!((a.udp, a.udp_key.as_deref()), (Some(42762), Some("abc")));
     }
 
     #[test]

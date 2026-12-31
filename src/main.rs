@@ -133,6 +133,7 @@ mod apbar;
 mod plane;
 mod planner;
 mod profile;
+mod remote;
 mod render;
 mod single_sample;
 mod stroke_font;
@@ -1105,6 +1106,13 @@ struct Game {
     mcp_throttle: Option<f64>,
     /// the bound throttle axis's last reading, to notice the pilot moving it
     throttle_axis: Option<f64>,
+    /// control from other programs over UDP (remote.rs): the link, why it
+    /// could not open, what this run uses (the command line's, if given) and
+    /// what is saved
+    remote: Option<remote::Link>,
+    remote_err: Option<String>,
+    udp: remote::Prefs,
+    udp_saved: remote::Prefs,
     /// --bench: the frame times being gathered for the launcher's graphics test
     bench: Option<Bench>,
     /// the checklists' ticks (checklist.rs), and the controllers (atc.rs)

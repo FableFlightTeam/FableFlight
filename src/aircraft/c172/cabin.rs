@@ -1320,7 +1320,6 @@ fn switches(b: &mut Builder) {
     b.add("parking brake", G_FUSE, p, Anim::slide(Drive::new(Input::ParkingBrake, 0.04), Vec3::Z), PARK_BRAKE, Vec3::Z, None);
 }
 
-#[cfg(test)]
 pub const MOUSE_ACTIONS: &[&str] = &["prop_up", "prop_down", "cowl_open", "cowl_close", "brake_left", "brake_right", "nav_next", "nav_prev", "adf_next", "adf_prev", "landing_lights", "fuel_valve", "fuel_next", "fuel_prev",
     // (an airliner's or business jet's autoflight panel: the G650's Guidance Panel)
     "ap_vs", "ap_vs_up", "ap_vs_down", "ap_at", "ap_spd_up", "ap_spd_down",

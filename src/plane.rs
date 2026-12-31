@@ -2051,6 +2051,18 @@ impl Plane {
         }
         self.trim_deg()
     }
+    /// Puts the trim where its indicator reads `g` (see `trim_gauge`); a helicopter's cyclic, fore and aft.
+    pub fn set_trim_gauge(&mut self, g: f64) {
+        let g = g.clamp(0.0, 1.0);
+        if let Some(h) = self.heli_mut() {
+            h.trim.x = 2.0 * g - 1.0;
+            h.afcs.sync();
+        } else if self.airframe.is_some() {
+            self.pitch_trim = 2.0 * g - 1.0;
+        } else {
+            self.trim = 0.29 * g - 0.05;
+        }
+    }
     /// The trim indicator's position, 0 full nose down .. 1 full nose up.
     pub fn trim_gauge(&self) -> f64 {
         if self.airframe.is_some() { 0.5 * (self.pitch_trim + 1.0) } else { (self.trim + 0.05) / 0.29 }
