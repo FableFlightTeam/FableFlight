@@ -428,6 +428,7 @@ impl Game {
                     });
                 });
                 padui::follow_focus(ui);
+                menu::page_keys(ui);
             });
             ui.expand_to_include_rect(screen);
         });
