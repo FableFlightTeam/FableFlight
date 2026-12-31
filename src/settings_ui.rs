@@ -15,6 +15,8 @@
 //! Google key (gmaps.rs).
 use crate::menu::{self, ACCENT, DIM, TEXT};
 use crate::padui::{self, Hint};
+use crate::bind::Grab;
+use crate::response::{self, Curve, Measure, Response};
 use crate::{bind, geo, gmaps, i18n, mp, mp_proto, padmap, t, tiles3d, Game};
 use egui::{pos2, vec2, Align, Align2, Color32, Layout, Painter, Pos2, Rect, RichText, Sense, Stroke, Ui};
 
@@ -321,7 +323,7 @@ pub fn show(ctx: &egui::Context, game: &mut Game, in_flight: bool) -> bool {
 impl Game {
     pub(crate) fn settings_screen(&mut self, ctx: &egui::Context, in_flight: bool) -> bool {
         let screen = ctx.content_rect();
-        if !in_flight {
+        if !in_flight && !self.binds.waiting() {
             match menu::page_turn(ctx) {
                 0 => {}
                 d => self.settings_sec = self.settings_sec.cycle(d > 0),
@@ -432,6 +434,7 @@ impl Game {
             ui.expand_to_include_rect(screen);
         });
         FIND.with(|f| f.borrow_mut().clear());
+        self.binds_window(ctx);
         closed
     }
 
@@ -800,7 +803,6 @@ impl Game {
     }
 
     fn set_controls(&mut self, ui: &mut Ui) {
-        self.binds_capture_banner(ui);
         card(ui, t!("settings.mouse"), |ui| {
             row(ui, t!("settings.mouse_look_speed"), t!("settings.dragging_to_look_around"), |ui| {
                 ui.add(egui::Slider::new(&mut self.look_sens, 0.25..=3.0).logarithmic(true).custom_formatter(|v, _| format!("{v:.2}×")));
@@ -815,8 +817,8 @@ impl Game {
         // One search over every bindings table below (and the key reference).
         let words = menu::search_box(ui, "bindings", t!("menu.search_bindings"), ui.available_width().min(460.0));
         ui.add_space(6.0);
-        card(ui, t!("settings.gamepad"), |ui| self.binds_pad(ui, &words));
-        card(ui, t!("settings.joystick_axes"), |ui| self.binds_axes(ui, &words));
+        card(ui, t!("settings.axes"), |ui| self.binds_axes(ui, &words));
+        card(ui, t!("settings.gamepad_buttons"), |ui| self.binds_pad(ui, &words));
         card(ui, t!("settings.buttons_joystick_throttle_wheel"), |ui| self.binds_buttons(ui, &words));
         card(ui, t!("settings.keyboard"), |ui| self.binds_keys(ui, &words));
         if ui.add_enabled_ui(self.binds.capture.is_none(), |ui| menu::button(ui, t!("settings.reset_all_bindings"))).inner.clicked() {
@@ -1085,40 +1087,179 @@ impl Game {
 
     // ---- joysticks, pedals and keys (bind.rs)
 
-    /// While waiting for an axis, button or key to bind: what to do, and Cancel.
-    fn binds_capture_banner(&mut self, ui: &mut Ui) {
+    /// The window over the settings while an axis, button or key is being
+    /// bound or an axis adjusted: what to do, how it is going, and Cancel.
+    /// Nothing under it can be worked meanwhile.
+    fn binds_window(&mut self, ctx: &egui::Context) {
         use bind::{Capture, ACTIONS};
-        let Some(c) = self.binds.capture.clone() else { return };
-        let label = |id: &str| ACTIONS.iter().find(|a| a.id == id).map(|a| a.label()).unwrap_or("?");
-        let what = match &c {
-            Capture::Axis(a) => a.how().to_string(),
-            Capture::Button(id) => t!("settings.press_the_button_for", label(id)),
-            Capture::Key(id) => t!("settings.press_the_key_for_esc", label(id)),
-            Capture::Pad(id) => t!("settings.press_a_button_for_or", padmap::label(id)),
-            Capture::PadAxis(a) => format!("{}: {}", a.label(), a.how()),
-        };
-        // From the pad: B held calls it off (a tap of B binds B), and how far through that is.
-        let from_pad = c.from_pad();
-        let cancelling = self.binds.pad_catch.cancelling(self.real);
-        egui::Frame::new().fill(ACCENT.gamma_multiply(0.22)).corner_radius(menu::R_PANEL).inner_margin(12.0).show(ui, |ui| {
-            ui.set_width(ui.available_width());
+        if let Some(t) = self.binds.tuning.as_mut() {
+            t.shown = self.real;
+        }
+        if !self.binds.waiting() {
+            return;
+        }
+        let w = (ctx.content_rect().width() - 80.0).clamp(240.0, 440.0);
+        let id = egui::Id::unique("binds_window");
+        let frame = egui::Frame::new().fill(menu::SURFACE).stroke(Stroke::new(1.0, ACCENT)).corner_radius(menu::R_PANEL).inner_margin(22.0);
+        // (above the settings' own area, whichever was touched last)
+        let modal = egui::Modal::new(id).area(egui::Modal::default_area(id).order(egui::Order::Tooltip)).backdrop_color(Color32::from_black_alpha(170)).frame(frame);
+        modal.show(ctx, |ui| {
+            ui.set_width(w);
+            let title = |ui: &mut Ui, verb: &str, what: &str| {
+                ui.label(RichText::new(format!("{verb}: {what}")).font(menu::body()).color(Color32::WHITE));
+                ui.add_space(10.0);
+            };
+            let say = |ui: &mut Ui, text: &str| {
+                ui.add(egui::Label::new(RichText::new(text).font(menu::label()).color(TEXT)).wrap());
+                ui.add_space(10.0);
+            };
+            if let Some(t) = self.binds.tuning.clone() {
+                title(ui, t!("settings.adjust"), t.what.label());
+                self.tuning_panel(ui, t, w);
+                return;
+            }
+            let Some(c) = self.binds.capture.clone() else { return };
+            let label = |id: &str| ACTIONS.iter().find(|a| a.id == id).map(|a| a.label()).unwrap_or("?");
+            match &c {
+                Capture::Axis(a) => {
+                    title(ui, t!("settings.assign"), a.label());
+                    say(ui, a.how());
+                    // Fills as the axis goes: it is taken at the end.
+                    ui.add(egui::ProgressBar::new(self.binds.capture_progress()).desired_height(8.0));
+                    ui.add_space(12.0);
+                }
+                Capture::Button(id) => say(ui, &t!("settings.press_the_button_for", label(id))),
+                Capture::Key(id) => say(ui, &t!("settings.press_the_key_for_esc", label(id))),
+                Capture::Pad(id) => say(ui, &t!("settings.press_a_button_for_or", padmap::label(id))),
+                Capture::PadAxis(a) => {
+                    title(ui, t!("settings.assign"), a.label());
+                    say(ui, a.how());
+                }
+            }
+            if let Some(name) = self.binds.pad_tried.as_ref().filter(|_| matches!(c, Capture::Axis(_) | Capture::Button(_))) {
+                let why = if matches!(c, Capture::Axis(_)) { t!("settings.that_is_another_device", name) } else { t!("settings.that_is_a_gamepad", name) };
+                ui.add(egui::Label::new(RichText::new(why).font(menu::label()).color(ACCENT)).wrap());
+                ui.add_space(10.0);
+            }
             ui.horizontal(|ui| {
-                ui.label(RichText::new(what).font(menu::body()).color(Color32::WHITE));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button(t!("settings.cancel")).clicked() {
-                        self.binds.capture = None;
-                    }
-                    if from_pad {
-                        ui.label(RichText::new(t!("settings.hold_to_cancel")).font(menu::caption()).color(Color32::WHITE));
-                        padui::glyphs(ui, "B", 20.0);
-                    }
-                });
+                if ui.button(t!("settings.cancel")).clicked() {
+                    self.binds.capture = None;
+                }
+                // From the pad: B held calls it off (a tap of B binds B), and how far through that is.
+                if c.from_pad() {
+                    padui::glyphs(ui, "B", 20.0);
+                    ui.label(RichText::new(t!("settings.hold_to_cancel")).font(menu::caption()).color(DIM));
+                }
             });
-            if cancelling > 0.0 {
+            let cancelling = self.binds.pad_catch.cancelling(self.real);
+            if c.from_pad() && cancelling > 0.0 {
                 ui.add(egui::ProgressBar::new(cancelling).desired_height(4.0));
             }
         });
-        ui.add_space(12.0);
+        // Something moves in it all the time.
+        ctx.request_repaint();
+    }
+
+    /// An axis's response, in its window: its curve and dead zone on one
+    /// graph, to be dragged into shape, and its calibration.
+    fn tuning_panel(&mut self, ui: &mut Ui, mut t: bind::Tuning, w: f32) {
+        let Some((mut r, sign)) = self.binds.response(t.what) else {
+            // (its binding has gone)
+            self.binds.tuning = None;
+            return;
+        };
+        let centred = t.what.centred();
+        let raw = self.binds.reading(t.what, self.pad_live);
+        let size = vec2(w, (w * 0.7).min(ui.ctx().content_rect().height() - 370.0).max(150.0));
+        let say = |ui: &mut Ui, text: &str| {
+            ui.add(egui::Label::new(RichText::new(text).font(menu::label()).color(TEXT)).wrap());
+            ui.add_space(8.0);
+        };
+        let pct = |v: f64| format!("{:.0}%", v * 100.0 + 0.0);
+        let key = |ui: &mut Ui, k: &str| {
+            if padui::active() {
+                padui::glyphs(ui, k, 20.0);
+            }
+        };
+        if let Some(m) = &t.measure {
+            say(ui, if centred { t!("settings.calibrate_centred") } else { t!("settings.calibrate_ends") });
+            measure_graph(ui, vec2(w, 90.0), m, sign, raw);
+            ui.add_space(8.0);
+            if centred {
+                say(ui, &t!("settings.calibrate_releases", m.releases.min(Measure::RELEASES), Measure::RELEASES));
+            }
+            let found = self.binds.measured().is_some();
+            ui.horizontal(|ui| {
+                key(ui, "A");
+                if ui.add_enabled(found, egui::Button::new(t!("settings.calibrate_done"))).clicked() {
+                    self.binds.tuning_done();
+                }
+                key(ui, "B");
+                if ui.button(t!("settings.cancel")).clicked() {
+                    self.binds.tuning_back();
+                }
+            });
+            return;
+        }
+        let was = r.clone();
+        response_graph(ui, size, centred, sign, &mut r, raw, &mut t.grab);
+        // The readings, under the graph: they name its two axes as well.
+        let (l, _) = ui.allocate_exact_size(vec2(w, 20.0), Sense::hover());
+        let of = |v: Option<f64>| v.map(pct).unwrap_or_else(|| "-".into());
+        let p = ui.painter();
+        p.text(l.left_center(), Align2::LEFT_CENTER, t!("settings.axis_position", of(raw.map(|v| r.travel(centred, sign, v)))), menu::caption(), DIM);
+        p.text(l.center(), Align2::CENTER_CENTER, t!("settings.dead_zone", pct(r.dead as f64)), menu::caption(), DIM);
+        p.text(l.right_center(), Align2::RIGHT_CENTER, t!("settings.axis_response", of(raw.map(|v| r.value(centred, sign, v)))), menu::caption(), DIM);
+        ui.add_space(4.0);
+        ui.add(egui::Label::new(RichText::new(t!("settings.graph_hint")).font(menu::caption()).color(DIM)).wrap());
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            for (name, soft) in [(t!("settings.shape_straight"), 0.0), (t!("settings.shape_soft"), 0.35), (t!("settings.shape_softer"), 0.7)] {
+                let shape = Curve::shaped(soft);
+                if ui.add(egui::Button::new(name).selected(r.curve == shape)).clicked() {
+                    r.curve = shape;
+                }
+            }
+        });
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            let mut inv = self.binds.inverted(t.what);
+            if menu::toggle(ui, &mut inv, t!("settings.invert")).changed() {
+                self.binds.flip(t.what);
+            }
+            if centred {
+                let mut split = r.curve.is_split();
+                if menu::toggle(ui, &mut split, t!("settings.split_sides")).changed() {
+                    r.curve.split(split);
+                }
+            }
+        });
+        ui.add_space(8.0);
+        if r != was {
+            self.binds.set_response(t.what, r);
+        }
+        let grab = t.grab;
+        if let Some(t) = self.binds.tuning.as_mut() {
+            t.grab = grab;
+        }
+        ui.horizontal_wrapped(|ui| {
+            key(ui, "A");
+            if ui.button(t!("settings.calibrate_done")).clicked() {
+                self.binds.tuning_done();
+            }
+            key(ui, "B");
+            if ui.button(t!("settings.cancel")).clicked() {
+                self.binds.tuning_back();
+            }
+            ui.add_space(16.0);
+            key(ui, "X");
+            if ui.add_enabled(raw.is_some(), egui::Button::new(t!("settings.calibrate"))).on_disabled_hover_text(t!("settings.move_it_first")).clicked() {
+                self.binds.start_measuring(self.real);
+            }
+            if ui.button(t!("settings.default")).clicked() {
+                self.binds.set_response(t.what, self.binds.default_response(t.what));
+            }
+        });
     }
 
     fn binds_devices(&mut self, ui: &mut Ui) {
@@ -1145,72 +1286,15 @@ impl Game {
         }
     }
 
-    /// The gamepad's flying layout (padmap.rs): the sticks and triggers,
-    /// then every action, each bound from the pad itself.
+    /// The gamepad's buttons (padmap.rs): every action, each bound from the pad itself.
     fn binds_pad(&mut self, ui: &mut Ui, words: &[String]) {
         use bind::Capture;
-        use padmap::{AxisSrc, PadAxis, Thumb};
-        let busy = self.binds.capture.is_some();
-        if self.pad_note.1 > self.real {
-            ui.add_space(4.0);
-            ui.label(RichText::new(&self.pad_note.0).font(menu::caption()).color(ACCENT));
-        }
+        let busy = self.binds.waiting();
+        self.pad_notice(ui);
         ui.add_space(8.0);
         let cw = ui.available_width();
         let mut lost = Vec::new();
         bind_grid(ui, "pad_binds", |ui| {
-            for a in PadAxis::ALL {
-                let src = self.binds.pad.axis(a);
-                if !menu::matches(words, &[a.label(), &src.map(|s| s.stick.spec()).unwrap_or_default()]) {
-                    continue;
-                }
-                grid_label(ui, a.label(), cw);
-                pad_cell(ui, src.map(|s| s.stick.spec()), self.binds.pad.axis_moved(a));
-                ui.horizontal(|ui| {
-                    if ui.add_enabled(!busy, egui::Button::new(t!("settings.change"))).clicked() {
-                        self.binds.start_capture(Capture::PadAxis(a));
-                    }
-                    if src.is_some() && ui.add_enabled(!busy, egui::Button::new(t!("settings.clear"))).clicked() {
-                        lost = self.binds.pad.set_axis(a, None);
-                    }
-                    if self.binds.pad.axis_moved(a) && ui.add_enabled(!busy, egui::Button::new(t!("settings.default"))).clicked() {
-                        lost = self.binds.pad.reset_axis(a);
-                    }
-                    if let Some(s) = src {
-                        let mut inv = s.inverted(a);
-                        if menu::toggle(ui, &mut inv, t!("settings.invert")).changed() {
-                            self.binds.pad.set_axis(a, Some(AxisSrc { sign: -s.sign, ..s }));
-                        }
-                    }
-                });
-                ui.end_row();
-            }
-            // Each thumbstick's dead zone, for a pad that drifts at rest.
-            for t in Thumb::ALL {
-                let mut d = self.binds.pad.dead(t);
-                grid_label(ui, t.label(), cw);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().slider_width = 70.0;
-                    if ui.add(egui::Slider::new(&mut d, 0.0..=padmap::DEAD_MAX).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)))
-                        .on_hover_text(t!("settings.dead_zone_how_much_travel"))
-                        .changed()
-                    {
-                        self.binds.pad.set_dead(t, d);
-                    }
-                });
-                ui.horizontal(|ui| {
-                    dead_zone_box(ui, t, d, self.pad_live);
-                    if d != t.default_dead() && ui.add_enabled(!busy, egui::Button::new(t!("settings.default"))).clicked() {
-                        self.binds.pad.set_dead(t, t.default_dead());
-                    }
-                });
-                ui.end_row();
-            }
-            // (one grid for both, so the columns line up)
-            for _ in 0..3 {
-                ui.allocate_space(vec2(0.0, 4.0));
-            }
-            ui.end_row();
             for &(id, _) in padmap::actions() {
                 let moved = self.binds.pad.is_moved(id);
                 let chord = self.binds.pad.chord(id);
@@ -1243,45 +1327,137 @@ impl Game {
         }
     }
 
-    fn binds_axes(&mut self, ui: &mut Ui, words: &[String]) {
-        use bind::{AxisAct, Capture};
-        let busy = self.binds.capture.is_some();
+    /// What a gamepad's action or axis has just lost to another.
+    fn pad_notice(&self, ui: &mut Ui) {
+        if self.pad_note.1 > self.real {
+            ui.add_space(4.0);
+            ui.label(RichText::new(&self.pad_note.0).font(menu::caption()).color(ACCENT));
+        }
+    }
 
-        let cw = ui.available_width();
-        bind_grid(ui, "bind_axes", |ui| {
-            let shown: Vec<_> = AxisAct::ALL.into_iter().filter(|a| menu::matches(words, &[a.label(), &self.binds.describe_axis(*a).unwrap_or_default()])).collect();
-            for a in shown {
-                grid_label(ui, a.label(), cw);
-                binding_cell(ui, self.binds.describe_axis(a), false);
-                ui.horizontal(|ui| {
-                    if ui.add_enabled(!busy, egui::Button::new(t!("settings.assign"))).clicked() {
-                        self.binds.start_capture(Capture::Axis(a));
-                    }
-                    if self.binds.axes.contains_key(&a) && ui.button(t!("settings.clear")).clicked() {
-                        self.binds.axes.remove(&a);
-                    }
-                });
-                ui.horizontal(|ui| {
-                    // 0 until the axis moves.
-                    if let Some(v) = self.binds.axis(a).or_else(|| self.binds.axes.contains_key(&a).then_some(0.0)) {
-                        let f = if a.centred() { (v as f32 + 1.0) * 0.5 } else { v as f32 };
-                        ui.add(egui::ProgressBar::new(f).desired_width(64.0).desired_height(6.0));
-                    }
-                    // the dead zone.
-                    if let Some(b) = self.binds.axes.get_mut(&a) {
-                        ui.spacing_mut().slider_width = 70.0;
-                        ui.add(egui::Slider::new(&mut b.dead, 0.0..=0.3).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)))
-                            .on_hover_text(t!("settings.dead_zone_how_much_travel"));
-                        // The sign is learnt when binding; this flips it.
-                        let mut inv = b.sign < 0.0;
-                        if menu::toggle(ui, &mut inv, t!("settings.invert")).changed() {
-                            b.sign = -b.sign;
-                        }
-                    }
-                });
-                ui.end_row();
+    /// The devices with axes: (which, name, whether it is a gamepad with a
+    /// layout of its own, whether it is plugged in). A joystick that has
+    /// axes bound is there unplugged too.
+    fn axis_devices(&self) -> Vec<(bind::Uuid, String, bool, bool)> {
+        let mut all: Vec<(bind::Uuid, String, bool, bool)> = Vec::new();
+        for (_, p) in self.gilrs.iter().flat_map(|g| g.gamepads()) {
+            if all.iter().all(|d| d.0 != p.uuid()) {
+                // (one with a joystick's bindings no longer works as a gamepad)
+                let pad = !self.binds.uses(&p.uuid()) && is_pad(p.mapping_source() == gilrs::MappingSource::SdlMappings, p.vendor_id(), p.name());
+                all.push((p.uuid(), p.name().to_string(), pad, true));
+            }
+        }
+        for a in bind::AxisAct::ALL {
+            if let Some(b) = self.binds.axes.get(&a).filter(|b| all.iter().all(|d| d.0 != b.dev)) {
+                all.push((b.dev, b.name.clone(), false, false));
+            }
+        }
+        all
+    }
+
+    /// What each axis of a device flies: the device is chosen on top, and
+    /// the table is the same for a joystick and a gamepad.
+    fn binds_axes(&mut self, ui: &mut Ui, words: &[String]) {
+        let devices = self.axis_devices();
+        let key = egui::Id::unique("axes_device");
+        let chosen: Option<bind::Uuid> = ui.data(|d| d.get_temp(key));
+        let Some((dev, _, pad, here)) = devices.iter().find(|d| Some(d.0) == chosen).or(devices.first()).cloned() else {
+            note(ui, t!("settings.no_joystick_pedals_or_gamepad"));
+            return;
+        };
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            for (uuid, name, _, here) in &devices {
+                let name = if *here { name.clone() } else { t!("settings.unplugged", name) };
+                if menu::choice(ui, &name, *uuid == dev, 0.0).clicked() {
+                    ui.data_mut(|d| d.insert_temp(key, *uuid));
+                }
             }
         });
+        if pad {
+            self.pad_notice(ui);
+        }
+        ui.add_space(8.0);
+        let cw = ui.available_width();
+        bind_grid(ui, "bind_axes", |ui| {
+            if pad {
+                self.pad_axes(ui, words, cw);
+            } else {
+                self.stick_axes(ui, words, cw, dev, here);
+            }
+        });
+        if !pad && self.binds.axes.values().all(|b| b.dev != dev) {
+            // Nothing to adjust yet: say how to get there.
+            ui.add_space(12.0);
+            note(ui, t!("settings.axis_graph_none"));
+        }
+    }
+
+    /// The rows of a gamepad's axes.
+    fn pad_axes(&mut self, ui: &mut Ui, words: &[String], cw: f32) {
+        let busy = self.binds.waiting();
+        let mut lost = Vec::new();
+        for a in padmap::PadAxis::ALL {
+            let spec = self.binds.pad.axis(a).map(|s| s.stick.spec());
+            let moved = self.binds.pad.axis_moved(a);
+            if !menu::matches(words, &[a.label(), spec.as_deref().unwrap_or_default()]) {
+                continue;
+            }
+            grid_label(ui, a.label(), cw);
+            pad_cell(ui, spec.clone(), moved);
+            ui.horizontal(|ui| {
+                if ui.add_enabled(!busy, egui::Button::new(t!("settings.assign"))).clicked() {
+                    self.binds.start_capture(bind::Capture::PadAxis(a));
+                }
+                // (one or the other, for the row to fit: from its default it can be cleared again)
+                if moved {
+                    if ui.add_enabled(!busy, egui::Button::new(t!("settings.default"))).clicked() {
+                        lost = self.binds.pad.reset_axis(a);
+                    }
+                } else if spec.is_some() && ui.add_enabled(!busy, egui::Button::new(t!("settings.clear"))).clicked() {
+                    lost = self.binds.pad.set_axis(a, None);
+                }
+                if spec.is_some() && ui.add_enabled(!busy, egui::Button::new(t!("settings.adjust"))).clicked() {
+                    self.binds.start_tuning(bind::Tuned::Pad(a), self.real);
+                }
+            });
+            ui.end_row();
+        }
+        if !lost.is_empty() {
+            self.pad_note = (t!("settings.no_longer_bound", lost.join(", ")), self.real + 8.0);
+        }
+    }
+
+    /// The rows of a joystick's axes (pedals', a throttle's). What is on
+    /// another device shows dim, and can be taken over.
+    fn stick_axes(&mut self, ui: &mut Ui, words: &[String], cw: f32, dev: bind::Uuid, here: bool) {
+        let busy = self.binds.waiting();
+        for a in bind::AxisAct::ALL {
+            let what = self.binds.describe_axis(a);
+            if !menu::matches(words, &[a.label(), what.as_deref().unwrap_or_default()]) {
+                continue;
+            }
+            let own = self.binds.axes.get(&a).is_some_and(|b| b.dev == dev);
+            grid_label(ui, a.label(), cw);
+            ui.scope(|ui| {
+                if !own && what.is_some() {
+                    ui.multiply_opacity(0.45);
+                }
+                binding_cell(ui, what, false);
+            });
+            ui.horizontal(|ui| {
+                if ui.add_enabled(!busy && here, egui::Button::new(t!("settings.assign"))).clicked() {
+                    self.binds.start_axis_capture(a, dev);
+                }
+                if own && ui.add_enabled(!busy, egui::Button::new(t!("settings.clear"))).clicked() {
+                    self.binds.axes.remove(&a);
+                }
+                if own && ui.add_enabled(!busy, egui::Button::new(t!("settings.adjust"))).clicked() {
+                    self.binds.start_tuning(bind::Tuned::Joy(a), self.real);
+                }
+            });
+            ui.end_row();
+        }
     }
 
     fn binds_buttons(&mut self, ui: &mut Ui, words: &[String]) {
@@ -1341,55 +1517,138 @@ impl Game {
     }
 }
 
-/// the grid every bindings table shares, so their columns line up.
-/// Where a thumbstick (or the triggers) is now, against its dead zone: a
-/// box with the zone shaded and a dot for the stick, lit once it gets
-/// through; the triggers as two bars. Then how far off centre it reads, to
-/// see what a pad at rest drifts to.
-fn dead_zone_box(ui: &mut Ui, t: padmap::Thumb, d: f32, live: Option<padmap::Live>) {
-    let side = 56.0;
-    let (r, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
-    let p = ui.painter();
-    let zone = ACCENT.gamma_multiply(0.22);
-    p.rect_filled(r, 3.0, Color32::from_black_alpha(90));
-    let v = live.map(|l| l.at(t)).unwrap_or_default();
-    let lit = live.map(|l| l.through(t, d)).unwrap_or_default();
-    if t == padmap::Thumb::Triggers {
-        // LT and RT, filling up from the bottom; the zone along the bottom.
-        let gap = 6.0;
-        let w = (side - gap * 3.0) * 0.5;
-        for (i, (v, lit)) in v.into_iter().zip(lit).enumerate() {
-            let x = r.left() + gap + i as f32 * (w + gap);
-            let bar = Rect::from_min_max(pos2(x, r.top() + 4.0), pos2(x + w, r.bottom() - 4.0));
-            p.rect_stroke(bar, 1.0, Stroke::new(1.0, DIM), egui::StrokeKind::Inside);
-            p.rect_filled(Rect::from_min_max(pos2(bar.left(), bar.bottom() - bar.height() * d), bar.max), 0.0, zone);
-            if live.is_some() {
-                let col = if lit { ACCENT } else { TEXT };
-                p.rect_filled(Rect::from_min_max(pos2(bar.left(), bar.bottom() - bar.height() * v.clamp(0.0, 1.0)), bar.max), 0.0, col.gamma_multiply(0.8));
+/// An axis's response: across, where it is along its travel; up, what the
+/// aircraft gets. The points and the edges of the dead zone (shaded) are
+/// dragged, a click puts a point on, a right click takes it off. The dot is
+/// the axis now.
+fn response_graph(ui: &mut Ui, size: egui::Vec2, centred: bool, sign: f32, r: &mut Response, raw: Option<f32>, grab: &mut Option<Grab>) {
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    // Room for the points at the ends.
+    let g = rect.shrink(9.0);
+    let lo = if centred { -1.0 } else { 0.0 };
+    let at = |x: f32, y: f32| pos2(egui::lerp(g.x_range(), (x - lo) / (1.0 - lo)), egui::lerp(g.bottom()..=g.top(), (y - lo) / (1.0 - lo)));
+    let back = |p: Pos2| (lo + (p.x - g.left()) / g.width() * (1.0 - lo), lo + (g.bottom() - p.y) / g.height() * (1.0 - lo));
+    // The curve's points are on the travel past the dead zone.
+    let place = |d: f32, less: bool, q: [f32; 2]| {
+        let (x, y) = (d + q[0] * (1.0 - d), q[1]);
+        if less { at(-x, -y) } else { at(x, y) }
+    };
+    let on_curve = |d: f32, p: Pos2| {
+        let (x, y) = back(p);
+        let less = centred && x < 0.0;
+        let k = if less { -1.0 } else { 1.0 };
+        (less, [(x * k - d) / (1.0 - d), (y * k).clamp(0.0, 1.0)])
+    };
+    let sides: &[bool] = if centred { &[false, true] } else { &[false] };
+    // What there is to take hold of at a place: a point first, then the dead zone's edge.
+    let hit = |r: &Response, p: Pos2| {
+        let points = sides.iter().flat_map(|&less| r.curve.side(less).iter().enumerate().map(move |(i, q)| (Grab::Point(less, i), place(r.dead, less, *q).distance(p))));
+        let nearest = points.filter(|(_, d)| *d < 12.0).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(g, _)| g);
+        nearest.or_else(|| sides.iter().any(|&less| (at(if less { -r.dead } else { r.dead }, 0.0).x - p.x).abs() < 7.0).then_some(Grab::Dead))
+    };
+    if resp.drag_started_by(egui::PointerButton::Primary) {
+        *grab = ui.input(|i| i.pointer.press_origin()).and_then(|p| hit(r, p));
+    }
+    if let (Some(h), Some(p), true) = (*grab, resp.interact_pointer_pos(), resp.dragged_by(egui::PointerButton::Primary)) {
+        match h {
+            Grab::Dead => r.dead = ((back(p).0.abs() * 100.0).round() / 100.0).clamp(0.0, response::DEAD_MAX),
+            Grab::Point(less, i) => {
+                // (kept on its own side, wherever the pointer goes)
+                let (x, y) = back(p);
+                let k = if less { -1.0 } else { 1.0 };
+                r.curve.drag(less, i, [(x * k - r.dead) / (1.0 - r.dead), (y * k).clamp(0.0, 1.0)]);
             }
         }
-    } else {
-        // Each way reads nothing inside its band: a cross, shaded.
-        let (c, h) = (r.center(), side * 0.5);
-        p.rect_filled(Rect::from_center_size(c, vec2(side * d, side)), 0.0, zone);
-        p.rect_filled(Rect::from_center_size(c, vec2(side, side * d)), 0.0, zone);
-        p.line_segment([pos2(c.x, r.top()), pos2(c.x, r.bottom())], Stroke::new(1.0, DIM.gamma_multiply(0.5)));
-        p.line_segment([pos2(r.left(), c.y), pos2(r.right(), c.y)], Stroke::new(1.0, DIM.gamma_multiply(0.5)));
-        if live.is_some() {
-            let dot = pos2(c.x + v[0].clamp(-1.0, 1.0) * h, c.y - v[1].clamp(-1.0, 1.0) * h);
-            p.circle_filled(dot, 3.5, if lit[0] || lit[1] { ACCENT } else { TEXT });
+    }
+    if resp.drag_stopped() {
+        *grab = None;
+    }
+    if let Some(p) = resp.interact_pointer_pos() {
+        if resp.clicked() && !matches!(hit(r, p), Some(Grab::Point(..))) {
+            let (less, q) = on_curve(r.dead, p);
+            r.curve.add(less, q);
+        } else if resp.secondary_clicked() {
+            if let Some(Grab::Point(less, i)) = hit(r, p) {
+                r.curve.remove(less, i);
+            }
         }
     }
-    p.rect_stroke(r, 3.0, Stroke::new(1.0, DIM), egui::StrokeKind::Inside);
-    // The reading, in the slider's terms.
-    let text = match live {
-        Some(_) => {
-            let (a, b) = if t == padmap::Thumb::Triggers { ("LT", "RT") } else { ("X", "Y") };
-            format!("{a} {:.0}%  {b} {:.0}%", v[0].abs() * 100.0, v[1].abs() * 100.0)
+    let over = grab.or_else(|| resp.hover_pos().and_then(|p| hit(r, p)));
+    match over {
+        Some(Grab::Dead) => ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal),
+        Some(Grab::Point(..)) => ui.ctx().set_cursor_icon(egui::CursorIcon::Grab),
+        None if resp.hovered() => ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair),
+        None => {}
+    }
+
+    let p = ui.painter();
+    p.rect_filled(rect, 3.0, Color32::from_black_alpha(90));
+    let faint = Stroke::new(1.0, DIM.gamma_multiply(0.35));
+    p.hline(rect.x_range(), at(0.0, 0.0).y, faint);
+    p.vline(at(0.0, 0.0).x, rect.y_range(), faint);
+    p.line_segment([at(lo, lo), at(1.0, 1.0)], faint);
+    let edge = Stroke::new(if over == Some(Grab::Dead) { 2.0 } else { 1.0 }, ACCENT.gamma_multiply(0.7));
+    let from = if centred { -r.dead } else { 0.0 };
+    p.rect_filled(Rect::from_x_y_ranges(at(from, 0.0).x..=at(r.dead, 0.0).x, rect.y_range()), 0.0, ACCENT.gamma_multiply(0.22));
+    for &less in sides {
+        let x = at(if less { -r.dead } else { r.dead }, 0.0).x;
+        p.vline(x, rect.y_range(), edge);
+        // (its grip)
+        p.rect_filled(Rect::from_center_size(pos2(x, rect.bottom() - 14.0), vec2(6.0, 18.0)), 2.0, ACCENT);
+    }
+    // As it is worked out for the aircraft, on an axis read just as it is drawn.
+    let shown = Response { cal: None, ..r.clone() };
+    const N: usize = 160;
+    let line = (0..=N).map(|i| egui::lerp(lo..=1.0, i as f32 / N as f32)).map(|x| at(x, shown.curve.at(if x.abs() <= r.dead { 0.0 } else { (x.signum() * (x.abs() - r.dead) / (1.0 - r.dead)) as f64 }) as f32)).collect();
+    p.add(egui::Shape::line(line, Stroke::new(2.0, ACCENT)));
+    for &less in sides {
+        // (the mirrored side's points fainter: they move with the others)
+        let own = !less || r.curve.is_split();
+        for (i, q) in r.curve.side(less).iter().enumerate() {
+            let c = place(r.dead, less, *q);
+            let big = over == Some(Grab::Point(less, i));
+            p.circle_filled(c, if big { 7.0 } else { 5.5 }, menu::SURFACE);
+            p.circle_stroke(c, if big { 7.0 } else { 5.5 }, Stroke::new(2.0, if own { ACCENT } else { ACCENT.gamma_multiply(0.5) }));
         }
-        None => t!("settings.no_gamepad").to_string(),
-    };
-    ui.add_sized(vec2(96.0, side), egui::Label::new(RichText::new(text).font(menu::caption()).color(DIM)));
+    }
+    if let Some(v) = raw {
+        let c = at(r.travel(centred, sign, v) as f32, r.value(centred, sign, v) as f32);
+        p.circle_filled(c, 5.0, menu::SURFACE);
+        p.circle_filled(c, 3.5, Color32::WHITE);
+    }
+    p.rect_stroke(rect, 3.0, Stroke::new(1.0, DIM), egui::StrokeKind::Inside);
+}
+
+/// An axis being calibrated: the travel found so far shaded, where it has
+/// come to rest as upright lines, and a dot for where it is now.
+fn measure_graph(ui: &mut Ui, size: egui::Vec2, m: &Measure, sign: f32, raw: Option<f32>) {
+    let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(r, 3.0, Color32::from_black_alpha(90));
+    let g = r.shrink(9.0);
+    let x = |v: f32| egui::lerp(g.x_range(), (v.clamp(-1.0, 1.0) * sign + 1.0) * 0.5);
+    if let Some((lo, hi)) = m.range {
+        p.rect_filled(Rect::from_two_pos(pos2(x(lo), r.top()), pos2(x(hi), r.bottom())), 0.0, ACCENT.gamma_multiply(0.22));
+    }
+    p.hline(g.x_range(), g.center().y, Stroke::new(1.0, DIM.gamma_multiply(0.35)));
+    if m.centred {
+        for v in &m.rests {
+            p.vline(x(*v), r.y_range(), Stroke::new(1.5, ACCENT));
+        }
+    }
+    if let Some(v) = raw {
+        p.circle_filled(pos2(x(v), g.center().y), 7.0, menu::SURFACE);
+        p.circle_filled(pos2(x(v), g.center().y), 5.0, Color32::WHITE);
+    }
+    p.rect_stroke(r, 3.0, Stroke::new(1.0, ACCENT), egui::StrokeKind::Inside);
+}
+
+/// the grid every bindings table shares, so their columns line up.
+/// Whether a device is a gamepad, which has a layout of its own, and not a
+/// joystick, pedals or a throttle: one gilrs has a layout for, or that says so.
+fn is_pad(known: bool, vendor: Option<u16>, name: &str) -> bool {
+    let n = name.to_lowercase();
+    known || vendor == Some(0x045e) || ["xbox", "x-box", "gamepad"].iter().any(|w| n.contains(w))
 }
 
 fn bind_grid(ui: &mut Ui, id: &str, body: impl FnOnce(&mut Ui)) {
@@ -1454,6 +1713,83 @@ mod tests {
         assert_eq!(crate::menu::Page::parse("graphics"), None);
     }
 
+    /// The response graph worked with the mouse, a frame per list of events.
+    fn work(r: &mut Response, centred: bool, frames: &[Vec<egui::Event>]) -> Option<Grab> {
+        let (ctx, mut grab) = (egui::Context::default(), None);
+        // (two frames first: egui measures an area in its first and only then lets it be worked)
+        for (i, events) in [Vec::new(), Vec::new()].iter().chain(frames).enumerate() {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 500.0))), time: Some(i as f64 * 0.05), events: events.clone(), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                egui::Area::new(egui::Id::unique("graph")).fixed_pos(Pos2::ZERO).show(ui.ctx(), |ui| response_graph(ui, vec2(418.0, 318.0), centred, 1.0, r, Some(0.3), &mut grab));
+            });
+            out.textures_delta.clear();
+        }
+        grab
+    }
+
+    /// (the graph is 400 x 300 inside its margin)
+    fn spot(x: f32, y: f32) -> Pos2 {
+        pos2(9.0 + (x + 1.0) * 200.0, 9.0 + (1.0 - y) * 150.0)
+    }
+
+    fn press(p: Pos2, button: egui::PointerButton, pressed: bool) -> Vec<egui::Event> {
+        vec![egui::Event::PointerMoved(p), egui::Event::PointerButton { pos: p, button, pressed, modifiers: Default::default() }]
+    }
+
+    #[test]
+    fn the_graph_is_edited_with_the_mouse() {
+        use egui::PointerButton::{Primary, Secondary};
+        let click = |p, b| [press(p, b, true), press(p, b, false)];
+        let drag = |a: Pos2, b: Pos2| vec![press(a, Primary, true), vec![egui::Event::PointerMoved(a.lerp(b, 0.5))], vec![egui::Event::PointerMoved(b)], press(b, Primary, false)];
+        let near = |r: &Response, less: bool, want: &[[f32; 2]]| {
+            let got = r.curve.side(less);
+            assert!(got.len() == want.len() && got.iter().zip(want).all(|(a, b)| (a[0] - b[0]).abs() < 0.02 && (a[1] - b[1]).abs() < 0.02), "{got:?} {want:?}");
+        };
+        let mut r = Response::new(0.0);
+        r.dead = 0.2;
+        // A click puts a point on (half way along the travel past the dead zone).
+        work(&mut r, true, &click(spot(0.6, 0.2), Primary));
+        near(&r, false, &[[0.5, 0.2]]);
+        // Dragged, and by its mirror image on the other side.
+        assert_eq!(work(&mut r, true, &drag(spot(0.6, 0.2), spot(0.68, 0.4))), None);
+        near(&r, false, &[[0.6, 0.4]]);
+        work(&mut r, true, &drag(spot(-0.68, -0.4), spot(-0.6, -0.3)));
+        near(&r, false, &[[0.5, 0.3]]);
+        // The edge of the dead zone: the point keeps its place on the travel past it.
+        work(&mut r, true, &drag(spot(0.2, -0.8), spot(0.1, -0.8)));
+        assert!((r.dead - 0.1).abs() < 0.011, "{}", r.dead);
+        near(&r, false, &[[0.5, 0.3]]);
+        // Each side its own.
+        r.curve.split(true);
+        work(&mut r, true, &click(spot(-0.55, -0.3), Secondary));
+        near(&r, true, &[]);
+        near(&r, false, &[[0.5, 0.3]]);
+        // A throttle: from the corner up.
+        let mut r = Response::new(0.0);
+        work(&mut r, false, &click(spot(0.0, 0.5), Primary));
+        near(&r, false, &[[0.5, 0.75]]);
+    }
+
+    #[test]
+    fn pads_and_joysticks_are_told_apart() {
+        assert!(is_pad(true, Some(0x054c), "PS4 Controller"));
+        assert!(is_pad(false, Some(0x045e), "Controller") && is_pad(false, None, "Xbox Wireless"));
+        assert!(!is_pad(false, Some(0x044f), "T.Flight Stick X") && !is_pad(false, None, "Rudder Pedals"));
+    }
+
+    #[test]
+    fn measure_graphs_do_not_panic() {
+        let ctx = egui::Context::default();
+        let mut m = Measure::new(true, 0.0);
+        for raw in [None, Some(0.1), Some(-0.9)] {
+            if let Some(v) = raw {
+                m.step(v, 1.0);
+            }
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| measure_graph(ui, vec2(300.0, 90.0), &m, -1.0, raw));
+            out.textures_delta.clear();
+        }
+    }
+
     #[test]
     fn controls_ui_does_not_panic() {
         let ctx = egui::Context::default();
@@ -1470,7 +1806,7 @@ mod tests {
                         });
                         let _words = menu::search_box(ui, "bindings", t!("menu.search_bindings"), ui.available_width().min(460.0));
                         ui.add_space(6.0);
-                        card(ui, t!("settings.gamepad"), |ui| {
+                        card(ui, t!("settings.gamepad_buttons"), |ui| {
                             let cw = ui.available_width();
                             bind_grid(ui, "pad_binds", |ui| {
                                 for a in padmap::PadAxis::ALL {
@@ -1498,7 +1834,7 @@ mod tests {
                                 }
                             });
                         });
-                        card(ui, t!("settings.joystick_axes"), |ui| {
+                        card(ui, t!("settings.axes"), |ui| {
                             let cw = ui.available_width();
                             bind_grid(ui, "bind_axes", |ui| {
                                 for a in bind::AxisAct::ALL {

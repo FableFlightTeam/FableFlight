@@ -5,11 +5,15 @@
 //! - An axis is bound by moving it the way that means "more": nose up,
 //!   right roll, right rudder, full throttle, brake pressed. Its sign is
 //!   learnt from that, so there is nothing to invert by hand.
+//! - An axis's calibration, dead zone and curve are its `Response`
+//!   (response.rs), adjusted in one window (`Tuning`), a gamepad's too.
 //! - A joystick button does what a key does (`Action::key`): the game's own
 //!   key handling then takes it, held or pressed.
 //! - A key moved elsewhere is translated back to the key it stands for as
 //!   it comes in (`map_key`), so the rest of the game is none the wiser.
 
+use crate::padmap::PadAxis;
+use crate::response::{Calibration, Measure, Response};
 use std::collections::HashMap;
 use winit::keyboard::KeyCode;
 
@@ -190,6 +194,52 @@ fn action(id: &str) -> Option<&'static Action> {
 /// A device: gilrs's UUID (stable across runs and ports) and its name.
 pub type Uuid = [u8; 16];
 
+/// An axis whose response can be adjusted.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum Tuned {
+    Joy(AxisAct),
+    /// a gamepad's, by what it does: the response is its stick's
+    Pad(PadAxis),
+}
+
+impl Tuned {
+    pub fn label(self) -> &'static str {
+        match self {
+            Tuned::Joy(a) => a.label(),
+            Tuned::Pad(a) => a.label(),
+        }
+    }
+
+    pub fn centred(self) -> bool {
+        match self {
+            Tuned::Joy(a) => a.centred(),
+            Tuned::Pad(_) => true,
+        }
+    }
+}
+
+/// What is held on the graph.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum Grab {
+    /// a point of the curve: whether on the side below the centre, and which
+    Point(bool, usize),
+    Dead,
+}
+
+/// An axis's response being adjusted, in its window over the settings. What
+/// is changed counts at once; `back` undoes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tuning {
+    pub what: Tuned,
+    /// calibrating it
+    pub measure: Option<Measure>,
+    pub grab: Option<Grab>,
+    /// the response and sign it had
+    was: (Response, f32),
+    /// when the settings screen last showed it (real seconds): left behind, it is dropped
+    pub shown: f64,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct AxisBind {
     pub dev: Uuid,
@@ -198,9 +248,13 @@ pub struct AxisBind {
     pub code: u32,
     /// +1 or -1: the way that means "more"
     pub sign: f32,
-    /// dead zone: round the centre of a stick or pedals, at the idle end
-    /// of a throttle or brake (fraction of the travel)
-    pub dead: f32,
+    pub resp: Response,
+}
+
+impl AxisBind {
+    pub fn new(dev: Uuid, name: &str, code: u32, sign: f32, dead: f32) -> Self {
+        AxisBind { dev, name: name.to_string(), code, sign, resp: Response::new(dead) }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -209,6 +263,9 @@ pub struct ButtonBind {
     pub name: String,
     pub code: u32,
 }
+
+/// How far an axis has to move (of -1..1) to be taken for a binding.
+const CAPTURE_TRAVEL: f32 = 0.6;
 
 /// What is waiting for an input to be bound to it.
 #[derive(Clone, Debug, PartialEq)]
@@ -243,6 +300,13 @@ pub struct Bindings {
     /// joystick buttons pressed and let go since last asked: (action id, down)
     edges: Vec<(&'static str, bool)>,
     pub capture: Option<Capture>,
+    /// an axis whose response is being adjusted
+    pub tuning: Option<Tuning>,
+    /// another device worked than the one waited for (or a gamepad, for a
+    /// joystick's button): its name, to say why nothing happens
+    pub pad_tried: Option<String>,
+    /// the device an axis is waited for from, when one has been chosen
+    capture_dev: Option<Uuid>,
     /// the axes when the capture began, to see which one moves
     baseline: HashMap<(Uuid, u32), f32>,
     /// devices a preset has been offered to on its own (once each)
@@ -320,9 +384,12 @@ impl Bindings {
         if let Some(Capture::Axis(a)) = self.capture.clone() {
             let base = *self.baseline.entry((dev, code)).or_insert(v);
             let d = v - base;
-            if d.abs() > 0.6 {
+            if d.abs() > CAPTURE_TRAVEL && self.capture_dev.is_some_and(|only| only != dev) {
+                self.pad_tried = Some(name.to_string());
+            } else if d.abs() > CAPTURE_TRAVEL {
+                let new = self.rebound(a, AxisBind::new(dev, name, code, d.signum(), a.default_dead()));
                 self.axes.retain(|_, b| !(b.dev == dev && b.code == code));
-                self.axes.insert(a, AxisBind { dev, name: name.to_string(), code, sign: d.signum(), dead: a.default_dead() });
+                self.axes.insert(a, new);
                 self.capture = None;
             }
         }
@@ -349,7 +416,171 @@ impl Bindings {
     pub fn start_capture(&mut self, c: Capture) {
         self.baseline = self.axis_now.clone();
         self.pad_catch = Default::default();
+        self.tuning = None;
+        self.pad_tried = None;
+        self.capture_dev = None;
         self.capture = Some(c);
+    }
+
+    /// Waits for an axis of one device alone.
+    pub fn start_axis_capture(&mut self, a: AxisAct, dev: Uuid) {
+        self.start_capture(Capture::Axis(a));
+        self.capture_dev = Some(dev);
+    }
+
+    /// Waiting for an input to bind, or adjusting an axis: the devices then work
+    /// nothing else (the menus, the aircraft's buttons).
+    pub fn waiting(&self) -> bool {
+        self.capture.is_some() || self.tuning.is_some()
+    }
+
+    /// How far the axis moved the most has gone towards being taken (0..1).
+    pub fn capture_progress(&self) -> f32 {
+        let most = self.axis_now.iter().filter(|(k, _)| self.capture_dev.is_none_or(|dev| dev == k.0)).filter_map(|(k, v)| Some((v - self.baseline.get(k)?).abs())).fold(0.0, f32::max);
+        (most / CAPTURE_TRAVEL).min(1.0)
+    }
+
+    /// A new binding for an action: the same axis as before keeps its
+    /// calibration and curve, whatever its dead zone is now.
+    fn rebound(&self, a: AxisAct, new: AxisBind) -> AxisBind {
+        match self.axes.get(&a) {
+            Some(b) if b.dev == new.dev && b.code == new.code => AxisBind { resp: Response { dead: new.resp.dead, ..b.resp.clone() }, ..new },
+            _ => new,
+        }
+    }
+
+    /// Where the device's axis bound to an action is now (-1..1, its own way
+    /// round), None until it has moved.
+    pub fn raw(&self, a: AxisAct) -> Option<f32> {
+        let b = self.axes.get(&a)?;
+        self.axis_now.get(&(b.dev, b.code)).copied()
+    }
+
+    // ------------------------------------------------------------ adjusting an axis
+
+    /// An axis's response and sign; None when nothing is bound to it.
+    pub fn response(&self, w: Tuned) -> Option<(Response, f32)> {
+        match w {
+            Tuned::Joy(a) => self.axes.get(&a).map(|b| (b.resp.clone(), b.sign)),
+            Tuned::Pad(a) => self.pad.axis(a).map(|s| (self.pad.response(s.stick), s.sign)),
+        }
+    }
+
+    pub fn set_response(&mut self, w: Tuned, r: Response) {
+        match w {
+            Tuned::Joy(a) => {
+                if let Some(b) = self.axes.get_mut(&a) {
+                    b.resp = r;
+                }
+            }
+            Tuned::Pad(a) => {
+                if let Some(s) = self.pad.axis(a) {
+                    self.pad.set_response(s.stick, r);
+                }
+            }
+        }
+    }
+
+    /// Whether it is held the other way round from usual.
+    pub fn inverted(&self, w: Tuned) -> bool {
+        match w {
+            Tuned::Joy(a) => self.axes.get(&a).is_some_and(|b| b.sign < 0.0),
+            Tuned::Pad(a) => self.pad.axis(a).is_some_and(|s| s.inverted(a)),
+        }
+    }
+
+    /// Turns it round (a joystick's sign is learnt when binding; this flips it).
+    pub fn flip(&mut self, w: Tuned) {
+        match w {
+            Tuned::Joy(a) => {
+                if let Some(b) = self.axes.get_mut(&a) {
+                    b.sign = -b.sign;
+                }
+            }
+            Tuned::Pad(a) => {
+                if let Some(s) = self.pad.axis(a) {
+                    self.pad.set_axis(a, Some(crate::padmap::AxisSrc { sign: -s.sign, ..s }));
+                }
+            }
+        }
+    }
+
+    /// What it has before anything is adjusted.
+    pub fn default_response(&self, w: Tuned) -> Response {
+        match w {
+            Tuned::Joy(a) => Response::new(a.default_dead()),
+            Tuned::Pad(a) => Response::new(self.pad.axis(a).map_or(0.0, |s| s.stick.default_dead())),
+        }
+    }
+
+    /// Where it is now, as the device reads; None until it is heard from.
+    pub fn reading(&self, w: Tuned, pad: Option<crate::padmap::Live>) -> Option<f32> {
+        match w {
+            Tuned::Joy(a) => self.raw(a),
+            Tuned::Pad(a) => Some(pad?.at(self.pad.axis(a)?.stick)),
+        }
+    }
+
+    pub fn start_tuning(&mut self, what: Tuned, now: f64) {
+        let Some(was) = self.response(what) else { return };
+        self.capture = None;
+        self.tuning = Some(Tuning { what, measure: None, grab: None, was, shown: now });
+    }
+
+    pub fn start_measuring(&mut self, now: f64) {
+        if let Some(t) = self.tuning.as_mut() {
+            t.grab = None;
+            t.measure = Some(Measure::new(t.what.centred(), now));
+        }
+    }
+
+    /// Every frame: the calibration under way follows the axis, and a window
+    /// that is gone (the settings closed) lets go of the devices.
+    pub fn tuning_step(&mut self, pad: Option<crate::padmap::Live>, now: f64) {
+        if self.tuning.as_ref().is_some_and(|t| now - t.shown > 2.0) {
+            self.tuning = None;
+        }
+        let Some(raw) = self.tuning.as_ref().and_then(|t| self.reading(t.what, pad)) else { return };
+        if let Some(m) = self.tuning.as_mut().and_then(|t| t.measure.as_mut()) {
+            m.step(raw, now);
+        }
+    }
+
+    /// What the calibration under way has come to, once it is enough.
+    pub fn measured(&self) -> Option<(Calibration, Option<f32>)> {
+        let t = self.tuning.as_ref()?;
+        t.measure.as_ref()?.found(self.default_response(t.what).dead.min(0.05))
+    }
+
+    /// Done: takes the calibration under way (nothing happens until it is
+    /// enough), else closes the window.
+    pub fn tuning_done(&mut self) {
+        let Some(w) = self.tuning.as_ref().map(|t| t.what) else { return };
+        if self.tuning.as_ref().is_some_and(|t| t.measure.is_none()) {
+            self.tuning = None;
+        } else if let (Some((cal, dead)), Some((mut r, _))) = (self.measured(), self.response(w)) {
+            r.cal = Some(cal);
+            r.dead = dead.unwrap_or(r.dead);
+            self.set_response(w, r);
+            if let Some(t) = self.tuning.as_mut() {
+                t.measure = None;
+            }
+        }
+    }
+
+    /// Back: leaves the calibration under way, else puts the response back
+    /// as it was and closes the window.
+    pub fn tuning_back(&mut self) {
+        let Some(mut t) = self.tuning.take() else { return };
+        if t.measure.take().is_some() {
+            self.tuning = Some(t);
+        } else {
+            let (r, sign) = t.was;
+            self.set_response(t.what, r);
+            if self.response(t.what).is_some_and(|now| now.1 != sign) {
+                self.flip(t.what);
+            }
+        }
     }
 
     pub fn take_edges(&mut self) -> Vec<(&'static str, bool)> {
@@ -357,18 +588,10 @@ impl Bindings {
     }
 
     /// An axis's value now, as the action reads it: -1..1 for the stick and
-    /// pedals (dead zone taken off), 0..1 for the throttle and brakes.
+    /// pedals (calibrated, dead zone taken off, curve put on), 0..1 for the throttle and brakes.
     pub fn axis(&self, a: AxisAct) -> Option<f64> {
         let b = self.axes.get(&a)?;
-        let v = (*self.axis_now.get(&(b.dev, b.code))? * b.sign) as f64;
-        // The dead zone, the rest of the travel stretched so there is no step out of it.
-        let d = (b.dead as f64).clamp(0.0, 0.5);
-        Some(if a.centred() {
-            if v.abs() < d { 0.0 } else { v.signum() * (v.abs() - d) / (1.0 - d) }
-        } else {
-            let f = ((v + 1.0) * 0.5).clamp(0.0, 1.0);
-            if f < d { 0.0 } else { (f - d) / (1.0 - d) }
-        })
+        Some(b.resp.value(a.centred(), b.sign, self.raw(a)?))
     }
 
     /// What a binding reads as, for the bindings page.
@@ -408,8 +631,7 @@ impl Bindings {
         for v in j["axes"].as_array().into_iter().flatten() {
             if let (Some(a), Some((dev, name, code))) = (v["action"].as_str().and_then(AxisAct::parse), dev(v)) {
                 let sign = if v["sign"].as_f64().unwrap_or(1.0) < 0.0 { -1.0 } else { 1.0 };
-                let dead = v["dead"].as_f64().map(|d| d.clamp(0.0, 0.5) as f32).unwrap_or(a.default_dead());
-                self.axes.insert(a, AxisBind { dev, name, code, sign, dead });
+                self.axes.insert(a, AxisBind { resp: Response::read(v, a.centred(), a.default_dead()), ..AxisBind::new(dev, &name, code, sign, 0.0) });
             }
         }
         for v in j["buttons"].as_array().into_iter().flatten() {
@@ -432,7 +654,15 @@ impl Bindings {
         for (id, k) in &self.keys {
             keys.insert(id.to_string(), k.map(|k| serde_json::Value::String(format!("{k:?}"))).unwrap_or(serde_json::Value::Null));
         }
-        let mut axes: Vec<_> = self.axes.iter().map(|(a, b)| serde_json::json!({ "action": a.id(), "device": hex(&b.dev), "name": b.name, "code": b.code, "sign": b.sign, "dead": b.dead })).collect();
+        let mut axes: Vec<_> = self
+            .axes
+            .iter()
+            .map(|(a, b)| {
+                let mut v = serde_json::json!({ "action": a.id(), "device": hex(&b.dev), "name": b.name, "code": b.code, "sign": b.sign });
+                b.resp.write(&mut v);
+                v
+            })
+            .collect();
         let mut buttons: Vec<_> = self.buttons.iter().map(|(id, b)| serde_json::json!({ "action": id, "device": hex(&b.dev), "name": b.name, "code": b.code })).collect();
         axes.sort_by_key(|v| v["action"].to_string());
         buttons.sort_by_key(|v| v["action"].to_string());
@@ -534,7 +764,8 @@ impl Bindings {
     pub fn apply_preset(&mut self, p: &Preset, dev: Uuid, name: &str, over: bool) {
         for &(a, code, sign, dead) in p.axes {
             if over || !self.axes.contains_key(&a) {
-                self.axes.insert(a, AxisBind { dev, name: name.to_string(), code, sign, dead });
+                let new = self.rebound(a, AxisBind::new(dev, name, code, sign, dead));
+                self.axes.insert(a, new);
             }
         }
         for &(id, code) in p.buttons {
@@ -664,6 +895,7 @@ pub fn key_name(k: KeyCode) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::response::Curve;
 
     #[test]
     fn canopy_and_master_arm_rebind_independently() {
@@ -726,8 +958,11 @@ mod tests {
         b.start_capture(Capture::Axis(AxisAct::Pitch));
         // Another axis drifting a little is not taken; this one pulled back (to -1) is.
         b.axis_event(dev, "Stick", 5, 0.3);
+        b.axis_event(dev, "Stick", 1, -0.28);
+        assert!(b.waiting() && (b.capture_progress() - 0.5).abs() < 1e-6);
         b.axis_event(dev, "Stick", 1, -0.9);
         assert_eq!(b.capture, None);
+        assert!(!b.waiting());
         assert_eq!(b.axes[&AxisAct::Pitch].sign, -1.0);
         assert!((b.axis(AxisAct::Pitch).unwrap() - 0.896).abs() < 0.01);
         // A throttle at idle reads 0, full 1.
@@ -749,7 +984,7 @@ mod tests {
         b.button_event(dev, "Throttle quadrant", 290, true);
         assert_eq!(b.take_edges(), vec![("gear", false), ("gear", true)]);
         b.set_key("gear", KeyCode::KeyJ);
-        b.axes.insert(AxisAct::Yaw, AxisBind { dev, name: "Pedals".into(), code: 5, sign: -1.0, dead: 0.1 });
+        b.axes.insert(AxisAct::Yaw, AxisBind { resp: Response { dead: 0.1, cal: Some(Calibration { min: -0.8, centre: 0.1, max: 0.9 }), curve: Curve::shaped(0.4) }, ..AxisBind::new(dev, "Pedals", 5, -1.0, 0.1) });
         let mut c = Bindings::default();
         c.read(&b.json());
         assert_eq!(c.buttons, b.buttons);
@@ -763,8 +998,8 @@ mod tests {
     fn dead_zones() {
         let mut b = Bindings::default();
         let dev = [1u8; 16];
-        b.axes.insert(AxisAct::Roll, AxisBind { dev, name: "S".into(), code: 0, sign: 1.0, dead: 0.2 });
-        b.axes.insert(AxisAct::Throttle, AxisBind { dev, name: "S".into(), code: 6, sign: 1.0, dead: 0.1 });
+        b.axes.insert(AxisAct::Roll, AxisBind::new(dev, "S", 0, 1.0, 0.2));
+        b.axes.insert(AxisAct::Throttle, AxisBind::new(dev, "S", 6, 1.0, 0.1));
         b.axis_event(dev, "S", 0, 0.15);
         b.axis_event(dev, "S", 6, -0.85);
         assert_eq!((b.axis(AxisAct::Roll), b.axis(AxisAct::Throttle)), (Some(0.0), Some(0.0)));
@@ -772,6 +1007,100 @@ mod tests {
         b.axis_event(dev, "S", 6, 1.0);
         assert!((b.axis(AxisAct::Roll).unwrap() - 0.5).abs() < 1e-6);
         assert_eq!(b.axis(AxisAct::Throttle), Some(1.0));
+    }
+
+    #[test]
+    fn an_axis_from_the_device_chosen() {
+        let mut b = Bindings::default();
+        let (stick, pedals) = ([1u8; 16], [2u8; 16]);
+        b.axis_event(stick, "Stick", 0, 0.0);
+        b.axis_event(pedals, "Pedals", 0, 0.0);
+        b.start_axis_capture(AxisAct::Yaw, pedals);
+        b.axis_event(stick, "Stick", 0, 0.9);
+        assert_eq!((b.pad_tried.as_deref(), b.capture_progress()), (Some("Stick"), 0.0));
+        assert!(b.waiting() && b.axes.is_empty());
+        b.axis_event(pedals, "Pedals", 0, 0.9);
+        assert_eq!((b.waiting(), b.axes[&AxisAct::Yaw].dev), (false, pedals));
+        // Not chosen, any will do.
+        b.start_capture(Capture::Axis(AxisAct::Roll));
+        b.axis_event(stick, "Stick", 0, -0.2);
+        assert_eq!(b.axes[&AxisAct::Roll].dev, stick);
+    }
+
+    #[test]
+    fn adjusting_an_axis() {
+        let mut b = Bindings::default();
+        let dev = [9u8; 16];
+        let mut now = 0.0;
+        // A stick that rests at 0.1, reaches only -0.7 and 0.8, and is bound the other way round.
+        let pitch = Tuned::Joy(AxisAct::Pitch);
+        b.start_tuning(pitch, now);
+        assert!(!b.waiting(), "nothing bound, nothing to adjust");
+        b.axes.insert(AxisAct::Pitch, AxisBind::new(dev, "S", 1, -1.0, 0.05));
+        b.start_tuning(pitch, now);
+        b.start_measuring(now);
+        b.tuning_done();
+        assert!(b.waiting() && b.measured().is_none(), "not moved yet");
+        for raw in [-0.7, 0.1, 0.8, 0.1, -0.7, 0.1] {
+            b.axis_event(dev, "S", 1, raw);
+            // Another axis of the same device is none of its business.
+            b.axis_event(dev, "S", 2, -1.0);
+            for _ in 0..30 {
+                now += 1.0 / 60.0;
+                b.tuning.as_mut().unwrap().shown = now;
+                b.tuning_step(None, now);
+            }
+        }
+        b.tuning_done();
+        assert!(b.tuning.as_ref().is_some_and(|t| t.measure.is_none()), "back on the graph");
+        for (raw, want) in [(0.1, 0.0), (-0.7, 1.0), (0.8, -1.0), (1.0, -1.0)] {
+            b.axis_event(dev, "S", 1, raw);
+            assert!((b.axis(AxisAct::Pitch).unwrap() - want).abs() < 1e-6, "{raw}");
+        }
+        b.tuning_done();
+        assert!(!b.waiting());
+        // Cancelled, it is as it was.
+        let kept = b.axes[&AxisAct::Pitch].resp.clone();
+        b.start_tuning(pitch, now);
+        b.set_response(pitch, Response::new(0.3));
+        b.flip(pitch);
+        assert!(!b.inverted(pitch));
+        b.tuning_back();
+        assert!(b.inverted(pitch));
+        assert_eq!((b.tuning.clone(), &b.axes[&AxisAct::Pitch].resp), (None, &kept));
+        // Bound again on the same axis it stays calibrated; on another it does not.
+        b.axis_event(dev, "S", 1, 0.1);
+        b.start_capture(Capture::Axis(AxisAct::Pitch));
+        b.axis_event(dev, "S", 1, -0.7);
+        assert_eq!(b.axes[&AxisAct::Pitch].resp.cal, kept.cal);
+        b.start_capture(Capture::Axis(AxisAct::Pitch));
+        b.axis_event(dev, "S", 2, 1.0);
+        assert_eq!((b.axes[&AxisAct::Pitch].code, b.axes[&AxisAct::Pitch].resp.cal), (2, None));
+        // The settings gone, the devices are free again.
+        b.start_tuning(pitch, now);
+        b.tuning_step(None, now + 3.0);
+        assert!(!b.waiting());
+        // A gamepad's: the stick the action is on.
+        let roll = Tuned::Pad(PadAxis::Roll);
+        b.start_tuning(roll, now);
+        b.flip(roll);
+        assert!(b.inverted(roll));
+        b.tuning_back();
+        assert!(!b.inverted(roll) && b.pad.is_default());
+        b.start_tuning(roll, now);
+        b.set_response(roll, Response { curve: Curve::shaped(0.5), ..Response::new(0.03) });
+        b.tuning_done();
+        assert_eq!(b.pad.response(crate::padmap::Stick::LX).dead, 0.03);
+        assert_eq!(b.pad.response(crate::padmap::Stick::LY), b.default_response(Tuned::Pad(PadAxis::Pitch)));
+        let live = crate::padmap::Live { ls: [0.4, 0.2], ..Default::default() };
+        assert_eq!((b.reading(roll, Some(live)), b.reading(roll, None)), (Some(0.4), None));
+    }
+
+    #[test]
+    fn files_from_before() {
+        let mut b = Bindings::default();
+        b.read(&serde_json::json!({ "axes": [{ "action": "roll", "device": "01".repeat(16), "name": "S", "code": 0, "sign": 1.0, "dead": 0.07 }] }));
+        assert_eq!(b.axes[&AxisAct::Roll], AxisBind::new([1; 16], "S", 0, 1.0, 0.07));
     }
 
     #[test]
