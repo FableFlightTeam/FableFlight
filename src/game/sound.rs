@@ -122,6 +122,13 @@ impl Game {
                 }
             }
         }
+        // A fighter's canopy (one the pilot can click), heard from where it
+        // starts to move: its actuator, and the latch as it shuts.
+        let canopy = matches!(p.spec.sound, aircraft::Sound::Fighter | aircraft::Sound::Turbojet | aircraft::Sound::Rocket) && self.cockpit_controls.iter().any(|(h, _)| h.click == Some("canopy"));
+        if live && canopy && p.canopy != self.prev_canopy && (p.canopy - self.prev_canopy).abs() < 0.2 && (self.prev_canopy <= 0.0 || self.prev_canopy >= 1.0) {
+            events.push(audio::Event::Canopy(p.canopy > self.prev_canopy));
+        }
+        self.prev_canopy = p.canopy;
         let gear_moving = live && p.gear > 0.0 && p.gear < 1.0 && p.gear != self.prev_gear;
         let flaps_moving = live && p.flaps != self.prev_flaps;
         (self.was_ground, self.prev_vs, self.prev_gear, self.prev_flaps) = (p.on_ground, vs, p.gear, p.flaps);
@@ -166,6 +173,8 @@ impl Game {
             gear_moving: if gear_moving { 1.0 } else { 0.0 },
             flaps: p.flaps as f32,
             flaps_moving: if flaps_moving { 1.0 } else { 0.0 },
+            reverser: p.reverser as f32,
+            spoilers: p.spoilers as f32,
             rolling: if p.on_ground { ground_speed as f32 } else { 0.0 },
             braking: if c.brake && p.on_ground { 1.0 } else { 0.0 },
             scrape,

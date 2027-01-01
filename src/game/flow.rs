@@ -63,7 +63,7 @@ impl Game {
         self.cam_dir = -self.plane.forward();
         self.prev_cam = self.cam_pos;
         self.warn_t = [-10.0; 4];
-        (self.g_slow, self.was_ground, self.prev_vs, self.prev_gear, self.prev_flaps) = (1.0, false, 0.0, self.plane.gear, self.plane.flaps);
+        (self.g_slow, self.was_ground, self.prev_vs, self.prev_gear, self.prev_flaps, self.prev_canopy) = (1.0, false, 0.0, self.plane.gear, self.plane.flaps, self.plane.canopy);
         self.gauges = gauges::Gauges::new(&self.plane, self.frame ^ 0x9e37);
         self.weapons.reset(self.spec, &self.model.pieces);
         self.weapon_flash = None;
@@ -91,7 +91,7 @@ impl Game {
         self.cam_pos = self.plane.pos - self.plane.forward() * self.spec.cam_dist;
         self.cam_dir = -self.plane.forward();
         self.prev_cam = self.cam_pos;
-        (self.prev_gear, self.prev_flaps, self.was_ground) = (1.0, 0.0, true);
+        (self.prev_gear, self.prev_flaps, self.was_ground, self.prev_canopy) = (1.0, 0.0, true, self.plane.canopy);
         self.hold_spot = Some((lat, lon, self.real + 30.0));
     }
 
