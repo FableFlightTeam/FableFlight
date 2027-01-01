@@ -94,7 +94,7 @@ impl ApplicationHandler for App {
                 g.cancel_cockpit_input();
                 g.keys.clear();
                 (g.pad_y, g.pad_y_combo) = (false, false);
-                if g.mode == Mode::Fly && !g.crashed && !g.r.headless && g.record.is_none() && g.shots.is_empty() && g.bench.is_none() {
+                if g.mode == Mode::Fly && !g.crashed && !g.r.headless && g.record.is_none() && g.shots.is_empty() && g.bench.is_none() && !g.remote_active() {
                     g.set_pause_menu(true);
                 }
             }
@@ -254,6 +254,7 @@ impl ApplicationHandler for App {
         let Some(g) = &mut self.game else { return };
         // Answer tool calls even when redraws are delayed; screenshots wait for a frame.
         g.pump_mcp();
+        g.pump_remote();
         g.discord_tick();
         // (in VR the headset paces the frames, in `xrWaitFrame`: no desktop limit on top)
         let cap = if g.r.xr_active() { 0 } else { g.gfx.fps_cap };

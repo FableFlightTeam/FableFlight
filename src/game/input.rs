@@ -62,6 +62,7 @@ impl Game {
         self.mouse_stick(&mut c);
         self.gamepad(dt, &mut c);
         self.joystick(&mut c);
+        self.remote_controls(&mut c);
         self.vr_controls(dt, &mut c);
         self.autopilot(dt, &mut c);
         // the tug steers the nose wheel while it pushes.

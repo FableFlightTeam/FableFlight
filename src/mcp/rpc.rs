@@ -104,7 +104,8 @@ fn write_token_file(port: u16, token: &str) -> std::io::Result<()> {
     std::fs::rename(&tmp, &path)
 }
 
-fn ct_eq(a: &str, b: &str) -> bool {
+/// Whether two secrets are the same, in a time that does not tell how much of them is.
+pub fn ct_eq(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     if a.len() != b.len() {
         return false;

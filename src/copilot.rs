@@ -163,7 +163,7 @@ impl Game {
         let _ = call.reply.send(result);
     }
 
-    fn run_tool(&mut self, tool: tools::Tool, args: &Value) -> Result<Value, String> {
+    pub(crate) fn run_tool(&mut self, tool: tools::Tool, args: &Value) -> Result<Value, String> {
         match tool {
             tools::Tool::GetAircraftState => Ok(self.mcp_state()),
             tools::Tool::GetNavigation => self.mcp_navigation(args),
@@ -194,7 +194,7 @@ impl Game {
 
     /// Ground height and water at a point, preferring a loaded airport's own
     /// surface over a coarse terrain tile.
-    fn ground_under(&self, lat: f64, lon: f64) -> (Option<f64>, Option<bool>) {
+    pub(crate) fn ground_under(&self, lat: f64, lon: f64) -> (Option<f64>, Option<bool>) {
         let p = geo::lla_to_pos(lat, lon, 0.0);
         if let Some(field) = self.world.airfield_near(p, 6_000.0) {
             if (field.geo.center - p).length() <= field.geo.radius as f64 + 500.0 {
@@ -205,7 +205,7 @@ impl Game {
         (ground.as_ref().map(|g| g.h), ground.as_ref().map(|g| g.water))
     }
 
-    fn heading_pitch_roll(&self) -> (f64, f64, f64) {
+    pub(crate) fn heading_pitch_roll(&self) -> (f64, f64, f64) {
         let p = &self.plane;
         let (e, n, u) = geo::enu(p.pos);
         let f = p.forward();
@@ -984,7 +984,7 @@ impl Game {
         Ok(json!({ "ok": true, "notes": notes, "autopilot": self.autopilot_state() }))
     }
 
-    fn mcp_set_radios(&mut self, args: &Value) -> Result<Value, String> {
+    pub(crate) fn mcp_set_radios(&mut self, args: &Value) -> Result<Value, String> {
         let args: tools::RadiosArgs = tools::parse(args)?;
         self.require_flying()?;
         let (lat, lon, _) = geo::pos_to_lla(self.plane.pos);

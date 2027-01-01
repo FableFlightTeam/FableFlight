@@ -32,6 +32,7 @@ https://github.com/user-attachments/assets/4f8833da-13c0-4d20-a50b-c0acf2d88df1
 * **More aircraft.** Download extra planes from FGAddon in the hangar.
 * **Multiplayer.** On by default, with relays you can host yourself.
 * **AI copilot.** Connect an AI assistant through the optional `fableflight-mcp` bridge.
+* **External control.** Read every instrument and work every control from your own program, on the same computer or over the network, through UDP ([docs](docs/udp.md)).
 * **Approach trainer.** Watch a published instrument approach flown and explained from the plate, fly it yourself with a coach and a debrief, and save it as a training video, even headless from a city's name ([below](#approach-training-videos)).
 * **Runs anywhere.** Presets down to Very Low, with FSR upscaling for laptops.
 

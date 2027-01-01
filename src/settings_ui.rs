@@ -32,10 +32,11 @@ pub enum Section {
     Controls,
     Map,
     Multiplayer,
+    Network,
 }
 
 impl Section {
-    pub const ALL: [Section; 8] = [Section::General, Section::Graphics, Section::Sound, Section::Camera, Section::Vr, Section::Controls, Section::Map, Section::Multiplayer];
+    pub const ALL: [Section; 9] = [Section::General, Section::Graphics, Section::Sound, Section::Camera, Section::Vr, Section::Controls, Section::Map, Section::Multiplayer, Section::Network];
 
     /// The name the command line goes by (`--settings graphics`, `--pause-menu settings:graphics`).
     pub fn name(self) -> &'static str {
@@ -48,6 +49,7 @@ impl Section {
             Section::Controls => "controls",
             Section::Map => "map",
             Section::Multiplayer => "multiplayer",
+            Section::Network => "network",
         }
     }
 
@@ -61,6 +63,7 @@ impl Section {
             Section::Controls => t!("settings.controls"),
             Section::Map => t!("settings.map_and_data"),
             Section::Multiplayer => t!("settings.multiplayer"),
+            Section::Network => t!("settings.network"),
         }
     }
 
@@ -73,7 +76,8 @@ impl Section {
             "vr" | "xr" | "headset" | "openxr" => Section::Vr,
             "controls" | "bindings" | "input" | "keys" => Section::Controls,
             "map" | "data" | "imagery" | "google" => Section::Map,
-            "multiplayer" | "mp" | "online" | "network" => Section::Multiplayer,
+            "multiplayer" | "mp" | "online" => Section::Multiplayer,
+            "network" | "net" | "udp" => Section::Network,
             _ => return None,
         })
     }
@@ -116,6 +120,18 @@ impl Section {
                         pos2(c.x + u * 0.05 + a.cos() * r * u, c.y + a.sin() * r * u)
                     }).collect();
                     p.line(pts, st);
+                }
+            }
+            // one computer joined to two others
+            Section::Network => {
+                let (top, l, r) = (c - vec2(0.0, u * 0.62), c + vec2(-u * 0.68, u * 0.62), c + vec2(u * 0.68, u * 0.62));
+                for b in [l, r] {
+                    p.line_segment([pos2(b.x, c.y), pos2(b.x, b.y - u * 0.3)], st);
+                }
+                p.line_segment([pos2(c.x, top.y + u * 0.3), c], st);
+                p.line_segment([pos2(l.x, c.y), pos2(r.x, c.y)], st);
+                for b in [top, l, r] {
+                    p.rect_stroke(Rect::from_center_size(b, vec2(u * 0.6, u * 0.6)), 1.0, st, egui::StrokeKind::Middle);
                 }
             }
             // a camera body and its lens
@@ -446,6 +462,7 @@ impl Game {
             Section::Controls => self.set_controls(ui),
             Section::Map => self.set_map(ui),
             Section::Multiplayer => self.set_multiplayer(ui, in_flight),
+            Section::Network => card(ui, t!("settings.udp"), |ui| self.set_udp(ui)),
         }
     }
 
@@ -836,6 +853,48 @@ impl Game {
             ui.add_space(6.0);
             menu::controls_list(ui);
         });
+    }
+
+    /// Control from other programs over UDP (remote.rs). A change here is
+    /// saved, also over what the command line asked for.
+    fn set_udp(&mut self, ui: &mut Ui) {
+        let mut u = self.udp.clone();
+        row_help(ui, t!("settings.udp_on"), t!("settings.udp_on_hint"), |ui| {
+            menu::switch(ui, &mut u.on);
+        });
+        row_help(ui, t!("settings.udp_lan"), t!("settings.udp_lan_hint"), |ui| {
+            menu::switch(ui, &mut u.lan);
+        });
+        row_help(ui, t!("settings.udp_key"), t!("settings.udp_key_hint"), |ui| {
+            ui.add_enabled(u.lan, egui::TextEdit::singleline(&mut u.key).char_limit(64).hint_text(t!("settings.udp_key_none")).font(menu::label()).margin(vec2(10.0, 7.0)).desired_width(200.0));
+        });
+        // (only while it is off: a port half typed is not one to open)
+        row_help(ui, t!("settings.udp_port"), t!("settings.udp_port_hint"), |ui| {
+            ui.add_enabled(!self.udp.on, egui::DragValue::new(&mut u.port).range(1024..=65535).custom_formatter(|v, _| format!("{v:.0}")));
+        });
+        if u != self.udp {
+            // (the key is looked at with each packet)
+            let reopen = (u.on, u.lan, u.port) != (self.udp.on, self.udp.lan, self.udp.port);
+            (self.udp, self.udp_saved) = (u.clone(), u);
+            if reopen {
+                self.open_remote();
+            }
+        }
+        if self.udp.on {
+            let (dot, text) = match &self.remote_err {
+                Some(e) => (Color32::from_rgb(255, 150, 70), t!("settings.udp_failed", self.udp.port, e)),
+                None if self.remote_active() => (menu::OK, t!("settings.udp_heard", self.udp.port)),
+                None => (DIM, t!("settings.udp_waiting", self.udp.port)),
+            };
+            row(ui, t!("settings.udp_status"), "", |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    let (r, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
+                    ui.painter().circle_filled(r.center(), 3.5, dot);
+                    ui.label(RichText::new(text).font(menu::label()).color(TEXT));
+                });
+            });
+        }
     }
 
     fn set_map(&mut self, ui: &mut Ui) {
@@ -1446,7 +1505,9 @@ mod tests {
         assert_eq!(Section::parse("bindings"), Some(Section::Controls));
         assert_eq!(Section::parse("Graphics"), Some(Section::Graphics));
         assert_eq!(Section::Map.cycle(true), Section::Multiplayer);
-        assert_eq!(Section::Multiplayer.cycle(true), Section::General);
+        assert_eq!(Section::Multiplayer.cycle(true), Section::Network);
+        assert_eq!(Section::Network.cycle(true), Section::General);
+        assert_eq!(Section::parse("network"), Some(Section::Network));
         assert_eq!(Section::parse("mp"), Some(Section::Multiplayer));
         assert_eq!(Section::parse("nope"), None);
         // `--pause-menu controls` is the key list, not the settings section.
