@@ -365,9 +365,24 @@ pub fn data() -> egui::FontId {
     egui::FontId::monospace(13.0)
 }
 
-/// a screen's title, in capitals.
+/// a screen's title, in capitals: smaller where its longest word would not
+/// fit the width, as it would break in the middle ("CONFIGURACI / Ó").
 pub fn screen_heading(ui: &mut egui::Ui, s: &str) {
-    ui.label(RichText::new(s.to_uppercase()).font(screen_title()).color(Color32::WHITE).extra_letter_spacing(1.5));
+    let k = heading_scale(ui, s);
+    ui.label(heading_text(&s.to_uppercase(), k));
+}
+
+fn heading_text(s: &str, k: f32) -> RichText {
+    let f = screen_title();
+    RichText::new(s).font(egui::FontId::new(f.size * k, f.family)).color(Color32::WHITE).extra_letter_spacing(1.5 * k)
+}
+
+/// how much smaller a screen's title has to be for each of its words to fit on a line.
+fn heading_scale(ui: &egui::Ui, s: &str) -> f32 {
+    let width = |w: &str| egui::WidgetText::from(heading_text(w, 1.0)).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::FontSelection::Default).size().x;
+    let widest = s.to_uppercase().split_whitespace().map(width).fold(0.0, f32::max);
+    // (a little to spare: glyphs are placed on whole pixels)
+    if widest > ui.available_width() { ((ui.available_width() - 2.0) / widest).clamp(0.4, 1.0) } else { 1.0 }
 }
 
 /// a page's heading and the line under it.
@@ -1429,6 +1444,16 @@ pub fn page_turn(ctx: &egui::Context) -> i32 {
     ctx.input(|i| i.key_pressed(egui::Key::E) as i32 - i.key_pressed(egui::Key::Q) as i32)
 }
 
+/// Page Up and Page Down move the scroll area `ui` is the contents of, by most
+/// of what shows of it (the last lines read stay in view). Called after the
+/// contents, so that a scroll area inside them does not take the move.
+pub fn page_keys(ui: &egui::Ui) {
+    let pages = ui.input(|i| i.num_presses(egui::Key::PageUp) as f32 - i.num_presses(egui::Key::PageDown) as f32);
+    if pages != 0.0 {
+        ui.scroll_with_delta(egui::vec2(0.0, pages * ui.clip_rect().height() * 0.85));
+    }
+}
+
 /// One `buttons … action` row of the gamepad controls list.
 pub fn pad_row(ui: &mut egui::Ui, spec: &str, what: &str) {
     padui::glyphs(ui, spec, 20.0);
@@ -1858,6 +1883,63 @@ mod tests {
         assert_eq!(Screen::parse("aircraft"), Some(Screen::Aircraft));
         assert_eq!(Screen::parse("settings"), Some(Screen::Settings));
         assert_eq!(Screen::parse("nowhere"), None);
+    }
+
+    #[test]
+    fn a_long_title_shrinks_to_its_width() {
+        let ctx = egui::Context::default();
+        // the titles' own face, as the game loads it.
+        let mut fonts = egui::FontDefinitions::empty();
+        fonts.font_data.insert("display".into(), std::sync::Arc::new(egui::FontData::from_static(FONT_DISPLAY)));
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace, egui::FontFamily::Name(BOLD.into())] {
+            fonts.families.insert(family, vec!["display".into()]);
+        }
+        ctx.set_fonts(fonts);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                // (a panel takes its whole width at once: a column in it is what can be narrow)
+                let column = egui::Rect::from_min_size(ui.max_rect().min, egui::vec2(150.0, 400.0));
+                let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(column));
+                assert_eq!(heading_scale(ui, "Vol"), 1.0);
+                let k = heading_scale(ui, "Configuració");
+                assert!((0.4..1.0).contains(&k), "{k}");
+                let g = egui::WidgetText::from(heading_text("CONFIGURACIÓ", k)).into_galley(ui, None, ui.available_width(), egui::FontSelection::Default);
+                assert_eq!(g.rows.len(), 1);
+            });
+        });
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn page_keys_scroll_down_and_back_up() {
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        // the offset once a press of `key` (if any) has settled.
+        let mut press = |key: Option<egui::Key>| {
+            let mut offset = 0.0;
+            for pass in 0..30 {
+                time += 0.05;
+                let events = key.filter(|_| pass == 0).map(|key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE });
+                let raw = egui::RawInput { time: Some(time), events: events.into_iter().collect(), ..Default::default() };
+                let mut out = ctx.run_ui(raw, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let area = egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
+                            ui.allocate_space(egui::vec2(100.0, 2000.0));
+                            page_keys(ui);
+                        });
+                        offset = area.state.unclamped_offset().y;
+                    });
+                });
+                out.textures_delta.clear();
+            }
+            offset
+        };
+        assert_eq!(press(None), 0.0);
+        let one = press(Some(egui::Key::PageDown));
+        assert!((100.0..200.0).contains(&one), "{one}");
+        assert!(press(Some(egui::Key::PageDown)) > one + 100.0);
+        press(Some(egui::Key::PageUp));
+        assert!(press(Some(egui::Key::PageUp)) < 1.0);
     }
 
     #[test]

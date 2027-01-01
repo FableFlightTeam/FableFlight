@@ -124,6 +124,10 @@ impl ApplicationHandler for App {
                         }
                         _ => false,
                     };
+                    if capturing {
+                        // The key was for the binding: it must not turn or scroll the settings too.
+                        g.egui_state.egui_input_mut().events.retain(|e| !matches!(e, egui::Event::Key { .. }));
+                    }
                     let mapped = if capturing { None } else { g.binds.map_key(raw) };
                     if let Some(code) = mapped {
                     if k.state == ElementState::Pressed {
