@@ -80,6 +80,7 @@ mod gust;
 mod hangar;
 mod hangar_ui;
 mod bind;
+mod response;
 mod discord;
 mod headtrack;
 mod i18n;

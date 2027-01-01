@@ -140,6 +140,7 @@ impl Game {
             self.scripted_pad();
             return;
         }
+        let now = self.real;
         let Some(g) = self.gilrs.as_mut() else { return };
         #[cfg(target_os = "macos")]
         ds_bt::pump(g);
@@ -166,6 +167,9 @@ impl Game {
             }
             if bound || (stick_capture && !pad_like) {
                 continue;
+            }
+            if stick_capture && matches!(ev.event, EventType::ButtonPressed(..) | EventType::AxisChanged(_, 0.5..=1.0 | -1.0..=-0.5, _)) {
+                self.binds.pad_tried = Some(name);
             }
             match ev.event {
                 EventType::Connected => relayout = true,
@@ -205,6 +209,7 @@ impl Game {
         let Some(pad) = id.and_then(|id| g.connected_gamepad(id)) else {
             self.pad = Controls::default();
             self.pad_live = None;
+            self.binds.tuning_step(None, now);
             padui::set_active(false);
             self.pad_aim = false;
             self.pad_rep = None;
@@ -216,7 +221,9 @@ impl Game {
             return;
         };
         padui::set_active(true);
-        self.pad_live = Some(pad_live(&pad));
+        let live = pad_live(&pad);
+        self.pad_live = Some(live);
+        self.binds.tuning_step(Some(live), now);
         // Binding from the pad (Settings › Controls › Gamepad): its buttons
         // and sticks go to that alone.
         if let Some(cap) = self.binds.capture.clone().filter(|c| c.from_pad()) {
@@ -270,16 +277,31 @@ impl Game {
             padui::set_scroll(0.0);
             return;
         }
+        // Binding a joystick or a key, or adjusting an axis: its window is
+        // over the menu, which must not move with the stick (an unbound
+        // joystick counts as the pad). B is back, A Done and X calibrates.
+        if self.binds.waiting() {
+            if pressed.contains(&Button::East) {
+                self.binds.capture = None;
+                self.binds.tuning_back();
+            } else if pressed.contains(&Button::South) {
+                self.binds.tuning_done();
+            } else if pressed.contains(&Button::West) {
+                self.binds.start_measuring(now);
+            }
+            self.pad = Controls::default();
+            self.pad_rep = None;
+            (self.pad_y, self.pad_y_combo) = (false, false);
+            padui::set_scroll(0.0);
+            return;
+        }
         // Where the pad's buttons go: the globe, the pause menu, the flight
         // panel (which then has the d-pad, A, B and the bumpers), or the aircraft.
         let nav = nav_of(self.mode, self.pause_open, self.info_open || self.radial.open || self.mission.as_ref().is_some_and(|r| r.done || r.failed.is_some()));
-        // Each thumbstick's dead zone (Settings › Controls › Gamepad), the rest
-        // of the travel rescaled so there is no step out of it.
+        // Each stick calibrated and with its dead zone taken off (Settings ›
+        // Controls › Gamepad), for the menus; the flying has its curve as well.
         let pm = &self.binds.pad;
-        let (dl, dr, dtrig) = (pm.dead(padmap::Thumb::Left), pm.dead(padmap::Thumb::Right), pm.dead(padmap::Thumb::Triggers));
-        let dzl = |v: f32| padmap::centred(v as f64, dl);
-        let dzr = |v: f32| padmap::centred(v as f64, dr);
-        let dz = |s: padmap::Stick, v: f32| if s.thumb() == padmap::Thumb::Left { dzl(v) } else { dzr(v) };
+        let [clx, cly, crx, cry, _] = padmap::Stick::ALL.map(|s| pm.response(s).rest(true, 1.0, live.at(s)));
         // The analogue triggers; on a pad left without a layout they come through as
         // bare Z axes, -1 at rest to +1 squeezed.
         let trig = |b: Button, z: Axis| match (pad.button_data(b), pad.axis_data(z)) {
@@ -287,7 +309,6 @@ impl Game {
             (None, Some(a)) => ((a.value() as f64 + 1.0) * 0.5).clamp(0.0, 1.0),
             _ => 0.0,
         };
-        let trig_dz = |b: Button, z: Axis| padmap::one_ended(trig(b, z), dtrig);
         let modifier = pad.is_pressed(Button::North);
         let flying = self.mode == Mode::Fly && !self.pause_open;
         // The globe itself is only on the start screen's Fly page; the main
@@ -295,19 +316,12 @@ impl Game {
         let globe = nav == Nav::Globe && self.menu.screen.globe();
         // The flying axes, wherever Settings › Controls › Gamepad has put them.
         let map = &self.binds.pad;
-        let stick = |s: padmap::Stick| match s {
-            padmap::Stick::LX => dz(s, pad.value(Axis::LeftStickX)),
-            padmap::Stick::LY => dz(s, pad.value(Axis::LeftStickY)),
-            padmap::Stick::RX => dz(s, pad.value(Axis::RightStickX)),
-            padmap::Stick::RY => dz(s, pad.value(Axis::RightStickY)),
-            padmap::Stick::Trig => (trig_dz(Button::RightTrigger2, Axis::RightZ) - trig_dz(Button::LeftTrigger2, Axis::LeftZ)).clamp(-1.0, 1.0),
-        };
-        let axis = |a: padmap::PadAxis| map.axis(a).map(|s| stick(s.stick) * s.sign as f64).unwrap_or(0.0);
+        let axis = |a: padmap::PadAxis| map.axis(a).map(|s| map.response(s.stick).value(true, s.sign, live.at(s.stick))).unwrap_or(0.0);
         self.pad = Controls { pitch: axis(padmap::PadAxis::Pitch), roll: axis(padmap::PadAxis::Roll), yaw: axis(padmap::PadAxis::Rudder), throttle: axis(padmap::PadAxis::Throttle), ..Controls::default() };
         let (look_x, look_y) = (axis(padmap::PadAxis::LookX), axis(padmap::PadAxis::LookY));
         // The buttons held now, for the flying actions held with them.
         let down: Vec<padmap::PadBtn> = padmap::PadBtn::ALL.into_iter().filter(|b| pad.is_pressed(b.gilrs())).collect();
-        let ry = dzr(pad.value(Axis::RightStickY));
+        let ry = cry;
         let right = (pad.value(Axis::RightStickX), pad.value(Axis::RightStickY));
 
         // Moving about the menus: the d-pad (and the left stick too, except
@@ -321,10 +335,10 @@ impl Game {
             let size = self.window.inner_size();
             let (w, h) = (size.width.max(1) as f64, size.height.max(1) as f64);
             let sq = |v: f64| v * v.abs();
-            let (mut vx, mut vy) = (sq(dzr(right.0)), -sq(dzr(right.1)));
+            let (mut vx, mut vy) = (sq(crx), -sq(cry));
             if matches!(nav, Nav::Globe | Nav::Pause) {
-                vx += sq(dzl(lx));
-                vy -= sq(dzl(ly));
+                vx += sq(clx);
+                vy -= sq(cly);
             }
             let (x, y) = self.cursor.unwrap_or((w * 0.5, h * 0.5));
             let k = 0.9 * h * dt;
@@ -390,7 +404,7 @@ impl Game {
             // Left stick turns the globe (squared, for a fine touch), the triggers zoom.
             let h = self.window.inner_size().height.max(1) as f64;
             let sq = |v: f64| v * v.abs();
-            let (sx, sy) = (sq(dzl(lx)), sq(dzl(ly)));
+            let (sx, sy) = (sq(clx), sq(cly));
             if sx != 0.0 || sy != 0.0 {
                 let k = 0.8 * h * dt;
                 self.menu.drag(-sx * k, sy * k, h, 60f64.to_radians());
@@ -610,8 +624,13 @@ impl Game {
         }
         c.brake_left = c.brake_left.max(b.axis(A::BrakeLeft).unwrap_or(0.0).clamp(0.0, 1.0));
         c.brake_right = c.brake_right.max(b.axis(A::BrakeRight).unwrap_or(0.0).clamp(0.0, 1.0));
+        let waiting = self.binds.waiting();
         for (id, down) in self.binds.take_edges() {
             let Some(a) = bind::ACTIONS.iter().find(|a| a.id == id) else { continue };
+            if down && waiting {
+                // (the binding or calibration window has the devices to itself)
+                continue;
+            }
             if down {
                 // (Esc on the globe would quit the game.)
                 if !(a.key == KeyCode::Escape && self.mode != Mode::Fly) {

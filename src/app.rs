@@ -117,6 +117,11 @@ impl ApplicationHandler for App {
                             g.binds.capture = None;
                             true
                         }
+                        // Esc steps back out of adjusting an axis too.
+                        None if pressed && raw == KeyCode::Escape && g.binds.tuning.is_some() => {
+                            g.binds.tuning_back();
+                            true
+                        }
                         _ => false,
                     };
                     let mapped = if capturing { None } else { g.binds.map_key(raw) };
