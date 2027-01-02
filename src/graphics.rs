@@ -339,6 +339,9 @@ impl Graphics {
                 }
             });
         });
+        row(ui, t!("graphics.fg_scenery"), t!("graphics.fg_scenery_hint"), |ui| {
+            menu::switch(ui, &mut self.fg_scenery);
+        });
         let km = crate::power::reach(self.power) / 1000.0;
         let power = if km > 0.0 { t!("graphics.power_lines_caps", km) } else { t!("graphics.no_power_lines").to_string() };
         row(ui, t!("graphics.power_lines"), &help(t!("graphics.power_lines_hint"), power), |ui| {

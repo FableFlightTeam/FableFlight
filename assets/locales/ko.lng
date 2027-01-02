@@ -108,6 +108,7 @@ game.airports = "공항"
 game.start_point = "시작 지점"
 game.unnamed_spot = "이름 없는 지점"
 game.runway = "활주로"
+game.fg_scenery_credit = "랜드마크 모델: FlightGear 기여자, GNU GPL v2+"
 game.final = "파이널"
 game.overhead = "상공"
 game.into_the_wind = "맞바람"
@@ -566,6 +567,8 @@ graphics.dynamic_res_hint = "GPU가 60 fps를 유지하지 못할 때 렌더 해
 graphics.framegen = "프레임 생성"
 graphics.framegen_hint = "모션 벡터로 만든 프레임을 렌더된 두 프레임 사이에 표시합니다: 더 부드럽지만 지연이 약간 늘어납니다"
 graphics.unlimited = "무제한"
+graphics.fg_scenery = "FlightGear 랜드마크"
+graphics.fg_scenery_hint = "FlightGear 프로젝트의 랜드마크와 공항 터미널. 비행 중인 지역의 것을 내려받아(바르셀로나 기준 약 50 MB) 디스크에 보관합니다"
 graphics.fps_now = "현재 {fps:.0} fps. 변경은 즉시 적용되며, 풍경과 지형은 몇 초에 걸쳐 채워집니다."
 
 # ---- hangar

@@ -711,6 +711,8 @@ pub struct Smoke {
     houses: HashMap<TileId, HouseTile>,
     /// the houses and bonfires burning or dying down, by (tile, index) key
     lit: HashMap<u64, Src>,
+    /// the funnels of FlightGear's ships near (fgscenery.rs)
+    funnels: Vec<Src>,
     /// the nearest of them, drawn each frame
     pick: Vec<u64>,
     since_pick: f64,
@@ -864,6 +866,18 @@ impl Smoke {
         self.since_pick += dt.abs().max(0.016);
         if self.since_pick > 1.0 {
             self.since_pick = 0.0;
+            let mut old = std::mem::take(&mut self.funnels);
+            self.funnels.extend(crate::fgscenery::funnels(cam, c.stacks, world).into_iter().map(|p| {
+                // (the ground under it may have settled a little: the same one)
+                let mut s = match old.iter().position(|s| s.pos.distance(p) < 20.0) {
+                    Some(i) => old.swap_remove(i),
+                    None => Src::new(p, Kind::Stack, hash((p.x.round() as i64 ^ (p.z.round() as i64) << 20) as u64), 0.8),
+                };
+                s.pos = p;
+                s.set(true);
+                s.prepare(env, 30.0);
+                s
+            }));
             // Those burnt out are dropped; the nearest of the rest are drawn.
             self.lit.retain(|_, s| s.want || s.on > 0.0);
             // (A bonfire counts as nearer: its plume is bigger.)
@@ -1040,6 +1054,10 @@ impl Smoke {
             fade(&mut n.src, secs);
             let reach = if n.src.kind == Kind::Tower { c.towers } else { c.stacks };
             add(&mut n.src, reach);
+        }
+        for s in &mut self.funnels {
+            fade(s, 40.0);
+            add(s, c.stacks);
         }
         for k in &self.pick {
             if let Some(s) = self.lit.get_mut(k) {
