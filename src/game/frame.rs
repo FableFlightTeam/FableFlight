@@ -942,6 +942,8 @@ impl Game {
         if self.nukes.shake > 0.01 && !in_menu {
             self.plane.dmg.vibe = self.plane.dmg.vibe.max(self.nukes.shake);
         }
+        // How hard the airframe shakes the view: not at all while the game or the replay is paused.
+        let vibe = cockpit::view_vibe(self.plane.dmg.vibe, dt, self.replay.as_ref().is_some_and(|r| r.paused));
         let mut fov = 60f32.to_radians();
         let (mut cam, mut dir, mut upv);
         let mut xr_base: Option<vr::XrViewBase> = None;
@@ -1079,10 +1081,7 @@ impl Game {
             let up = self.plane.pos.normalize();
             let day = ((up.dot(self.sun_dir()) as f32 + 0.2) / 0.4).clamp(0.0, 1.0);
             // A rough engine or damage shakes the whole cabin.
-            let vibe = self.plane.dmg.vibe.min(2.0) as f64;
-            let mut jit = || self.rng.range(-1.0, 1.0) as f64 * vibe;
-            let shake = DVec3::new(jit() * 0.006, jit() * 0.006, 0.0);
-            let wob = DQuat::from_rotation_y(jit() * 0.004) * DQuat::from_rotation_x(jit() * 0.004);
+            let (shake, wob) = cockpit::cabin_shake(vibe, &mut self.rng);
             if self.r.xr_active() {
                 // A shaking view in a headset is a quick way to feel sick: unless asked
                 // for (Settings › VR), the roughness goes to the controllers only.
@@ -1140,7 +1139,7 @@ impl Game {
             let flat = (self.cam_dir - u * self.cam_dir.dot(u)).normalize_or_zero();
             let tilt = self.cam_dir.dot(u).asin() * 0.6 + self.cam_pitch;
             let d = DQuat::from_axis_angle(u, self.cam_yaw) * (flat * tilt.cos() + u * tilt.sin());
-            let vibe = self.plane.dmg.vibe.min(2.0) as f64;
+            let vibe = vibe.min(2.0) as f64;
             // (Offsets scale with the aircraft: the camera sits as far back for its size.)
             let sz = self.spec.cam_dist / 16.0;
             let at = self.plane.centre();
