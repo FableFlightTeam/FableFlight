@@ -56,6 +56,26 @@ pub fn look(yaw: f64, pitch: f64) -> DQuat {
     DQuat::from_rotation_y(-yaw) * DQuat::from_rotation_x(-pitch)
 }
 
+/// The roughness that shakes the view: `vibe` while the game moves on by `dt`,
+/// none while it or the replay is held. The physics then leaves `vibe` at its
+/// last value, and a new random offset each frame would go on shaking a still
+/// aircraft.
+pub fn view_vibe(vibe: f32, dt: f64, replay_paused: bool) -> f32 {
+    if dt > 0.0 && !replay_paused { vibe } else { 0.0 }
+}
+
+/// How the cabin shakes this frame for a roughness of `vibe` (`Damage::vibe`;
+/// 0 for none): the eye's offset (body frame, m) and the turn of the view.
+pub fn cabin_shake(vibe: f32, rng: &mut crate::crash::Rng) -> (DVec3, DQuat) {
+    let vibe = vibe.clamp(0.0, 2.0) as f64;
+    if vibe == 0.0 {
+        return (DVec3::ZERO, DQuat::IDENTITY);
+    }
+    let mut jit = || rng.range(-1.0, 1.0) as f64 * vibe;
+    let shake = DVec3::new(jit() * 0.006, jit() * 0.006, 0.0);
+    (shake, DQuat::from_rotation_y(jit() * 0.004) * DQuat::from_rotation_x(jit() * 0.004))
+}
+
 impl Head {
     pub fn new(yaw: f64, pitch: f64) -> Head {
         Head { yaw, pitch, lean: DVec3::ZERO, seat_offset: glam::DVec2::ZERO, roll: 0.0, zoom: 1.0, zoom_s: 1.0, adapt: 0.55, inside: 0.5, rear: false, track: DVec3::ZERO, track_roll: 0.0 }
@@ -219,6 +239,28 @@ fn table(spec: &'static Spec) -> &'static [f32] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The pilot's eye and look over a second of frames in rough air (the
+    /// Cessna), the game moving on by `dt` a frame: how far they stray.
+    fn stray(dt: f64, replay_paused: bool) -> (f64, f64) {
+        let spec = &crate::aircraft::c172::SPEC;
+        let mut rng = crate::crash::Rng(0x2545_f491_4f6c_dd1d);
+        let mut head = Head::new(0.0, 0.0);
+        let poses: Vec<(DVec3, DVec3)> = (0..60)
+            .map(|_| {
+                let (shake, wob) = cabin_shake(view_vibe(0.1, dt, replay_paused), &mut rng);
+                let v = head.update(spec, 1.0 / 60.0, (0.0, 0.0), FOV, DVec3::ZERO, DQuat::IDENTITY, DVec3::Y, 16.0 / 9.0, 1.0);
+                (v.eye + shake, wob * v.rot * DVec3::NEG_Z)
+            })
+            .collect();
+        poses.iter().fold((0.0, 0.0), |m, p| (p.0.distance(poses[0].0).max(m.0), p.1.distance(poses[0].1).max(m.1)))
+    }
+    #[test]
+    fn cabin_is_still_while_paused() {
+        assert_eq!(stray(0.0, false), (0.0, 0.0), "paused (P or Esc)");
+        assert_eq!(stray(1.0 / 60.0, true), (0.0, 0.0), "the replay paused");
+        let (eye, look) = stray(1.0 / 60.0, false);
+        assert!(eye > 2e-4 && look > 1e-4, "flying through rough air shakes it: {eye} {look}");
+    }
     #[test]
     fn panel_is_inside_and_windshield_is_out() {
         let t = table(&crate::aircraft::c172::SPEC);
