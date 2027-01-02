@@ -1,5 +1,5 @@
 //! A Cessna 172-class four-seat, high-wing single with retractable gear
-//! (180 hp, about 1100 kg, 16.2 m² of strut-braced wing): a lofted
+//! (180 hp, 1202 kg at most, 16.2 m² of strut-braced wing): a lofted
 //! superellipse fuselage, NACA-section wings and tail, a twisted propeller.
 //! The cockpit lives in `cabin.rs`.
 //!
@@ -17,6 +17,54 @@
 //! those photographs. The fin is about half a metre taller than the real one
 //! (overall height 2.68 m) and less swept than it, because the flight model's
 //! fin (`RIG`, `SPEC.tail`, the contact points) is: change them together.
+//!
+//! # Flight model: the book against the simulator
+//!
+//! The book is the 172RG POH, section 5 (https://edwilliams.org/172RG_POH/,
+//! the page in brackets; the same handbook scanned whole:
+//! https://blueskyaviation.cz/wp-content/uploads/2023/12/Cessna_172RG_C172RG_Cutlass_1981_POH.pdf),
+//! at 2650 lb, standard day, no wind. Measured by the `a_cutlass_*` tests in
+//! plane.rs and `a_cessna_172_stalls_where_the_book_says` in plane/modes.rs.
+//! The simulator's airspeeds are calibrated, so the book's KIAS are put
+//! through its calibration table first (5-8.html: 50 KIAS = 55 KCAS,
+//! 60 = 63, 70 = 71, 80 = 80).
+//!
+//! | | book | simulator |
+//! |---|---|---|
+//! | level, full power, sea level | 145 KTAS [S] | 145 KTAS |
+//! | 74 %, 2500 rpm, 2000 ft | 131 KTAS [5-17] | 130 KTAS |
+//! | 52 %, 2100 rpm, 2000 ft | 109 KTAS [5-17] | 110 KTAS |
+//! | 70 %, 2600 rpm, 8000 ft | 134 KTAS [5-20] | 134 KTAS |
+//! | 57 %, 2200 rpm, 8000 ft | 120 KTAS [5-20] | 120 KTAS |
+//! | climb, sea level, 84 KIAS | 800 fpm [5-15] | 870 fpm |
+//! | climb, 5000 ft, 81 KIAS | 590 fpm [5-15] | 530 fpm |
+//! | climb, 10,000 ft, 77 KIAS | 385 fpm [5-15] | 310 fpm |
+//! | stall, flaps up / 30° | 54-57 / 50-51 KCAS, aft to forward CG [5-11] | 56 / 51 KCAS |
+//! | idle glide, 73 KIAS | about 10.6:1 [3-11] | 10.6:1 |
+//! | take-off, flaps up: off / at 50 ft | 1063 / 1775 ft [5-12] | 1040 / 1820 ft |
+//! | landing, flaps 30°: from 50 ft / ground roll | 1340 / 625 ft [5-27, scan] | 1200 / 350 ft |
+//!
+//! [5-20], [5-17] and so on are https://edwilliams.org/172RG_POH/5-20.html
+//! and its neighbours. [S] is not the POH: https://172guide.com/models/172RG-82.htm
+//! (145 kt at sea level, 140 kt at 75 % and 9000 ft); Plane & Pilot gives the
+//! same 167 mph (https://planeandpilotmag.com/cessna-cutlass-rg/), and the
+//! POH's own cruise tables carried on to full power give about 146.
+//!
+//! The POH gives no drag or propeller coefficients. Those in `SPEC` and `RIG`
+//! are ESTIMATES fitted to its tables: one polar and a constant propeller
+//! efficiency fit 17 points of the 2000 and 8000 ft cruise tables with an rms
+//! error of 0.4 % of rated power.
+//!
+//! Not matched: the climb is strong at sea level and weak high up (the shared
+//! engine model's power falls off faster than the book's climb does, and the
+//! cowl flaps the book climbs with open have no drag here). On the brakes at
+//! full throttle it turns 2593 rpm, where the book's take-off has 2700 [5-12].
+//! The landing roll is little more than half the book's, as the Archer's is
+//! (pa28/mod.rs): the test brakes fully from the moment it touches, and a
+//! lower `brake_mu` (0.35 was tried) hardly lengthens it. The wheelbase is the
+//! 3D model's, 3.17 m, where the real one is 64 in, 1.63 m (POH figure 1-1,
+//! page 1-2): the nose wheel carries less and it turns wider on the ground.
+//! Correcting that means remodelling the gear and its wells.
 pub mod cabin;
 
 use crate::aero::{Ctrl, Foil2d, Fuse, Planform, Rig};
@@ -63,13 +111,14 @@ pub fn build() -> Model {
 }
 
 const KT: f64 = 1.0 / 1.94384;
+const LB: f64 = 0.453_592_37;
 const V_NONE: f64 = 1e9;
 
 /// The 172RG's tyres: a 5.00-5 on the nose's oleo strut, 6.00-6 mains on
-/// sprung tubular steel legs. Pressures are estimates (about 50 psi nose,
-/// 42 psi mains; the POH section 8 figures were not to hand).
+/// sprung tubular steel legs. Pressures: the POH's page 8-14, 40-50 psi nose
+/// and 60-68 psi mains (the middle of each: 45 and 64 psi).
 const fn tyre(steer: f64) -> Tyre {
-    Tyre { wheels: 1, pressure: if steer != 0.0 { 345.0 } else { 290.0 }, caster: 0.0, oleo: steer != 0.0, antiskid: false }
+    Tyre { wheels: 1, pressure: if steer != 0.0 { 310.0 } else { 441.0 }, caster: 0.0, oleo: steer != 0.0, antiskid: false }
 }
 
 const fn leg(at: DVec3, r: f32, travel: f64, steer: f64, fold_vn: f64, fold_kick: DVec3, name: &'static str) -> Leg {
@@ -81,21 +130,24 @@ const fn leg(at: DVec3, r: f32, travel: f64, steer: f64, fold_vn: f64, fold_kick
 ///
 /// - wing section NACA 2412 (Cessna 172 type data; Abbott & von Doenhoff,
 ///   Theory of Wing Sections: a ≈ 0.105/deg, α0 ≈ -2.1°, cm ≈ -0.045; cl_max
-///   1.65 here, a little under the smooth section's, for a real wing's
-///   roughness and Reynolds number, chosen to give the published stall);
-/// - control travel from FAA Type Certificate Data Sheet 3A12 (Cessna 172RG
-///   / 172 series): ailerons 20° up / 15° down, elevator 28° up / 23° down,
-///   rudder 16°10' each way, elevator trim tab 28° up / 13° down, flaps 0-30°;
+///   1.45 here, under the smooth section's, for a real wing's roughness and
+///   Reynolds number: an estimate fitted, with `flap_dcl_max`, to the stall
+///   speeds in KCAS of the POH's figure 5-3, 5-11.html);
+/// - `oswald`: an estimate, fitted with `SPEC.cd0` to the POH's cruise tables;
+/// - control travel from FAA Type Certificate Data Sheet 3A17, section IX,
+///   Model 172RG (https://www.sensenich.com/wp-content/uploads/2018/01/Aircraft_Type_Certificates_Cessna_175_1302111176.pdf):
+///   ailerons 20° up / 15° down, elevator 28° up / 23° down, rudder 16° each
+///   way (±1°), elevator trim tab 22° up / 19° down, flaps 0-30°;
 /// - the fuselage's coefficients and the slotted flaps' extra lift are
 ///   estimates for a high-wing single of this size (Roskam, Airplane Flight
 ///   Dynamics I, Appendix B, Cessna 182 data as the guide), tuned to the
 ///   handling harness (plane/modes.rs).
 pub static RIG: Rig = Rig {
-    wing_foil: Foil2d { cl_a: 6.0, a0: -0.0367, cl_max: 1.65, cd0: 0.0065, cm0: -0.045 },
+    wing_foil: Foil2d { cl_a: 6.0, a0: -0.0367, cl_max: 1.45, cd0: 0.0065, cm0: -0.045 },
     wing_strips: 10,
-    oswald: 0.78,
+    oswald: 0.62,
     flap: Ctrl { span: [FLAP[0] as f64, FLAP[1] as f64], chord: 0.30, travel: [0.0, 0.5236] },
-    flap_dcl_max: 1.0,
+    flap_dcl_max: 0.85,
     aileron_chord: 0.24,
     aileron_travel: [0.3491, 0.2618],
     elevons: false,
@@ -123,7 +175,7 @@ pub static SPEC: Spec = Spec {
     id: 0,
     name: "Cessna 172RG",
     keys: &["c172", "172", "cessna"],
-    blurb: "Four-seat single, 180 hp, retractable gear. Forgiving and slow: 125 kt flat out.",
+    blurb: "Four-seat single, 180 hp, retractable gear. Forgiving and slow: 145 kt flat out.",
     origin: None,
     ext: None,
     still: include_bytes!("../../../assets/aircraft/c172.png"),
@@ -188,30 +240,48 @@ pub static SPEC: Spec = Spec {
     ],
     hull: Hull { k: 60_000.0, c: 9_000.0, nf_max: 120_000.0, drag: 3000.0 },
     hole: Hole { fus: [0.82, 0.92, -0.04, 0.5], wing: [0.72, 0.03, 0.36, 0.24], stab: [0.2, 0.2, 1.75], fin: [0.3, 1.55, 0.2, 0.14], pods: [[0.0; 3]; 2] },
-    // Two aboard and most of the fuel (maximum takeoff weight is 1157 kg).
-    mass: 1100.0,
+    // The POH's sample aeroplane (figure 6-5, page 6-10 of the scanned
+    // handbook): 1624 lb empty with its oil and unusable fuel, and here two
+    // aboard (160 kg) and half the usable fuel (84.5 kg): 2163 lb. At most
+    // 2650 lb, 1202 kg (2-6.html): full tanks leave about 296 kg of payload.
+    mass: 1624.0 * LB + 160.0 + 84.5,
     // 62 US gal usable of avgas; about 2 gal/h idling and 14 at full power
     fuel_kg: 169.0,
     fuel_flow: [0.0015, 0.0105, 0.0135],
-    // Two up front included; the rear seats and the baggage are well aft.
-    payload: [160.0, 420.0, 0.95],
-    mac: 1.49,
-    cg: [0.27, 0.16, 0.37],
-    fuel_arm: 0.2,
-    // Published figures for a 172.
+    // Two up front included; at most four of 170 lb and 200 lb of baggage.
+    // The stations are the loading graph's (figure 6-6, page 6-11), inches aft
+    // of the firewall: front seats 37, fuel 48, rear seats 73, baggage 95. The
+    // sample aeroplane (61,600 lb-in empty) loaded as `mass` has its CG at
+    // 38.7; the rear seats and the baggage together sit 42 in (1.07 m) aft of
+    // that, the fuel 9.4 in.
+    payload: [160.0, 400.0, 1.07],
+    // The chord is 58.8 in, its leading edge 25.9 in aft of the datum (172
+    // series, EASA TCDS IM.A.051, https://www.easa.europa.eu/en/downloads/7423/en).
+    // CG limits (2-6.html, TCDS 3A17): aft 46.5 in at any weight, forward
+    // 36.0 in up to 1950 lb. (Heavier, the real forward limit moves aft to
+    // 39.5 in, 0.23, at 2650 lb; the simulator has only one.)
+    mac: 1.494,
+    cg: [0.217, 0.172, 0.35],
+    fuel_arm: 0.24,
+    // Cessna 172, 948 / 1346 / 1967 slug ft² in roll, pitch and yaw at 2645 lb
+    // (a table of Roskam's, quoted at https://groups.google.com/g/sci.aeronautics/c/69ECYNDKIJA).
     inertia: DVec3::new(1825.0, 2667.0, 1285.0),
     wing_area: 16.2,
     b: 11.0,
-    // Aspect ratio 7.5: a strut-braced high wing, Cd0 ~0.034 cleaned up; the
-    // big slotted flaps are mostly drag past 20 degrees.
+    // Aspect ratio 7.5, a strut-braced high wing. `cd0` (gear up) and `k_ind`
+    // are estimates fitted to the POH's cruise tables (5-17.html, 5-20.html)
+    // and glide (3-11.html), see the top of this file; `k_ind` goes with
+    // `RIG.oswald`. `stall_alpha` is where this polar gives the POH's clean
+    // stall. The gear's drag is an estimate: the POH has no figure for it.
+    // The big slotted flaps are mostly drag past 20 degrees.
     cl0: 0.25,
     cl_a: 5.0,
-    cd0: 0.034,
-    k_ind: 0.055,
+    cd0: 0.0230,
+    k_ind: 0.069,
     cd_gear: 0.009,
     cd_flap: [0.026, 0.0],
     flap_cl: 0.35,
-    stall_alpha: 0.27,
+    stall_alpha: 0.242,
     stall_flap: 0.0,
     stall_slat: 0.0,
     alpha_trim: 0.24,
@@ -222,42 +292,49 @@ pub static SPEC: Spec = Spec {
     chute: None,
     canopy_q: None,
     flaps: &[0.0, 10.0, 20.0, 30.0],
-    // 110 kt for the first notch, 85 kt beyond.
-    vfe: &[V_NONE, 110.0 * KT, 85.0 * KT, 85.0 * KT],
+    // POH figure 2-1 (page 2-4), in KCAS as `Plane::ias` is: 130 kt to 10°,
+    // 101 beyond (130 and 100 KIAS).
+    vfe: &[V_NONE, 130.0 * KT, 101.0 * KT, 101.0 * KT],
     flap_rate: 1.0 / 7.0,
     slats_at: 0,
     lever: None,
+    // "From 5 to 7 seconds to fully extend or retract" (POH section 7).
     gear_rate: 1.0 / 6.0,
     electric_actuators: true,
-    // 163 kt indicated; flutter sets in past 185.
-    vne: 83.9,
+    // 161 KCAS, 164 KIAS (POH figure 2-1); flutter past 185 is an estimate.
+    vne: 161.0 * KT,
     mmo: 0.0,
     flutter_v: 95.0,
     inlet_mach: 0.0,
     dry_mach: 0.0,
-    // Limit load is 4.4 g; hold more than that and the spar fatigues, 6.6 g snaps it outright.
-    g_limit: 4.6,
-    g_break: 6.6,
+    // Normal category: +3.8 g, and half as much again by design (2-6.html);
+    // hold more than the limit and the spar fatigues, 5.8 g snaps it outright.
+    g_limit: 3.9,
+    g_break: 5.8,
     fbw_g: 0.0,
     steer_max: 0.45,
     steer_fade: 0.0,
-    // 180 hp at 2700 rpm turning a 76 in fixed-pitch propeller.
+    // 180 hp at 2700 rpm turning a constant-speed McCauley B2D34C220, 75.5 to
+    // 76.5 in across (POH 1-3.html; 1.93 m is 76 in). The blade curves are
+    // estimates fitted to the POH, not McCauley data: about 0.84 efficient in
+    // the cruise, and dragging enough at idle for the book's glide.
     engine: Engine::Piston(Piston {
         power: 134_000.0,
         w_rated: 2700.0 * std::f64::consts::TAU / 60.0,
         prop_d: 1.93,
-        ct0: 0.096,
-        cp0: 0.059,
-        j_t: 1.05,
-        j_p: 1.5,
+        ct0: 0.0746,
+        cp0: 0.0450,
+        j_t: 1.083,
+        j_p: 1.874,
         prop_i: 3.0,
         static_thrust: 2500.0,
         fric0: 15.0,
         fric1: 35.0,
         blade_break_y: PROP_HUB.y + 0.42,
-        // The propeller lever coarsens the blades below full forward,
-        // holding 1800 to 2700 rpm; fully forward it is the fixed fine pitch.
-        governor: Some(Governor { rpm: [1800.0, 2700.0], at_full: false, coarse_max: 2.0, ct: 0.3, cp: 1.0, j: 0.2, rate: 0.08 }),
+        // Constant speed: the lever selects 1800 to 2700 rpm (the low end an
+        // estimate; the POH's tables run 2100 to 2700), and it governs fully
+        // forward too.
+        governor: Some(Governor { rpm: [1800.0, 2700.0], at_full: true, coarse_max: 1.5, ct: 0.0, cp: 1.35, j: 2.0, rate: 0.1 }),
     }),
     handling: Handling {
         q_ref: 2200.0,

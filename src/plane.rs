@@ -5369,67 +5369,187 @@ mod tests {
         assert!(ld > 3.5 && ld < 6.5, "{ld}");
     }
 
+    /// A 172RG at the 2650 lb its handbook's tables are for, the propeller
+    /// lever set for `revs`. The figures the `a_cutlass_*` tests hold it to are
+    /// from the 172RG POH, section 5: https://edwilliams.org/172RG_POH/5-20.html
+    /// and the other pages named (see the table in aircraft/c172/mod.rs).
+    fn cutlass(alt: f64, speed: f64, revs: f64) -> Plane {
+        let mut p = Plane::spawn(C172, 0.6, -2.1, alt, 0.0, speed);
+        p.fuel = C172.fuel_kg;
+        p.payload += 2650.0 * LB - p.mass();
+        p.propeller = (revs - 1800.0) / 900.0;
+        p
+    }
+
+    #[test]
+    fn a_cutlass_flat_out() {
+        let w = empty_world();
+        // 145 kt at sea level (https://172guide.com/models/172RG-82.htm; the
+        // POH's cruise tables carried on to full power say about 146).
+        let mut p = cutlass(30.0, 70.0, 2700.0);
+        let (v, _) = fly(&mut p, &w, 150.0, 1.0, hold_alt(30.0));
+        println!("172RG max level, sea level: {:.1} KTAS at {:.0} rpm", v * KT, rpm(&p));
+        assert!((v * KT - 145.0).abs() < 3.0, "{}", v * KT);
+        // Constant speed: it governs at 2700 (POH 1-3.html).
+        assert!((rpm(&p) - 2700.0).abs() < 20.0, "{}", rpm(&p));
+        // Slower with the gear down (no book figure).
+        let mut p = cutlass(30.0, 62.0, 2700.0);
+        p.configure(0, true, 0.0);
+        let (vg, _) = fly(&mut p, &w, 120.0, 1.0, hold_alt(30.0));
+        println!("172RG gear down: {:.1} KTAS", vg * KT);
+        assert!(vg < v - 5.0, "{}", vg * KT);
+    }
+
+    /// Level at a share of rated power, against a line of the cruise tables.
+    fn cutlass_cruise(feet: f64, revs: f64, power: f64, book: f64) {
+        let w = empty_world();
+        let alt = feet * 0.3048;
+        let mut p = cutlass(alt, 62.0, revs);
+        let (v, _) = level_at_power(&mut p, &w, alt, power);
+        println!("172RG {:.0}% at {feet:.0} ft, {revs:.0} rpm: {:.1} KTAS (POH {book}), power {:.3}, {:.0} rpm", power * 100.0, v * KT, p.power, rpm(&p));
+        assert!((p.power - power).abs() < 0.01 && (rpm(&p) - revs).abs() < 20.0, "{} {}", p.power, rpm(&p));
+        assert!((v * KT - book).abs() < 3.0, "{}", v * KT);
+    }
+    // POH figure 5-7, standard temperature: 2000 ft (5-17.html), 8000 ft (5-20.html).
+    #[test]
+    fn a_cutlass_cruises_at_2000_ft_fast() {
+        cutlass_cruise(2000.0, 2500.0, 0.74, 131.0);
+    }
+    #[test]
+    fn a_cutlass_cruises_at_2000_ft_slow() {
+        cutlass_cruise(2000.0, 2100.0, 0.52, 109.0);
+    }
+    #[test]
+    fn a_cutlass_cruises_at_8000_ft_fast() {
+        cutlass_cruise(8000.0, 2600.0, 0.70, 134.0);
+    }
+    #[test]
+    fn a_cutlass_cruises_at_8000_ft_slow() {
+        cutlass_cruise(8000.0, 2200.0, 0.57, 120.0);
+    }
+
+    #[test]
+    fn a_cutlass_climbs_and_glides() {
+        let w = empty_world();
+        // The best climb (POH figure 5-6, 5-15.html), at the book's KIAS
+        // (within 1 kt of KCAS there). High up it falls short: see c172/mod.rs.
+        for (feet, kias, book, within) in [(100.0, 84.0, 800.0, 100.0), (5000.0, 81.0, 590.0, 110.0), (10_000.0, 77.0, 385.0, 130.0)] {
+            let mut p = cutlass(feet * 0.3048 - 100.0, kias / KT, 2700.0);
+            let (_, vs) = fly(&mut p, &w, 40.0, 1.0, move |p| (p.ias() - kias / KT) * 0.04);
+            println!("172RG climb at {feet:.0} ft, {kias:.0} KCAS: {:.0} fpm (POH {book})", vs * 196.85);
+            assert!((vs * 196.85 - book).abs() < within, "{}", vs * 196.85);
+        }
+        // The glide at 73 KIAS, the propeller windmilling (POH figure 3-1,
+        // 3-11.html: about 21 nm from 12,000 ft, 10.6 to 1).
+        let mut p = cutlass(1500.0, 73.0 / KT, 2700.0);
+        let (v, vs) = fly(&mut p, &w, 60.0, 0.0, |p| (p.ias() - 73.0 / KT) * 0.04);
+        let glide = (v * v - vs * vs).sqrt() / -vs;
+        println!("172RG idle glide at 73 KCAS: {glide:.1}:1 (POH 10.6), {:.0} rpm", rpm(&p));
+        assert!((glide - 10.6).abs() < 0.8, "{glide}");
+        assert!(rpm(&p) > 700.0 && rpm(&p) < 1600.0, "{}", rpm(&p));
+    }
+
+    #[test]
+    fn a_cutlass_takes_off() {
+        // POH figure 5-4 (5-12.html), sea level, flaps up, between its 10 and
+        // 20 °C columns: full throttle on the brakes, off at 58 KIAS after
+        // 1063 ft, 50 ft at 63 KIAS after 1775 ft. 58 and 63 KIAS are about
+        // 61.5 and 65.5 KCAS (figure 5-1, 5-8.html).
+        let w = flat_world();
+        let mut p = Plane::spawn_ground(C172, 37.6, -122.37, 0.0, 0.5, 0.0);
+        p.fuel = C172.fuel_kg;
+        p.payload += 2650.0 * LB - p.mass();
+        (p.hold, p.t) = (false, 2.0);
+        let (start, f0, h0, dt) = (p.pos, p.forward(), geo::pos_to_lla(p.pos).2, 1.0 / 180.0);
+        let (mut off, mut fifty, mut static_rpm) = (None, None, 0.0);
+        for i in 0..(60.0 / dt) as usize {
+            let t = i as f64 * dt;
+            let deg = p.forward().dot(p.pos.normalize()).asin().to_degrees();
+            // (gently: a stiffer hand on the yoke sets the nose hunting and wastes the climb)
+            let pitch = match off {
+                None if p.ias() * KT < 60.0 => 0.0,
+                None => (14.0 - deg) * 0.05 - p.omega.x,
+                Some(_) => ((14.0 + (p.ias() * KT - 65.5) * 0.5).clamp(4.0, 16.0) - deg) * 0.05 - p.omega.x,
+            };
+            let yaw = (f0.cross(p.forward()).dot(p.pos.normalize()) * 3.0 + p.omega.y * 1.5).clamp(-1.0, 1.0);
+            let roll = if p.on_ground { 0.0 } else { (p.right().dot(p.pos.normalize()) * 3.0 + p.omega.z * 0.5).clamp(-1.0, 1.0) };
+            let brakes = t < 4.0;
+            if brakes {
+                static_rpm = rpm(&p);
+            }
+            let c = Controls { throttle: 1.0, pitch: pitch.clamp(-1.0, 1.0), roll, yaw, brake: brakes, ..Default::default() };
+            assert!(p.step(dt, &c, &w).is_none(), "{:?}", p.notes);
+            let d = (p.pos - start).length() / 0.3048;
+            if off.is_none() && !p.on_ground && t > 8.0 {
+                off = Some((d, p.ias() * KT));
+            }
+            if off.is_some() && geo::pos_to_lla(p.pos).2 - h0 > 15.24 {
+                fifty = Some((d, p.ias() * KT));
+                break;
+            }
+        }
+        let ((d, v), (d50, v50)) = (off.expect("it never left the ground"), fifty.expect("never reached 50 ft"));
+        println!("172RG take-off, 2650 lb: {static_rpm:.0} rpm on the brakes, off after {d:.0} ft at {v:.0} KCAS (POH 1063, 61.5); 50 ft after {d50:.0} ft at {v50:.0} KCAS (POH 1775, 65.5)");
+        assert!(static_rpm > 2500.0 && static_rpm < 2720.0, "{static_rpm}");
+        assert!((d / 1063.0 - 1.0).abs() < 0.1 && (d50 / 1775.0 - 1.0).abs() < 0.1, "{d} {d50}");
+        assert!(p.notes.is_empty() && p.dmg.gear.iter().all(|g| *g), "{:?}", p.notes);
+    }
+
+    #[test]
+    fn a_cutlass_lands() {
+        // POH figure 5-10 (page 5-27), sea level, 15 °C: flaps 30°, power off,
+        // 63 KIAS (65.5 KCAS) at 50 ft, maximum braking: 1340 ft from there,
+        // 625 of them on the ground.
+        let w = flat_world();
+        let mut p = Plane::spawn(C172, 37.6, -122.37, 60.0, 0.5, 65.5 / KT);
+        p.fuel = C172.fuel_kg;
+        p.payload += 2650.0 * LB - p.mass();
+        p.configure(3, true, 3.0);
+        let (f0, dt) = (p.forward(), 1.0 / 180.0);
+        let (mut fifty, mut down, mut stop) = (None, None, None);
+        for _ in 0..(90.0 / dt) as usize {
+            let h = geo::pos_to_lla(p.pos).2 - 1.5;
+            if fifty.is_none() && h < 15.24 {
+                fifty = Some((p.pos, p.ias() * KT));
+            }
+            if down.is_none() && p.on_ground {
+                down = Some((p.pos, p.ias() * KT));
+            }
+            if down.is_some() && p.vel.length() < 0.5 {
+                stop = Some(p.pos);
+                break;
+            }
+            let deg = p.forward().dot(p.pos.normalize()).asin().to_degrees();
+            // Hold the speed with the nose, then round out.
+            let fly = (-5.0 + (p.ias() * KT - 65.5) * 0.8).clamp(-12.0, 4.0);
+            let want = if h > 9.0 { fly } else { 11.0 + (fly.min(-4.0) - 11.0) * (h / 9.0).max(0.0) };
+            let pitch = if down.is_some() { 0.0 } else { (want - deg) * 0.08 - p.omega.x };
+            let yaw = (f0.cross(p.forward()).dot(p.pos.normalize()) * 3.0 + p.omega.y * 1.5).clamp(-1.0, 1.0);
+            let roll = if p.on_ground { 0.0 } else { (p.right().dot(p.pos.normalize()) * 3.0 + p.omega.z * 0.5).clamp(-1.0, 1.0) };
+            let c = Controls { throttle_set: Some(0.0), pitch: pitch.clamp(-1.0, 1.0), roll, yaw, brake: down.is_some(), ..Default::default() };
+            assert!(p.step(dt, &c, &w).is_none(), "{:?}", p.notes);
+        }
+        let ((a, va), (b, vb), c) = (fifty.unwrap(), down.expect("never touched down"), stop.expect("never stopped"));
+        let (total, roll) = ((c - a).length() / 0.3048, (c - b).length() / 0.3048);
+        println!("172RG landing, 2650 lb: {va:.0} KCAS at 50 ft, down at {vb:.0} KCAS, {total:.0} ft in all (POH 1340), {roll:.0} on the ground (POH 625)");
+        assert!(p.notes.is_empty() && p.dmg.gear.iter().all(|g| *g), "{:?}", p.notes);
+        // (The roll is known to be short: see the top of aircraft/c172/mod.rs.)
+        assert!((total / 1340.0 - 1.0).abs() < 0.2 && roll > 300.0 && roll < 700.0, "{total} {roll}");
+    }
+
     #[test]
     fn performance_is_a_cessna_172() {
-        let w = empty_world();
-        // Flat out and level near sea level: about 125 kt with the gear up, a
-        // few knots less with it down (a fixed-gear 172 does 126 kt).
-        let mut p = Plane::spawn(C172, 0.6, -2.1, 300.0, 0.0, 55.0);
-        let (v, _) = fly(&mut p, &w, 240.0, 1.0, hold_alt(300.0));
-        println!("max level speed {:.1} m/s = {:.0} kt at {:.0} rpm", v, v * KT, rpm(&p));
-        assert!(v * KT > 118.0 && v * KT < 132.0, "{}", v * KT);
-        assert!(rpm(&p) > 2550.0 && rpm(&p) < 2800.0, "{}", rpm(&p));
-        let mut p = Plane::spawn(C172, 0.6, -2.1, 300.0, 0.0, 55.0);
-        p.configure(0, true, 0.0);
-        let (vg, _) = fly(&mut p, &w, 240.0, 1.0, hold_alt(300.0));
-        println!("gear down: {:.0} kt", vg * KT);
-        assert!(vg < v - 1.0 && vg * KT > 112.0, "{}", vg * KT);
-
-        // 75% power at 8000 ft: about 120 kt true.
-        let mut p = Plane::spawn(C172, 0.6, -2.1, 2438.0, 0.0, 58.0);
-        let mut thr = 0.8;
-        for _ in 0..40 {
-            fly(&mut p, &w, 5.0, thr, hold_alt(2438.0));
-            thr = (thr + (0.75 - p.power) * 0.5).clamp(0.0, 1.0);
-        }
-        let (v, _) = fly(&mut p, &w, 120.0, thr, hold_alt(2438.0));
-        println!("75% at 8000 ft: {:.0} kt true, {:.0} kt indicated, {:.0} rpm, power {:.2}", v * KT, p.ias() * KT, rpm(&p), p.power);
-        assert!(v * KT > 110.0 && v * KT < 128.0, "{}", v * KT);
-
-        // Full power at the best-rate speed (74 kt): 700-900 fpm.
-        let mut p = Plane::spawn(C172, 0.6, -2.1, 300.0, 0.0, 40.0);
-        let (v, vs) = fly(&mut p, &w, 90.0, 1.0, |p| (p.airspeed().length() - 38.0) * 0.04);
-        println!("climb at {:.0} kt: {:.0} fpm, {:.0} rpm", v * KT, vs * 196.85, rpm(&p));
-        assert!(vs * 196.85 > 650.0 && vs * 196.85 < 950.0, "{}", vs * 196.85);
-
-        // Engine at idle at the best glide speed (68 kt): about 9 to 1.
-        let mut p = Plane::spawn(C172, 0.6, -2.1, 1500.0, 0.0, 35.0);
-        let (v, vs) = fly(&mut p, &w, 90.0, 0.0, |p| (p.airspeed().length() - 35.0) * 0.04);
-        let glide = (v * v - vs * vs).sqrt() / -vs;
-        println!("idle glide at {:.0} kt: {:.0} fpm, {:.1}:1, {:.0} rpm", v * KT, vs * 196.85, glide, rpm(&p));
-        assert!(glide > 7.5 && glide < 11.0, "{glide}");
-        assert!(rpm(&p) > 700.0 && rpm(&p) < 1600.0, "{}", rpm(&p));
-
-        // Stall: about 50 kt clean, 42 kt with full flaps.
-        let s = C172;
-        let vs_at = |flap_cl: f64, a: f64| (2.0 * s.mass * 9.81 / (RHO0 * s.wing_area * (s.cl0 + flap_cl + s.cl_a * a))).sqrt() * KT;
-        let (clean, full) = (vs_at(0.0, 0.27), vs_at(0.55, 0.23));
-        println!("stall {clean:.0} kt clean, {full:.0} kt full flaps");
-        assert!(clean > 46.0 && clean < 54.0 && full > 39.0 && full < 46.0);
-
-        // On the ground: about 2300 rpm flat out, 600-800 at idle, static thrust a
-        // quarter of the weight.
-        let pe = piston();
-        let ws = Plane::prop_equilibrium(pe, 1.0, 0.0, RHO0) * 60.0 / std::f64::consts::TAU;
+        // Idling on the ground 600-850 rpm; the static thrust a quarter of the weight.
+        let (s, pe) = (C172, piston());
         let wi = Plane::prop_equilibrium(pe, 0.0, 0.0, RHO0) * 60.0 / std::f64::consts::TAU;
         let t0 = Plane::spawn(C172, 0.6, -2.1, 0.0, 0.0, 0.0).thrust(1.0, 0.0, 0.0);
-        println!("static {ws:.0} rpm, idle {wi:.0} rpm, thrust {t0:.0} N = {:.2} W", t0 / (s.mass * 9.81));
-        assert!(ws > 2200.0 && ws < 2450.0 && wi > 550.0 && wi < 850.0, "{ws} {wi}");
+        println!("idle {wi:.0} rpm, thrust {t0:.0} N = {:.2} W", t0 / (s.mass * 9.81));
+        assert!(wi > 550.0 && wi < 850.0, "{wi}");
         assert!(t0 / (s.mass * 9.81) > 0.18 && t0 / (s.mass * 9.81) < 0.28, "{t0}");
-        // Diving at Vne at full throttle the fixed-pitch propeller over-revs.
-        let wd = Plane::prop_equilibrium(pe, 1.0, s.vne, RHO0) * 60.0 / std::f64::consts::TAU;
+        // Diving at Vne at full throttle the governor holds 2700.
+        let wd = Plane::prop_settled(pe, 1.0, s.vne, RHO0, 1.0).0 * 60.0 / std::f64::consts::TAU;
         println!("full throttle at Vne: {wd:.0} rpm");
-        assert!(wd > 2850.0, "{wd}");
+        assert!((wd - 2700.0).abs() < 30.0, "{wd}");
     }
 
     #[test]

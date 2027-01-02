@@ -177,9 +177,10 @@ fn tyres_aquaplane_past_nine_root_psi() {
     assert!(fast.aqua > 0.9 && fast.mu < 0.1);
     assert!(slow.aqua < 0.01 && slow.mu > 0.3);
     assert!(damp.aqua < 0.01 && damp.mu < dry.mu);
-    // A light aircraft's soft tyres aquaplane much slower.
+    // A light aircraft's softer tyres aquaplane much slower: the 172RG's mains
+    // at 64 psi (its POH's 60-68, page 8-14) from 9 √64 = 72 kt.
     let c172 = &crate::aircraft::c172::SPEC.gear[1];
-    assert!(gear::aquaplane_speed(c172.tyre.pressure, false) * KT < 65.0);
+    assert!((gear::aquaplane_speed(c172.tyre.pressure, false) * KT - 72.0).abs() < 2.0);
 }
 
 #[test]
@@ -327,6 +328,9 @@ fn taildragger(caster_nose: bool) -> &'static Spec {
             l.at.z = -0.7;
         }
     }
+    // Its own weight and balance, not the 172RG's: a nose-heavier one tips onto
+    // its propeller under full brake, with the mains where they are here.
+    (s.mass, s.cg) = (1100.0, [0.27, 0.16, 0.37]);
     s.gear = Box::leak(legs.into_boxed_slice());
     Box::leak(Box::new(s))
 }
