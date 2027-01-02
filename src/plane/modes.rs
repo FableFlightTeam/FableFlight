@@ -405,13 +405,18 @@ pub fn stall_speed(spec: &'static Spec, notch: u8) -> (f64, bool) {
 
 #[test]
 fn a_cessna_172_stalls_where_the_book_says() {
-    // Cessna 172RG POH, at 2650 lb, power off, most forward CG: 50 KIAS
-    // clean, 42 KIAS flaps 30° (ours is 2425 lb: a few knots less).
+    // Cessna 172RG POH, figure 5-3 (https://edwilliams.org/172RG_POH/5-11.html),
+    // 2650 lb, power off: 54 KCAS clean and 50 with flaps 30° at the most
+    // rearward CG, 57 and 51 at the most forward. Calibrated speeds, as
+    // `Plane::ias` is (the 51 / 42 KIAS beside them are what the real
+    // indicator misreads); scaled to the weight it flies at here.
+    let k = (Plane::spawn(&c172::SPEC, 0.6, -2.1, 1500.0, 0.0, 50.0).mass() / (2650.0 * 0.453_592_37)).sqrt();
     let (clean, d0) = stall_speed(&c172::SPEC, 0);
     let (full, d3) = stall_speed(&c172::SPEC, 3);
-    println!("C172 stall: {clean:.0} kt clean (nose drop {d0}), {full:.0} kt flaps 30° (nose drop {d3}); POH 50 / 42 KIAS at 2650 lb");
-    assert!((44.0..54.0).contains(&clean), "{clean}");
-    assert!((36.0..47.0).contains(&full), "{full}");
+    let (clean, full) = (clean / k, full / k);
+    println!("C172 stall at 2650 lb: {clean:.1} KCAS clean (nose drop {d0}), {full:.1} flaps 30° (nose drop {d3}); POH 54-57 / 50-51 KCAS");
+    assert!((53.0..58.0).contains(&clean), "{clean}");
+    assert!((49.0..52.0).contains(&full), "{full}");
     assert!(full < clean - 3.0);
 }
 
