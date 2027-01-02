@@ -5,8 +5,9 @@
 // layer repeating every `tile` metres. Instances use the solids' layout
 // (render::Inst); ext.w = 1: the scenery gives way to the 3D tiles.
 struct SMat { base: vec4f, p: vec4f, emit: vec4f, q: vec4f };
-// p: roughness, metallic, tile (m), layer (-1 none). q: transmission, flags (1 glass, 2 cut-out, 4 lit).
-@group(1) @binding(0) var<uniform> SM: array<SMat, 128>;
+// p: roughness, metallic, tile (m), layer (-1 none). q: transmission, flags (1 glass, 2 cut-out, 4 lit,
+// 16 glows at night as the picture on layer q.x does, q.zw away from the day's; 32 there at night only).
+@group(1) @binding(0) var<uniform> SM: array<SMat, 1024>;
 @group(1) @binding(1) var t_sc_base: texture_2d_array<f32>;
 @group(1) @binding(2) var t_sc_nrm: texture_2d_array<f32>;
 @group(2) @binding(0) var<uniform> CS: Cascade;
@@ -58,7 +59,7 @@ fn sc_layer(m: SMat) -> i32 { return i32(max(m.p.w, 0.0)); }
 @fragment fn fs_shadow(in: SOut) {
   let m = SM[in.mat];
   let a = textureSampleLevel(t_sc_base, s_repeat, in.uv / m.p.z, sc_layer(m), 1.0).a;
-  if ((u32(m.q.y) & 2u) != 0u && a < 0.5) { discard; }
+  if ((u32(m.q.y) & 2u) != 0u && a < 0.5 || (u32(m.q.y) & 32u) != 0u) { discard; }
 }
 
 @fragment fn fs(in: VOut) -> GOut {
@@ -67,11 +68,14 @@ fn sc_layer(m: SMat) -> i32 { return i32(max(m.p.w, 0.0)); }
   let textured = m.p.w >= 0.0;
   // Sampled before any discard, so the derivatives are there for the mip levels.
   let uv = in.uv / m.p.z;
-  let tb = textureSample(t_sc_base, s_aniso, uv, sc_layer(m));
-  let tn = textureSample(t_sc_nrm, s_aniso, uv, sc_layer(m));
+  let tb = textureSample(t_sc_base, s_detail, uv, sc_layer(m));
+  let tn = textureSample(t_sc_nrm, s_detail, uv, sc_layer(m));
+  let ux = dpdx(uv);
+  let uy = dpdy(uv);
   if (in.ext.w > 0.5 && photo_hides(in.P, in.clip.xy)) { discard; }
   let alpha = select(m.base.a, tb.a, textured);
   if ((flags & 2u) != 0u && alpha < 0.5) { discard; }
+  if ((flags & 32u) != 0u && night_at(normalize(in.P - G.planet.xyz)) < 0.5) { discard; }
   // Wear at the scale of a building, steady on each object and different
   // from one to the next (ext.y), so the repeating texture tiles never line
   // up the same; roofs the colour the orthophoto shows them (tint, flag 8).
@@ -112,7 +116,14 @@ fn sc_layer(m: SMat) -> i32 { return i32(max(m.p.w, 0.0)); }
   c += l.sun * pow(max(dot(N, H), 0.0), mix(8.0, 600.0, gloss)) * gloss * Fe * sh * keep;
   // Lamps, lit legends and windows glow at dusk and through the night.
   let night = 1.0 - smoothstep(-0.05, 0.12, dot(l.upn, G.sun_dir.xyz));
-  if (m.emit.w > 0.0) {
+  if ((flags & 16u) != 0u) {
+    // (FlightGear's models: lit windows and floodlit walls, painted)
+    if (night > 0.0) {
+      var lit = m.base.rgb;
+      if (textured) { lit = textureSampleGrad(t_sc_base, s_detail, uv + m.q.zw, i32(m.q.x), ux, uy).rgb; }
+      c += lit * m.emit.rgb * m.emit.w * G.sun_dir.w * night;
+    }
+  } else if (m.emit.w > 0.0) {
     c += m.emit.rgb * min(m.emit.w, 60.0) * 0.02 * G.sun_dir.w * (0.1 + night);
   }
   // The rooms behind the glass: of an evening about half the windows show a

@@ -56,34 +56,34 @@ pub struct Ext {
 // ------------------------------------------------------------------ AC3D
 
 #[derive(Clone)]
-struct AcMat {
-    rgb: Vec3,
-    emis: Vec3,
+pub(crate) struct AcMat {
+    pub(crate) rgb: Vec3,
+    pub(crate) emis: Vec3,
     shi: f32,
-    trans: f32,
+    pub(crate) trans: f32,
 }
 
-struct AcObj {
-    name: String,
+pub(crate) struct AcObj {
+    pub(crate) name: String,
     depth: usize,
-    texture: Option<String>,
-    texrep: [f32; 2],
-    texoff: [f32; 2],
-    crease: f32,
+    pub(crate) texture: Option<String>,
+    pub(crate) texrep: [f32; 2],
+    pub(crate) texoff: [f32; 2],
+    pub(crate) crease: f32,
     /// vertices in the file's root frame
-    verts: Vec<Vec3>,
+    pub(crate) verts: Vec<Vec3>,
     /// polygons: (material, flags, [(vertex, u, v)])
-    surfs: Vec<(usize, u32, Vec<(usize, f32, f32)>)>,
+    pub(crate) surfs: Vec<(usize, u32, Vec<(usize, f32, f32)>)>,
     /// index of the parent object (None at the top)
-    parent: Option<usize>,
+    pub(crate) parent: Option<usize>,
 }
 
-struct Ac {
-    mats: Vec<AcMat>,
-    objs: Vec<AcObj>,
+pub(crate) struct Ac {
+    pub(crate) mats: Vec<AcMat>,
+    pub(crate) objs: Vec<AcObj>,
 }
 
-fn parse_ac(text: &str) -> Result<Ac, String> {
+pub(crate) fn parse_ac(text: &str) -> Result<Ac, String> {
     let mut lines = text.lines().peekable();
     let head = lines.next().unwrap_or("");
     if !head.starts_with("AC3D") {
@@ -279,7 +279,7 @@ fn read_sgi(d: &[u8]) -> Option<image::RgbaImage> {
     Some(img)
 }
 
-fn read_texture(p: &Path) -> Option<image::RgbaImage> {
+pub(crate) fn read_texture(p: &Path) -> Option<image::RgbaImage> {
     let d = std::fs::read(p).ok()?;
     read_sgi(&d).or_else(|| image::load_from_memory(&d).ok().map(|i| i.to_rgba8()))
 }
@@ -341,10 +341,10 @@ fn contain(root: &Path, candidate: &Path) -> Option<PathBuf> {
     canon.starts_with(root).then_some(canon)
 }
 
-fn num(n: roxmltree::Node, k: &str) -> Option<f32> {
+pub(crate) fn num(n: roxmltree::Node, k: &str) -> Option<f32> {
     n.children().find(|c| c.has_tag_name(k)).and_then(|c| c.text()).and_then(|t| t.trim().parse().ok())
 }
-fn txt<'a>(n: roxmltree::Node<'a, 'a>, k: &str) -> Option<&'a str> {
+pub(crate) fn txt<'a>(n: roxmltree::Node<'a, 'a>, k: &str) -> Option<&'a str> {
     n.children().find(|c| c.has_tag_name(k)).and_then(|c| c.text()).map(str::trim)
 }
 
@@ -421,7 +421,7 @@ fn cond_eval(n: roxmltree::Node, fast: &mut Option<bool>) -> bool {
 }
 
 /// `<offsets>` as a transform (FlightGear axes: pitch about y, roll about x, heading about z).
-fn offsets(n: Option<roxmltree::Node>) -> Mat4 {
+pub(crate) fn offsets(n: Option<roxmltree::Node>) -> Mat4 {
     let Some(o) = n else { return Mat4::IDENTITY };
     let g = |k: &str| num(o, k).unwrap_or(0.0);
     Mat4::from_translation(Vec3::new(g("x-m"), g("y-m"), g("z-m")))
@@ -431,7 +431,7 @@ fn offsets(n: Option<roxmltree::Node>) -> Mat4 {
 }
 
 /// AC3D frame (y up) to FlightGear's (z up).
-const AC_TO_FG: Mat4 = Mat4::from_cols_array(&[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+pub(crate) const AC_TO_FG: Mat4 = Mat4::from_cols_array(&[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
 
 impl<'a> Loader<'a> {
     /// A path as a model file writes it: relative to that file, or from the
@@ -703,7 +703,7 @@ fn fg_to_body(v: Vec3) -> Vec3 {
     Vec3::new(v.y, v.z, v.x)
 }
 
-fn srgb_to_linear(c: f32) -> f32 {
+pub(crate) fn srgb_to_linear(c: f32) -> f32 {
     if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
 }
 

@@ -164,6 +164,9 @@ pub struct Graphics {
     pub storms: Level,
     /// condensation trails behind the player's aircraft and AI/live traffic
     pub contrails: bool,
+    /// FlightGear's landmarks and terminals, downloaded round the aircraft
+    /// (fgscenery.rs): the player's own choice, in no preset
+    pub fg_scenery: bool,
     /// the gusts seen rolling across grass, crops and water (gust.rs,
     /// common.wgsl `gust_band`)
     pub gusts: bool,
@@ -250,7 +253,7 @@ pub const SCALE_MAX: f32 = 2.0;
 impl Graphics {
     /// One of the presets (taa and vsync on).
     pub fn preset(p: Preset) -> Self {
-        let mut g = Graphics { scale: 1.0, shadows: Level::High, clouds: Level::High, cloud_shadows: true, storms: Level::High, contrails: true, gusts: true, terrain: Level::High, scenery: Level::High, city: Level::High, trees: Level::High, grass: Level::High, cars: Level::High, birds: Level::High, balloons: Level::High, turbines: Level::High, boats: Level::High, trains: Level::High, airlife: Level::High, details: Level::High, power: Level::High, ao: true, water: Level::High, msaa: 4, taa: true, upscaler: Upscaler::Bilinear, vsync: true, fps_cap: 0, dynamic: false, dyn_fps: 0, dynamic_res: false, framegen: false };
+        let mut g = Graphics { scale: 1.0, shadows: Level::High, clouds: Level::High, cloud_shadows: true, storms: Level::High, contrails: true, fg_scenery: false, gusts: true, terrain: Level::High, scenery: Level::High, city: Level::High, trees: Level::High, grass: Level::High, cars: Level::High, birds: Level::High, balloons: Level::High, turbines: Level::High, boats: Level::High, trains: Level::High, airlife: Level::High, details: Level::High, power: Level::High, ao: true, water: Level::High, msaa: 4, taa: true, upscaler: Upscaler::Bilinear, vsync: true, fps_cap: 0, dynamic: false, dyn_fps: 0, dynamic_res: false, framegen: false };
         g.apply(p);
         g
     }
@@ -357,6 +360,7 @@ impl Graphics {
         g.clouds = j["clouds"].as_str().and_then(Level::parse).unwrap_or(g.clouds);
         g.cloud_shadows = j["cloud_shadows"].as_bool().unwrap_or(g.cloud_shadows);
         g.storms = lvl("storms", if g.clouds == Level::Off { Level::Low } else { g.clouds });
+        g.fg_scenery = j["fg_scenery"].as_bool().unwrap_or(false);
         g.contrails = j["contrails"].as_bool().unwrap_or(g.contrails);
         g.gusts = j["gusts"].as_bool().unwrap_or(g.gusts);
         g.terrain = lvl("terrain", g.terrain);
@@ -391,6 +395,7 @@ impl Graphics {
             "cloud_shadows": self.cloud_shadows,
             "storms": self.storms.name(),
             "contrails": self.contrails,
+            "fg_scenery": self.fg_scenery,
             "gusts": self.gusts,
             "terrain": self.terrain.name(),
             "scenery": self.scenery.name(),

@@ -29,8 +29,10 @@ const MAX_INST: usize = 16384;
 /// scenery instances drawn in a frame, and materials in all the packs together
 const MAX_SCENERY: usize = 8192;
 const MAX_PEOPLE: usize = 1024;
+const MAX_FG: usize = 4096;
 const MAX_WIRES: usize = 32768;
-const SC_MATS: usize = 128;
+/// (64 bytes each: the 64 KiB every GPU lets a uniform buffer have)
+pub(crate) const SC_MATS: usize = 1024;
 const MAX_FALL: usize = 4096;
 /// trees and undergrowth close enough to the camera for their leaf cards
 pub const MAX_NEAR: usize = 20000;
@@ -880,6 +882,14 @@ pub struct DetailDraw<'a> {
     pub trees: Vec<TreeDraw>,
     pub close: Vec<NearDraw>,
 }
+/// Scenery models on the GPU: the meshes, their materials and pictures.
+pub struct SceneryGpu(MeshLib, wgpu::BindGroup);
+/// Puts scenery on the GPU, from any thread (`Renderer::scenery_maker`).
+pub struct SceneryMaker {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    layout: wgpu::BindGroupLayout,
+}
 struct MeshLib {
     vbuf: wgpu::Buffer,
     ibuf: wgpu::Buffer,
@@ -936,6 +946,11 @@ pub const OWN_DISPLAYS: [u32; 3] = [15, 18, 19];
 /// the aircraft shader source with its kind fixed and the instrument faces left out.
 pub fn specialise(src: &str, kind: u32) -> String {
     src.replacen("const KIND: u32 = 99u;", &format!("const KIND: u32 = {kind}u;"), 1).replacen("const INSTR: u32 = 1u;", "const INSTR: u32 = 0u;", 1)
+}
+
+/// The same with the instrument faces and displays: all there is of the kind.
+pub fn specialise_whole(src: &str, kind: u32) -> String {
+    src.replacen("const KIND: u32 = 99u;", &format!("const KIND: u32 = {kind}u;"), 1)
 }
 
 /// A geometry pipeline (see the modes in `Renderer::new`).
@@ -1009,6 +1024,8 @@ static FAST_STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::ne
 /// being built and the generic set have (for `Renderer::aircraft_prep`).
 static FAST_STEPS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 static GEN_STEPS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// Something is to be drawn that only the generic set draws, where it is otherwise spared (`Renderer::spare_gen`).
+static NEED_GEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Aircraft pipelines queued on the compile threads and not built yet, and how
 /// many of the current run of them are (`Renderer::shader_progress`). A run
 /// lasts from the first queued while none were left until none are.
@@ -1095,8 +1112,6 @@ pub struct AircraftPrep {
 pub struct ObjGeneric {
     obj: wgpu::RenderPipeline,
     solid: wgpu::RenderPipeline,
-    /// the aircraft's shadows and windows, once built
-    rest: Option<ObjRest>,
 }
 
 pub struct ObjRest {
@@ -1105,7 +1120,8 @@ pub struct ObjRest {
     glass: wgpu::RenderPipeline,
 }
 
-/// What the generic aircraft pipeline thread sends, in this order.
+/// What the generic aircraft pipeline thread sends: the rest first when the kind
+/// flown has its own set, which draws the aircraft but not its shadows and windows.
 pub enum ObjGenMsg {
     Draw(wgpu::RenderPipeline, wgpu::RenderPipeline),
     Rest(ObjRest),
@@ -1281,6 +1297,8 @@ pub struct Frame<'a> {
     pub scenery: Vec<(u32, Inst)>,
     /// (mesh, instance) of the people in the balloon baskets (`set_people`)
     pub people: Vec<(u32, Inst)>,
+    /// (mesh, instance) of the FlightGear scenery (fgscenery.rs)
+    pub fg: Vec<(u32, Inst)>,
     /// spans of power line wire (power.rs)
     pub wires: Vec<crate::power::Wire>,
     /// (tree mesh, instance) for trees that have been knocked loose, camera-relative
@@ -1667,6 +1685,10 @@ pub struct Renderer {
     people_buf: wgpu::Buffer,
     people_lib: Option<MeshLib>,
     bg_people: Option<wgpu::BindGroup>,
+    /// FlightGear scenery (fgscenery.rs), drawn the same way
+    fg_buf: wgpu::Buffer,
+    fg_lib: Option<MeshLib>,
+    bg_fg: Option<wgpu::BindGroup>,
     l_tile: wgpu::BindGroupLayout,
     l_build: wgpu::BindGroupLayout,
     l_comp_cls: wgpu::BindGroupLayout,
@@ -1735,6 +1757,16 @@ pub struct Renderer {
     pl_obj: wgpu::PipelineLayout,
     obj_fast: Option<ObjFast>,
     obj_fast_rx: Option<(u32, crossbeam_channel::Receiver<ObjFast>)>,
+    /// DirectX 12: DXC takes over five minutes for the generic aircraft set, at
+    /// every start (there is no cache of it). Each kind in sight has a shader of
+    /// its own instead (`obj_own`, some 15 s), and the generic set is built only
+    /// for what has no such kind (`NEED_GEN`).
+    spare_gen: bool,
+    /// the whole shader of one kind, by kind: for the instruments of the one
+    /// flown, and for the others near
+    obj_own: std::collections::HashMap<u32, wgpu::RenderPipeline>,
+    /// one of them on its way
+    obj_own_rx: Option<(u32, crossbeam_channel::Receiver<wgpu::RenderPipeline>)>,
     paint_ub: wgpu::Buffer,
     font_ub: wgpu::Buffer,
     tile_ibuf: wgpu::Buffer,
@@ -1762,6 +1794,8 @@ pub struct Renderer {
     p_build_shadow: wgpu::RenderPipeline,
     /// the generic aircraft pipelines, once built (`ObjGeneric`)
     obj_gen: Option<ObjGeneric>,
+    /// the aircraft's shadows and windows, once built
+    obj_rest: Option<ObjRest>,
     obj_gen_rx: Option<crossbeam_channel::Receiver<ObjGenMsg>>,
     /// wait for them rather than draw without them (screenshots, recordings)
     pub wait_objs: bool,
@@ -2107,6 +2141,72 @@ fn paint_box(paint: Option<&crate::aircraft::Paint>) -> [f32; 8] {
     [p.span as f32, p.length as f32, (p.centre[0] + p.length * 0.5) as f32, (p.span * 0.5 - p.centre[1]) as f32, p.views as f32, p.relief, p.sheen, 0.0]
 }
 
+/// The next mip level of a square RGBA8 picture, and its side.
+fn halved(cur: &[u8], w: u32) -> (Vec<u8>, u32) {
+    let nw = (w / 2).max(1);
+    let mut next = vec![0u8; (nw * nw * 4) as usize];
+    for y in 0..nw {
+        for x in 0..nw {
+            for c in 0..4 {
+                let s = |dx: u32, dy: u32| cur[(((y * 2 + dy).min(w - 1) * w + (x * 2 + dx).min(w - 1)) * 4 + c) as usize] as u32;
+                next[((y * nw + x) * 4 + c) as usize] = ((s(0, 0) + s(1, 0) + s(0, 1) + s(1, 1) + 2) / 4) as u8;
+            }
+        }
+    }
+    (next, nw)
+}
+
+/// A picture block-compressed (BC3, a byte a texel), with its mip levels down to one block.
+fn packed(px: &[u8], size: u32) -> Vec<(u32, Vec<u8>)> {
+    let params = texpresso::Params { algorithm: texpresso::Algorithm::RangeFit, ..Default::default() };
+    let bc = texpresso::Format::Bc3;
+    let (mut cur, mut w, mut out) = (px.to_vec(), size, Vec::new());
+    loop {
+        let mut data = vec![0u8; bc.compressed_size(w as usize, w as usize)];
+        bc.compress(&cur, w as usize, w as usize, params, &mut data);
+        out.push((w, data));
+        if w < 8 {
+            return out;
+        }
+        (cur, w) = halved(&cur, w);
+    }
+}
+
+/// `layer_texture` for many pictures, block-compressed on a few threads (the
+/// GPU must take BC textures, `size` be a power of two).
+fn packed_texture(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, size: u32, layers: &[Vec<u8>]) -> wgpu::TextureView {
+    let t = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: layers.len() as u32 },
+        mip_level_count: size.ilog2() - 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Bc3RgbaUnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    // (half the cores: a flight is going on)
+    let threads = (std::thread::available_parallelism().map_or(2, |n| n.get()) / 2).clamp(1, 8);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| {
+                while let Some((z, px)) = { let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed); layers.get(i).map(|l| (i as u32, l)) } {
+                    for (level, (w, data)) in packed(px, size).iter().enumerate() {
+                        queue.write_texture(
+                            wgpu::TexelCopyTextureInfo { texture: &t, mip_level: level as u32, origin: wgpu::Origin3d { x: 0, y: 0, z }, aspect: wgpu::TextureAspect::All },
+                            data,
+                            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w / 4 * 16), rows_per_image: Some(w / 4) },
+                            wgpu::Extent3d { width: *w, height: *w, depth_or_array_layers: 1 },
+                        );
+                    }
+                }
+            });
+        }
+    });
+    t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() })
+}
+
 /// A texture array from square RGBA8 pictures, with its mip chain (each
 /// texel of a level the mean of the four under it).
 fn layer_texture(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, size: u32, layers: &[Vec<u8>], format: wgpu::TextureFormat) -> wgpu::TextureView {
@@ -2130,17 +2230,7 @@ fn layer_texture(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, size: 
                 wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(w) },
                 wgpu::Extent3d { width: w, height: w, depth_or_array_layers: 1 },
             );
-            let nw = (w / 2).max(1);
-            let mut next = vec![0u8; (nw * nw * 4) as usize];
-            for y in 0..nw {
-                for x in 0..nw {
-                    for c in 0..4 {
-                        let s = |dx: u32, dy: u32| cur[(((y * 2 + dy).min(w - 1) * w + (x * 2 + dx).min(w - 1)) * 4 + c) as usize] as u32;
-                        next[((y * nw + x) * 4 + c) as usize] = ((s(0, 0) + s(1, 0) + s(0, 1) + s(1, 1) + 2) / 4) as u8;
-                    }
-                }
-            }
-            (cur, w) = (next, nw);
+            (cur, w) = halved(&cur, w);
         }
     }
     t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() })
@@ -2456,6 +2546,71 @@ fn wave_texture() -> Vec<u8> {
     out
 }
 
+impl SceneryMaker {
+    /// How many pictures the packs may have between them on this GPU.
+    pub fn max_layers(&self) -> usize {
+        self.device.limits().max_texture_array_layers as usize
+    }
+
+    /// `None`: there is nothing in the packs.
+    pub fn make(&self, packs: &[&crate::scenery::Pack]) -> Option<SceneryGpu> {
+        let mut meshes = Vec::new();
+        let mut mats: Vec<crate::scenery::SceneryMat> = Vec::new();
+        let size = packs.iter().map(|p| p.tex_size).max().unwrap_or(1).max(1);
+        let (mut base, mut nrm): (Vec<Vec<u8>>, Vec<Vec<u8>>) = (Vec::new(), Vec::new());
+        for p in packs {
+            let (mat0, layer0) = (mats.len() as u32, base.len() as f32);
+            for (b, n) in &p.layers {
+                let fit = |px: &Vec<u8>| if p.tex_size == size { px.clone() } else { image::imageops::resize(&image::RgbaImage::from_raw(p.tex_size, p.tex_size, px.clone()).unwrap(), size, size, image::imageops::FilterType::Triangle).into_raw() };
+                base.push(fit(b));
+                // (none: a pack of flat pictures, which all share the one flat layer below)
+                if !n.is_empty() {
+                    nrm.push(fit(n));
+                }
+            }
+            mats.extend(p.mats.iter().map(|m| {
+                let mut m = *m;
+                if m.p[3] >= 0.0 {
+                    m.p[3] += layer0;
+                    if m.q[1] as u32 & 16 != 0 {
+                        m.q[0] += layer0;
+                    }
+                }
+                m
+            }));
+            for m in &p.meshes {
+                let verts = m.verts.iter().map(|v| crate::scenery::SceneryVertex { mat: v.mat + mat0, ..*v }).collect::<Vec<_>>();
+                meshes.push((verts, m.idx.clone()));
+            }
+        }
+        if meshes.is_empty() {
+            return None;
+        }
+        assert!(mats.len() <= SC_MATS, "scenery: {} materials, the shader holds {SC_MATS}", mats.len());
+        if base.is_empty() {
+            base.push(vec![255; (size * size * 4) as usize]);
+        }
+        if nrm.is_empty() {
+            // (the sampler holds a layer past the last to the last)
+            nrm.push([128u8, 128, 200, 0].repeat((size * size) as usize));
+        }
+        mats.resize(SC_MATS, crate::scenery::SceneryMat::zeroed());
+        let d = &self.device;
+        let ub = d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("scenery materials"), contents: bytemuck::cast_slice(&mats), usage: wgpu::BufferUsages::UNIFORM });
+        // (FlightGear's pictures come by the hundred: a quarter of the memory. A baked
+        // pack's few stay as they are, its fine gradients with them.)
+        let many = packs.iter().all(|p| p.layers.iter().all(|l| l.1.is_empty())) && base.len() > 1 && size % 4 == 0;
+        let tb = if many && d.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC) {
+            packed_texture(d, &self.queue, "scenery base", size, &base)
+        } else {
+            layer_texture(d, &self.queue, "scenery base", size, &base, wgpu::TextureFormat::Rgba8UnormSrgb)
+        };
+        let tn = layer_texture(d, &self.queue, "scenery normal", size, &nrm, wgpu::TextureFormat::Rgba8Unorm);
+        let bg = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("scenery"), layout: &self.layout, entries: &[buf_res(0, &ub, SC_MATS as u64 * 64), tex_res(1, &tb), tex_res(2, &tn)] });
+        Some(SceneryGpu(Renderer::mesh_lib_on(d, &meshes), bg))
+    }
+}
+
 impl Renderer {
     /// `samples`: the g-buffer's MSAA samples (1, 2 or 4), or None to suit
     /// the GPU (fewer on integrated graphics).
@@ -2537,7 +2692,7 @@ impl Renderer {
         let afeat = wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
         let ok = samples == 4 || samples == 1 || (adapter.features().contains(afeat) && [HDR, AMB, DEPTH].iter().all(|f| adapter.get_texture_format_features(*f).flags.sample_count_supported(samples)));
         MSAA_N.store(if ok { samples } else { 4 }, std::sync::atomic::Ordering::Relaxed);
-        let required_features = if msaa() != 4 && msaa() != 1 { afeat } else { wgpu::Features::empty() } | crate::gputime::GpuTimer::features(&adapter) | crate::gputime::FrameClock::features(&adapter);
+        let required_features = if msaa() != 4 && msaa() != 1 { afeat } else { wgpu::Features::empty() } | crate::gputime::GpuTimer::features(&adapter) | crate::gputime::FrameClock::features(&adapter) | (adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC);
         log::info!("MSAA {}x", msaa());
         let al = adapter.limits();
         if al.max_texture_dimension_2d < 8192
@@ -2561,6 +2716,8 @@ impl Renderer {
             max_storage_buffers_per_shader_stage: al.max_storage_buffers_per_shader_stage.max(defaults.max_storage_buffers_per_shader_stage).min(16),
             max_storage_textures_per_shader_stage: al.max_storage_textures_per_shader_stage.max(defaults.max_storage_textures_per_shader_stage).min(8),
             max_samplers_per_shader_stage: al.max_samplers_per_shader_stage.max(defaults.max_samplers_per_shader_stage).min(32),
+            // (the FlightGear models' pictures: every GPU has 256)
+            max_texture_array_layers: al.max_texture_array_layers.clamp(defaults.max_texture_array_layers, 512),
             ..defaults
         };
         // AMD's FSR 4 runtime needs extensions wgpu does not turn on (fsr4.rs):
@@ -3632,11 +3789,12 @@ impl Renderer {
             (p_march, p_up)
         };
         crate::progress::step("shaders-done");
+        let spare_gen = info.backend == wgpu::Backend::Dx12;
         let obj_gen_rx = {
             let (tx, rx) = crossbeam_channel::bounded(2);
             let (d, l0, l_obj, l_casc, l_glass, m) = (d.clone(), l0.clone(), l_obj.clone(), l_casc.clone(), l_glass.clone(), m_obj.clone());
             // (the two that draw the aircraft, then its shadows and glass)
-            let mut job = CompileJob::queue(5);
+            let mut job = CompileJob::queue(if spare_gen { 3 } else { 5 });
             // (a roomy stack, as for `want_obj_kind`)
             let spawned = std::thread::Builder::new().name("obj pipelines".into()).stack_size(16 << 20).spawn(move || {
                 // After the kind flown has its own set (it draws the aircraft),
@@ -3646,28 +3804,35 @@ impl Renderer {
                 while FAST_STATE.load(Relaxed) == 1 || (FAST_STATE.load(Relaxed) == 0 && t.elapsed().as_secs() < 15) {
                     std::thread::sleep(std::time::Duration::from_millis(100));
                 }
-                let t = std::time::Instant::now();
-                let draw = {
-                    let _big = BIG_COMPILE.lock().unwrap_or_else(|e| e.into_inner());
-                    job.begin();
-                    obj_generic_draw(&d, &l0, &l_obj, &l_casc, &m, &mut job)
-                };
-                log::info!("aircraft draw pipelines ready in {:.1} s", t.elapsed().as_secs_f64());
-                if tx.send(ObjGenMsg::Draw(draw.0, draw.1)).is_err() {
-                    return;
+                let rest_first = spare_gen || FAST_STATE.load(Relaxed) == 2;
+                for rest in [rest_first, !rest_first] {
+                    if spare_gen && !rest {
+                        while !NEED_GEN.load(Relaxed) {
+                            std::thread::sleep(std::time::Duration::from_millis(250));
+                        }
+                        job = CompileJob::queue(2);
+                    }
+                    // (the lock let go between the two, so a specialised set asked
+                    // for meanwhile is not kept waiting behind them)
+                    while FAST_STATE.load(Relaxed) == 1 {
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
+                    let t = std::time::Instant::now();
+                    let made = {
+                        let _big = BIG_COMPILE.lock().unwrap_or_else(|e| e.into_inner());
+                        job.begin();
+                        if rest {
+                            ObjGenMsg::Rest(obj_generic_rest(&d, &l0, &l_obj, &l_casc, &l_glass, &m, &mut job))
+                        } else {
+                            let (obj, solid) = obj_generic_draw(&d, &l0, &l_obj, &l_casc, &m, &mut job);
+                            ObjGenMsg::Draw(obj, solid)
+                        }
+                    };
+                    log::info!("aircraft {} pipelines ready in {:.1} s", if rest { "shadow and window" } else { "draw" }, t.elapsed().as_secs_f64());
+                    if tx.send(made).is_err() {
+                        return;
+                    }
                 }
-                // (the lock let go between the two, so a specialised set asked
-                // for meanwhile is not kept waiting behind the shadows)
-                while FAST_STATE.load(Relaxed) == 1 {
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-                }
-                let rest = {
-                    let _big = BIG_COMPILE.lock().unwrap_or_else(|e| e.into_inner());
-                    job.begin();
-                    obj_generic_rest(&d, &l0, &l_obj, &l_casc, &l_glass, &m, &mut job)
-                };
-                log::info!("aircraft pipelines ready in {:.1} s", t.elapsed().as_secs_f64());
-                let _ = tx.send(ObjGenMsg::Rest(rest));
             });
             if let Err(e) = spawned {
                 log::error!("aircraft pipeline thread: {e}");
@@ -3708,6 +3873,7 @@ impl Renderer {
         let (inst_buf, fall_buf) = (dynbuf("instances", MAX_INST as u64 * 80), dynbuf("loose trees", MAX_FALL as u64 * 36));
         let near_buf = dynbuf("near trees", MAX_NEAR as u64 * 36);
         let scenery_buf = dynbuf("scenery instances", MAX_SCENERY as u64 * 80);
+        let fg_buf = dynbuf("FlightGear scenery instances", MAX_FG as u64 * 80);
         let people_buf = dynbuf("people instances", MAX_PEOPLE as u64 * 80);
         let wires_buf = dynbuf("wire spans", MAX_WIRES as u64 * 48);
         let dyn_lights = dynbuf("aircraft lights", MAX_DYN_LIGHTS as u64 * 40);
@@ -4032,12 +4198,12 @@ impl Renderer {
             vr_globe_eye: None,
             p_rain, p_veil, p_bolt, bolt_buf, p_contrails, bg_contrails, contrail_nodes, contrail_segs, p_smoke, bg_smoke, smoke_buf, p_nuke_march, p_nuke_up, l_nuke_up, bg_nuke, nuke_buf, p_tree, p_tree_near, imp, p_tree_shadow, p_tree_shadow_fixed, p_card, near_buf, p_inst, p_inst_shadow, inst_buf, fall_buf, tree_lib: None, inst_lib: None,
             p_scenery, p_scenery_shadow, l_scenery, scenery_buf, scenery_lib: None, bg_scenery: None,
-            people_buf, people_lib: None, bg_people: None, p_wires, wires_buf,
+            people_buf, people_lib: None, bg_people: None, fg_buf, fg_lib: None, bg_fg: None, p_wires, wires_buf,
             gpu_timer: crate::gputime::GpuTimer::new(&device, &queue),
             frame_clock: crate::gputime::FrameClock::new(&device, &queue),
             globals_ub, bg0, bg0_pre, bg0_shadow, lut_sky, shadow, shadow_res: SHADOW_RES, bg0_src, scale: 1.0, ao: true, cloud_step: 1.0, l_tile, l_build, l_comp_cls, l_comp_main, l_comp_edge, l_comp_globe, l_hiz, ap_l, ap_t, cloud_refl, bg_atmlut, bg_comp_sky, p_hiz_build, p_ap_build, p_sky_build, p_cloud_refl, p_cloud_refl_plain, l_cloud, l_cloud_storm, l_cloud_rain, l_cloud_apply, l_cloud_temporal, l_post, l_pdraw, l_glass,
             tile_ub, l_photo, photo_ub, p_photo, p_photo_mask, p_photo_shadow, p_photo_shadow_fast, l_skin, p_skin, skin_slots, p_water_top, p_lamp_top, photo_mask, photo_mask_dirty: true, photo_mask_big: false, shadow_all: shadow_all.clone(), light_cover, light_cover_view, glow_tex, gclouds_tex, snow_tex, snow_track_tex, build_ub, obj_ub, bg_obj, l_obj, paint_ub, font_ub, tile_ibuf, tile_nidx: ix.len() as u32,
-            p_sky, p_terrain, p_terrain_far, p_terrain_water, p_terrain_tess, p_terrain_cells, p_terrain_photo, p_terrain_tess_photo, p_terrain_cells_photo, tess_ibuf, tess_idx, tess_buf, tess_cap, cell_ibuf, p_build, p_build_whole, p_build_shadow, obj_gen: None, obj_gen_rx: Some(obj_gen_rx), wait_objs: false, obj_wait: None, obj_src, pl_obj, obj_fast: None, obj_fast_rx: None, p_comp_cls, p_comp_sky, p_comp_opaque, p_comp_glass, p_comp_water, p_comp_edge, p_composite, p_composite_edge, p_cloud, p_cloud_plain, p_cloud_classify, p_cloud_plain_cls, p_cloud_storm_cls, p_cloud_rain, p_cloud_apply, p_cloud_temporal, p_particles, p_taa, p_psim, p_down, p_up, p_final, p_final_taa, p_blit,
+            p_sky, p_terrain, p_terrain_far, p_terrain_water, p_terrain_tess, p_terrain_cells, p_terrain_photo, p_terrain_tess_photo, p_terrain_cells_photo, tess_ibuf, tess_idx, tess_buf, tess_cap, cell_ibuf, p_build, p_build_whole, p_build_shadow, obj_gen: None, obj_rest: None, obj_gen_rx: Some(obj_gen_rx), wait_objs: false, obj_wait: None, obj_src, pl_obj, obj_fast: None, obj_fast_rx: None, spare_gen, obj_own: Default::default(), obj_own_rx: None, p_comp_cls, p_comp_sky, p_comp_opaque, p_comp_glass, p_comp_water, p_comp_edge, p_composite, p_composite_edge, p_cloud, p_cloud_plain, p_cloud_classify, p_cloud_plain_cls, p_cloud_storm_cls, p_cloud_rain, p_cloud_apply, p_cloud_temporal, p_particles, p_taa, p_psim, p_down, p_up, p_final, p_final_taa, p_blit,
             psim_ub, pbuf, bg_psim, phead: 0, p_vol, bg_vol_a, bg_vol_b, vol_acc, fluid, fluid_t, ocean, wake, shore, p_shore_cover, smoke_until: 0.0, parts_until: 0.0, now: 0.0, black, targets, cloud_flip: 0, cloud_hist_ok: false, clouds: true, cloud_shadows: true, vendor: info.vendor, cshadow, lut_bake, lut_haze: 1.0, taa_flip: 0, taa_hist_ok: false, up, gpu: info.clone(), meshes: Vec::new(), egui, instance, window, gpu_error, device_lost, surface, config,
             #[cfg(any(windows, target_os = "linux"))] xr,
             #[cfg(any(windows, target_os = "linux"))] xr_error,
@@ -4707,13 +4873,15 @@ impl Renderer {
     }
 
     fn mesh_lib<V: Pod>(&self, meshes: &[(Vec<V>, Vec<u32>)]) -> MeshLib {
+        Self::mesh_lib_on(&self.device, meshes)
+    }
+    fn mesh_lib_on<V: Pod>(d: &wgpu::Device, meshes: &[(Vec<V>, Vec<u32>)]) -> MeshLib {
         let (mut v, mut i, mut ranges) = (Vec::new(), Vec::new(), Vec::new());
         for (mv, mi) in meshes {
             ranges.push((i.len() as u32, mi.len() as u32, v.len() as i32));
             v.extend_from_slice(mv);
             i.extend_from_slice(mi);
         }
-        let d = &self.device;
         MeshLib {
             vbuf: d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("mesh lib verts"), contents: bytemuck::cast_slice(&v), usage: wgpu::BufferUsages::VERTEX }),
             ibuf: d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("mesh lib idx"), contents: bytemuck::cast_slice(&i), usage: wgpu::BufferUsages::INDEX }),
@@ -4738,7 +4906,7 @@ impl Renderer {
     /// library (in pack order, as `Pack::mesh_base` counts them), their
     /// materials and texture layers.
     pub fn set_scenery(&mut self, packs: &[crate::scenery::Pack]) {
-        if let Some((lib, bg)) = self.scenery_set(&packs.iter().collect::<Vec<_>>()) {
+        if let Some(SceneryGpu(lib, bg)) = self.scenery_maker().make(&packs.iter().collect::<Vec<_>>()) {
             (self.scenery_lib, self.bg_scenery) = (Some(lib), Some(bg));
         }
     }
@@ -4746,50 +4914,18 @@ impl Renderer {
     /// The people in the balloon baskets (balloons.rs): a pack of their own,
     /// drawn as the scenery is, with its own (larger) pictures.
     pub fn set_people(&mut self, pack: &crate::scenery::Pack) {
-        if let Some((lib, bg)) = self.scenery_set(&[pack]) {
+        if let Some(SceneryGpu(lib, bg)) = self.scenery_maker().make(&[pack]) {
             (self.people_lib, self.bg_people) = (Some(lib), Some(bg));
         }
     }
 
-    fn scenery_set(&self, packs: &[&crate::scenery::Pack]) -> Option<(MeshLib, wgpu::BindGroup)> {
-        let mut meshes = Vec::new();
-        let mut mats: Vec<crate::scenery::SceneryMat> = Vec::new();
-        let size = packs.iter().map(|p| p.tex_size).max().unwrap_or(1).max(1);
-        let (mut base, mut nrm): (Vec<Vec<u8>>, Vec<Vec<u8>>) = (Vec::new(), Vec::new());
-        for p in packs {
-            let (mat0, layer0) = (mats.len() as u32, base.len() as f32);
-            for (b, n) in &p.layers {
-                let fit = |px: &Vec<u8>| if p.tex_size == size { px.clone() } else { image::imageops::resize(&image::RgbaImage::from_raw(p.tex_size, p.tex_size, px.clone()).unwrap(), size, size, image::imageops::FilterType::Triangle).into_raw() };
-                base.push(fit(b));
-                nrm.push(fit(n));
-            }
-            mats.extend(p.mats.iter().map(|m| {
-                let mut m = *m;
-                if m.p[3] >= 0.0 {
-                    m.p[3] += layer0;
-                }
-                m
-            }));
-            for m in &p.meshes {
-                let verts = m.verts.iter().map(|v| crate::scenery::SceneryVertex { mat: v.mat + mat0, ..*v }).collect::<Vec<_>>();
-                meshes.push((verts, m.idx.clone()));
-            }
-        }
-        if meshes.is_empty() {
-            return None;
-        }
-        assert!(mats.len() <= SC_MATS, "scenery: {} materials, the shader holds {SC_MATS}", mats.len());
-        if base.is_empty() {
-            base.push(vec![255; (size * size * 4) as usize]);
-            nrm.push([128u8, 128, 200, 0].repeat((size * size) as usize));
-        }
-        mats.resize(SC_MATS, crate::scenery::SceneryMat::zeroed());
-        let d = &self.device;
-        let ub = d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("scenery materials"), contents: bytemuck::cast_slice(&mats), usage: wgpu::BufferUsages::UNIFORM });
-        let tb = layer_texture(d, &self.queue, "scenery base", size, &base, wgpu::TextureFormat::Rgba8UnormSrgb);
-        let tn = layer_texture(d, &self.queue, "scenery normal", size, &nrm, wgpu::TextureFormat::Rgba8Unorm);
-        let bg = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("scenery"), layout: &self.l_scenery, entries: &[buf_res(0, &ub, SC_MATS as u64 * 64), tex_res(1, &tb), tex_res(2, &tn)] });
-        Some((self.mesh_lib(&meshes), bg))
+    /// The FlightGear scenery's models (fgscenery.rs), a pack of their own too.
+    pub fn set_fg(&mut self, set: Option<SceneryGpu>) {
+        (self.fg_lib, self.bg_fg) = set.map(|SceneryGpu(lib, bg)| (lib, bg)).unzip();
+    }
+
+    pub fn scenery_maker(&self) -> SceneryMaker {
+        SceneryMaker { device: self.device.clone(), queue: self.queue.clone(), layout: self.l_scenery.clone() }
     }
 
     /// The paint of the aircraft being flown (none: `None`): only its pictures are on the GPU.
@@ -4830,7 +4966,9 @@ impl Renderer {
     /// until it is ready the generic pipelines draw everything.
     fn want_obj_kind(&mut self, kind: u32) {
         if let Some((k, rx)) = &self.obj_fast_rx {
-            if let Ok(f) = rx.try_recv() {
+            // (a screenshot waits for it, where the generic set is not on its way)
+            let got = if self.wait_objs && self.spare_gen && *k == kind { rx.recv().ok() } else { rx.try_recv().ok() };
+            if let Some(f) = got {
                 self.obj_fast = Some(f);
                 self.obj_fast_rx = None;
             } else if *k == kind {
@@ -4877,11 +5015,58 @@ impl Renderer {
             FAST_STATE.store(2, Relaxed);
         }
     }
+    /// Where the generic set is spared: ask for the whole shader of each kind in
+    /// sight, one at a time, the one flown (`flown`) first.
+    fn want_obj_own(&mut self, flown: u32, objs: &[DrawObj]) {
+        // (that of the one flown draws its displays: nothing is left for this)
+        let have = |s: &Self, k: u32| k >= 99 || s.obj_own.contains_key(&k) || k == flown && OWN_DISPLAYS.contains(&k);
+        loop {
+            if let Some((k, rx)) = &self.obj_own_rx {
+                let got = if self.wait_objs { rx.recv().map_err(|_| crossbeam_channel::TryRecvError::Disconnected) } else { rx.try_recv() };
+                match got {
+                    Ok(p) => {
+                        self.obj_own.insert(*k, p);
+                    }
+                    Err(crossbeam_channel::TryRecvError::Empty) => return,
+                    Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                        log::error!("the shader of aircraft kind {k} could not be built");
+                        // (the generic set does without it)
+                        NEED_GEN.store(true, std::sync::atomic::Ordering::Relaxed);
+                        self.spare_gen = false;
+                        self.obj_own_rx = None;
+                        return;
+                    }
+                }
+                self.obj_own_rx = None;
+            }
+            // (the one flown is to be seen first)
+            if flown < 99 && self.obj_fast.as_ref().is_none_or(|f| f.kind != flown) {
+                return;
+            }
+            let near = objs.iter().filter(|o| !o.glass).map(|o| o.glow[1].round().max(0.0) as u32);
+            let Some(kind) = std::iter::once(flown).chain(near).find(|&k| !have(self, k)) else { return };
+            let (tx, rx) = crossbeam_channel::bounded(1);
+            let (d, src, pl) = (self.device.clone(), self.obj_src.clone(), self.pl_obj.clone());
+            let mut job = CompileJob::queue(1);
+            // (a failed spawn drops `tx`: seen above the next time)
+            let _ = std::thread::Builder::new().name("obj own shader".into()).stack_size(16 << 20).spawn(move || {
+                let _big = BIG_COMPILE.lock().unwrap_or_else(|e| e.into_inner());
+                job.begin();
+                let t = std::time::Instant::now();
+                let m = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("plane own"), source: wgpu::ShaderSource::Wgsl(specialise_whole(&src, kind).into()) });
+                let p = obj_pipeline(&d, &pl, &m, ObjPass::Cut);
+                job.step();
+                log::info!("aircraft whole shader for kind {kind} ready in {:.1} s", t.elapsed().as_secs_f64());
+                let _ = tx.send(p);
+            });
+            self.obj_own_rx = Some((kind, rx));
+        }
+    }
     /// Whether the aircraft `kind` (of the first object drawn, if any) can be
     /// drawn yet, and if not how far its pipelines are (`aircraft_prep`).
     fn update_obj_wait(&mut self, kind: Option<u32>) {
         use std::sync::atomic::Ordering::Relaxed;
-        let drawn = kind.is_none_or(|k| self.obj_gen.is_some() || self.obj_fast.as_ref().is_some_and(|f| f.kind == k));
+        let drawn = kind.is_none_or(|k| self.obj_gen.is_some() || self.obj_own.contains_key(&k) || self.obj_fast.as_ref().is_some_and(|f| f.kind == k));
         if drawn {
             self.obj_wait = None;
             return;
@@ -5310,15 +5495,22 @@ impl Renderer {
         if let Some(k) = kind {
             self.want_obj_kind(k);
         }
+        if self.spare_gen {
+            if f.objs.iter().any(|o| !o.glass && o.glow[1].round() >= 99.0) {
+                NEED_GEN.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            self.want_obj_own(kind.unwrap_or(99), &f.objs);
+        }
         while let Some(rx) = &self.obj_gen_rx {
-            let got = if self.wait_objs { rx.recv().map_err(|_| crossbeam_channel::TryRecvError::Disconnected) } else { rx.try_recv() };
+            // (a screenshot waits for all that is on its way)
+            let coming = self.obj_rest.is_none() || !self.spare_gen || NEED_GEN.load(std::sync::atomic::Ordering::Relaxed);
+            let got = if self.wait_objs && coming { rx.recv().map_err(|_| crossbeam_channel::TryRecvError::Disconnected) } else { rx.try_recv() };
             match got {
-                Ok(ObjGenMsg::Draw(obj, solid)) => self.obj_gen = Some(ObjGeneric { obj, solid, rest: None }),
+                // (the thread is done once it has sent both, in either order)
+                Err(crossbeam_channel::TryRecvError::Disconnected) if self.obj_gen.is_some() && self.obj_rest.is_some() => self.obj_gen_rx = None,
+                Ok(ObjGenMsg::Draw(obj, solid)) => self.obj_gen = Some(ObjGeneric { obj, solid }),
                 Ok(ObjGenMsg::Rest(r)) => {
-                    if let Some(g) = &mut self.obj_gen {
-                        g.rest = Some(r);
-                    }
-                    self.obj_gen_rx = None;
+                    self.obj_rest = Some(r);
                 }
                 Err(crossbeam_channel::TryRecvError::Empty) => break,
                 Err(crossbeam_channel::TryRecvError::Disconnected) => {
@@ -5605,6 +5797,17 @@ impl Renderer {
             }
             q.write_buffer(&self.people_buf, 0, bytemuck::cast_slice(&data));
             people_ranges = ranges;
+        }
+        let mut fg_ranges = Vec::new();
+        if let Some(lib) = &self.fg_lib {
+            let n = f.fg.len().min(MAX_FG);
+            let (order, ranges) = group(lib.ranges.len(), &mut f.fg.iter().take(n).map(|i| i.0));
+            let mut data = vec![Inst::zeroed(); n];
+            for (k, (_, inst)) in f.fg.iter().take(n).enumerate() {
+                data[order[k] as usize] = *inst;
+            }
+            q.write_buffer(&self.fg_buf, 0, bytemuck::cast_slice(&data));
+            fg_ranges = ranges;
         }
         let n_wires = f.wires.len().min(MAX_WIRES) as u32;
         if n_wires > 0 {
@@ -6027,6 +6230,19 @@ impl Renderer {
                     }
                 }
             }
+            if let (Some(lib), Some(bg)) = (self.fg_lib.as_ref().filter(|_| part & 2 != 0 && !fg_ranges.is_empty()), self.bg_fg.as_ref()) {
+                rp.set_pipeline(if shadow { &self.p_scenery_shadow } else { &self.p_scenery });
+                rp.set_bind_group(1, bg, &[]);
+                rp.set_vertex_buffer(0, lib.vbuf.slice(..));
+                rp.set_vertex_buffer(1, self.fg_buf.slice(..));
+                rp.set_index_buffer(lib.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                for (k, r) in fg_ranges.iter().enumerate() {
+                    if r.1 > r.0 {
+                        let (first, count, base) = lib.ranges[k];
+                        rp.draw_indexed(first..first + count, base, r.0..r.1);
+                    }
+                }
+            }
             // (No shadows for wires: a few centimetres across.)
             if part & 2 != 0 && !shadow && n_wires > 0 {
                 rp.set_pipeline(&self.p_wires);
@@ -6057,28 +6273,33 @@ impl Renderer {
                     rmark(rp, "view.aircraft_prepass");
                 }
             }
-            // pipeline set last: 0 generic solid, 1 generic cut, 2 fast solid, 3 fast cut.
-            let mut cur: Option<u8> = None;
+            // pipeline set last: 0 generic solid, 1 generic cut, 2 fast solid, 3 fast cut, from 4 the kind's whole shader.
+            let mut cur: Option<u32> = None;
             // (until the generic pipelines are built, only what the fast ones draw)
             let generic = self.obj_gen.as_ref();
-            let rest = generic.and_then(|g| g.rest.as_ref());
+            let rest = self.obj_rest.as_ref();
             for (i, o) in f.objs.iter().take(if part & 1 == 0 { 0 } else { n_objs }).enumerate() {
                 if o.glass || if shadow { o.cast & bit == 0 } else { false } {
                     continue;
                 }
                 let is_fast = fast.is_some_and(|fp| fp.kind == o.glow[1].round() as u32);
-                let ready = if shadow { rest.is_some() } else { generic.is_some() || is_fast };
+                let kind = o.glow[1].round().max(0.0) as u32;
+                let own_set = self.obj_own.get(&kind).filter(|_| !shadow);
+                let ready = if shadow { rest.is_some() } else { generic.is_some() || own_set.is_some() || is_fast };
                 if !ready {
                     continue;
                 }
                 let m = &self.meshes[o.mesh];
-                let mut set = |rp: &mut wgpu::RenderPass, want: u8| {
+                // (what neither the lean shader nor the kind's whole one draws)
+                let full = if own_set.is_some() { 4 + kind } else { o.cut as u32 };
+                let mut set = |rp: &mut wgpu::RenderPass, want: u32| {
                     if cur != Some(want) {
                         rp.set_pipeline(match (shadow, want) {
                             (true, 1) => &rest.expect("generic").shadow,
                             (true, _) => &rest.expect("generic").shadow_solid,
                             (false, 1) => &generic.expect("generic").obj,
                             (false, 0) => &generic.expect("generic").solid,
+                            (false, 4..) => own_set.expect("own"),
                             (false, 3) => &fast.expect("fast").cut,
                             (false, _) => &fast.expect("fast").solid,
                         });
@@ -6096,15 +6317,15 @@ impl Renderer {
                 if is_fast {
                     let own = if fast.is_some_and(|fp| fp.own_displays) { m.n_idx } else { m.n_main };
                     if own > 0 {
-                        set(rp, 2 + o.cut as u8);
+                        set(rp, 2 + o.cut as u32);
                         rp.draw_indexed(0..own, 0, 0..1);
                     }
-                    if own < m.n_idx && generic.is_some() {
-                        set(rp, o.cut as u8);
+                    if own < m.n_idx && (own_set.is_some() || generic.is_some()) {
+                        set(rp, full);
                         rp.draw_indexed(own..m.n_idx, 0, 0..1);
                     }
                 } else {
-                    set(rp, o.cut as u8);
+                    set(rp, full);
                     rp.draw_indexed(0..m.n_idx, 0, 0..1);
                 }
             }
@@ -6295,7 +6516,7 @@ impl Renderer {
         {
             // The aircraft's own fine shadow map.
             let mut rp = enc.begin_render_pass(&pass_desc(&[], Some(depth_att(&self.shadow[PLANE_LAYER], 1.0))));
-            if let (true, Some(generic)) = (f.g.pshadow[3] > 0.0, self.obj_gen.as_ref().and_then(|g| g.rest.as_ref())) {
+            if let (true, Some(generic)) = (f.g.pshadow[3] > 0.0, self.obj_rest.as_ref()) {
                 // (its share of the layer: Renderer::plane_shadow_res, or half
                 // of it from the seat, which leaves room for the cockpit's own)
                 let r = (f.g.pshadow[2] * self.shadow_res as f32).round();
@@ -6760,7 +6981,7 @@ impl Renderer {
         // the windows on screen, and the part of the frame they cover.
         let (w, h) = (t.hdr_tex.width(), t.hdr_tex.height());
         let (glass_on, glass_box) = self.glass_cover(&f, n_objs, w, h);
-        if let (true, Some(generic)) = (glass_on.iter().any(|&on| on), self.obj_gen.as_ref().and_then(|g| g.rest.as_ref())) {
+        if let (true, Some(generic)) = (glass_on.iter().any(|&on| on), self.obj_rest.as_ref()) {
             // The windows bend what is seen through them, so they read the
             // scene from a copy. The depth stays read-only: it is sampled too.
             let [x0, y0, x1, y1] = glass_box;

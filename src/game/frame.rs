@@ -427,6 +427,13 @@ impl Game {
                         imp = Some(plane::Impact { pos: at, vel: self.plane.vel, water: false, ground_h: geo::pos_to_lla(at).2, building: None });
                     }
                 }
+                // Into one of FlightGear's models, the same way. (Not when taxiing:
+                // a stand of ours may lie under a terminal of theirs.)
+                if imp.is_none() && self.mode == Mode::Fly && !self.crashed && self.plane.vel.length() > 15.0
+                    && let Some(at) = fgscenery::set().and_then(|s| s.hit(self.plane.pos, self.plane.rot, self.plane.vel * h, &self.spec.hard, &self.world))
+                {
+                    imp = Some(plane::Impact { pos: at, vel: self.plane.vel, water: false, ground_h: geo::pos_to_lla(at).2, building: None });
+                }
                 if self.flight.is_some() {
                     let s = self.log_sample();
                     let events = self.flight.as_mut().map(|f| f.step(s, h)).unwrap_or_default();
@@ -1363,6 +1370,15 @@ impl Game {
         let frustum = world::Frustum::new(DMat4::from_cols_array(&vp.to_cols_array().map(|v| v as f64)));
         crate::gputime::cpu("weather.lightning+rain");
         self.world.set_all_round(face_view.is_some());
+        // FlightGear's landmarks, if the player wants them.
+        let fg_on = (self.gfx.fg_scenery || fgscenery::asked()) && !in_menu;
+        if fg_on && self.fg_stream.is_none() {
+            self.fg_stream = Some(fgscenery::Stream::new(&self.r, fetch::Fetcher::new(self.src.fetch.root.clone(), self.src.fetch.offline)));
+        }
+        if let Some(s) = &mut self.fg_stream {
+            let changed = s.step(&mut self.r, fg_on.then_some(cam));
+            self.world.remake_buildings(&changed);
+        }
         self.world.update(&self.r, cam, &frustum);
         crate::gputime::cpu("world.stream_terrain+buildings");
         let focus_abs = if in_menu { cam } else if self.crashed { self.crash.as_ref().unwrap().site } else { self.plane.pos };
@@ -2009,6 +2025,7 @@ impl Game {
         let mut insts = Vec::new();
         let mut scenery = Vec::new();
         let mut people = Vec::new();
+        let mut fg = Vec::new();
         let mut wires = Vec::new();
         let mut fall = Vec::new();
         let mut air_lights = if no_aircraft() { Vec::new() } else { own_lights };
@@ -2060,6 +2077,7 @@ impl Game {
             self.harvest_instances(cam, sun_up, &mut insts, &mut air_lights, &mut g.harvest);
             crate::gputime::cpu("harvest.instances");
             self.n_scenery = scenery.len();
+            fgscenery::instances(cam, self.time, &self.world, &mut fg, &mut air_lights);
             // The apron floodlights are on from dusk to dawn.
             let on = 1.0 - ((sun_up as f32 + 0.08) / 0.18).clamp(0.0, 1.0);
             if on > 0.0 || !self.stadium_floods.is_empty() {
@@ -2281,7 +2299,7 @@ impl Game {
         let rain_drops = if in_menu || (self.cam_rain < 0.002 && self.cam_blow < 0.01) { 0 } else { render::RAIN_DROPS };
         crate::gputime::cpu("shore+fields+misc");
         let nuke_u = if in_menu { nuke::NukeUniform::default() } else { self.nukes.uniform(cam) };
-        self.r.render(Frame { rain_drops, bolts, contrails: &self.contrail_draw, smoke: &self.smoke_draw, nuke: nuke_u, wake: if in_menu { None } else { self.boats.wake.frame() }, g, tiles, tess, details, photo, skins, skin_slots, fields, lights: air_lights, objs, insts, scenery, people, wires, fall, near, casc_vp, casc_skip, shore: sf.step, shore_c, shore_tiles, grass, psim, sim_steps: dt > 0.0, fluid, ocean: self.world.water_in_view().then(|| self.world.ocean.uniform()), egui: Some(ui), shot, grab, cover, glow: glow_px, snow: snow_px, snow_tracks: snow_tr_uploads, xr_base, vr_orbs, vr_overlay, vr_globe, vr_vignette });
+        self.r.render(Frame { rain_drops, bolts, contrails: &self.contrail_draw, smoke: &self.smoke_draw, nuke: nuke_u, wake: if in_menu { None } else { self.boats.wake.frame() }, g, tiles, tess, details, photo, skins, skin_slots, fields, lights: air_lights, objs, insts, scenery, people, fg, wires, fall, near, casc_vp, casc_skip, shore: sf.step, shore_c, shore_tiles, grass, psim, sim_steps: dt > 0.0, fluid, ocean: self.world.water_in_view().then(|| self.world.ocean.uniform()), egui: Some(ui), shot, grab, cover, glow: glow_px, snow: snow_px, snow_tracks: snow_tr_uploads, xr_base, vr_orbs, vr_overlay, vr_globe, vr_vignette });
         self.finish_mcp_shots();
         if self.video.is_some() {
             self.video_after();

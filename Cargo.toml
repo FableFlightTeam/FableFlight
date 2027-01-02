@@ -60,6 +60,8 @@ zip = { version = "9.6.0", default-features = false, features = ["deflate"] }
 ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "load-dynamic"] }
 # Ogg Vorbis decoding for the menu music (src/audio/music.rs); pure Rust.
 lewton = "0.10.2"
+# Block compression of the FlightGear models' textures (render.rs); pure Rust, MIT.
+texpresso = "2.0.2"
 # the approach trainer's plates (plateview.rs): FAA PDFs drawn to a texture.
 # Pure Rust, forbids unsafe code, MIT or Apache-2.0; behind the plates feature.
 hayro = { version = "0.10.0", optional = true }
@@ -71,7 +73,7 @@ hayro = { version = "0.10.0", optional = true }
 # compiler choice (Auto) uses the built-in DXC when it is there. x86-64 MSVC only.
 [target.'cfg(windows)'.dependencies]
 wgpu = { version = "30", features = ["static-dxc"] }
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Direct3D12", "Win32_Graphics_Dxgi"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Direct3D12", "Win32_Graphics_Dxgi", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis"] }
 
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 # opens Feral GameMode's client library (gamemode.rs, Linux) and AMD's FSR 4

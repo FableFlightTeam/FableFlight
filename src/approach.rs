@@ -17,6 +17,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn gates_ahead_only_and_fading() {
+        assert_eq!(gates(100.0).1, 0, "past the last one");
+        assert_eq!(gates(260.0), (250.0, 1));
+        assert_eq!(gates(1_300.0), (1_250.0, 3));
+        assert_eq!(gates(17_000.0), (10_250.0, GATES_SHOWN), "from far out, the outermost");
+        assert!((1..GATES_SHOWN).all(|i| gate_alpha(i) < gate_alpha(i - 1)) && gate_alpha(GATES_SHOWN - 1) > 20);
+    }
+
+    #[test]
     fn arrival_gates_extend_before_threshold_and_follow_three_degree_slope() {
         let guide = Guide {
             name: "TEST 09".into(), threshold: DVec3::X * (geo::R + 100.0),
@@ -29,6 +38,28 @@ mod tests {
             assert!((height - (distance + guide.aim) * 3.0_f64.to_radians().tan()).abs() < 1e-6);
         }
     }
+}
+
+/// The gates stand this far apart, the last one `GATE_LAST` before the threshold (m).
+const GATE_STEP: f64 = 500.0;
+const GATE_LAST: f64 = 250.0;
+/// The most there are, and how many of them are drawn at once.
+const GATES: u32 = 21;
+const GATES_SHOWN: u32 = 6;
+
+/// The gates still ahead, `along` m before the threshold: how far before it the
+/// next one stands, and how many to draw from there on.
+fn gates(along: f64) -> (f64, u32) {
+    if along < GATE_LAST {
+        return (GATE_LAST, 0);
+    }
+    let k = (((along - GATE_LAST) / GATE_STEP) as u32).min(GATES - 1);
+    (GATE_LAST + k as f64 * GATE_STEP, (k + 1).min(GATES_SHOWN))
+}
+
+/// How solid the `i`th gate ahead is drawn.
+fn gate_alpha(i: u32) -> u8 {
+    (210.0 * 0.68f64.powi(i as i32)) as u8
 }
 
 impl Guide {
@@ -62,15 +93,18 @@ impl Guide {
             Some(Pos2::new(screen.left() + (c.x / c.w * 0.5 + 0.5) * screen.width(), screen.top() + (0.5 - c.y / c.w * 0.5) * screen.height()))
         };
         let right = self.direction.cross(self.up).normalize();
-        for i in (0..=20).rev() {
-            let distance = 250.0 + i as f64 * 500.0;
+        // The next gate is the clearest and the ones after it fade: all of them
+        // alike hid the runway behind a stack of rectangles.
+        let (next, count) = gates(along);
+        for i in (0..count).rev() {
+            let distance = next - i as f64 * GATE_STEP;
             let center = self.center(distance);
             let half_width = self.width + distance * 0.012;
             let half_height = 12.0 + distance * 0.004;
             let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
                 .map(|(x, y)| project(center + right * x * half_width + self.up * y * half_height));
             let [Some(a), Some(b), Some(c), Some(d)] = corners else { continue; };
-            let color = Color32::from_rgba_unmultiplied(255, 145, 50, 190);
+            let color = Color32::from_rgba_unmultiplied(255, 145, 50, gate_alpha(i));
             painter.add(egui::Shape::closed_line(vec![a, b, c, d], Stroke::new(1.5, color)));
         }
         if let Some(at) = project(self.center(250.0)) {

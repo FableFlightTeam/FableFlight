@@ -26,6 +26,7 @@ https://github.com/user-attachments/assets/4f8833da-13c0-4d20-a50b-c0acf2d88df1
 * **Fly anywhere.** Every airport on Earth, with real navaids and radio frequencies.
 * **A living sky.** Live weather and real air traffic around you.
 * **A detailed world.** Power lines, wind turbines, chimneys and ships placed from OpenStreetMap.
+* **Landmarks from FlightGear.** Terminals, towers and monuments downloaded where you fly, lit at night; off by default ([docs](docs/fg-scenery.md)).
 * **Hands on cockpits.** Click, hold or scroll any switch, lever or knob.
 * **Real systems.** Engine start, flaps, gear, reversers, afterburners and a full autopilot.
 * **Helicopters.** The Airbus H145, with a blade element rotor, FADEC turbines, an AFCS, the Helionix cockpit, rotor damage and its own sound, and the Bell UH-1H Huey, with its teetering two-bladed rotor, steam gauges, a start by hand and its wop-wop ([docs](docs/helicopters.md)).

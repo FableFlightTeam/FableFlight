@@ -55,6 +55,9 @@ mod framegen;
 mod fsr3;
 mod fsr4;
 mod fgmodel;
+mod dns;
+mod fgscenery;
+mod fgsync;
 mod flightplan;
 mod flightsave;
 mod navdata;
@@ -954,6 +957,8 @@ struct Game {
     birds_level: Option<graphics::Level>,
     /// adaptive-LOD contrail simulation and reusable GPU draw buffer (contrails.rs)
     contrails: contrails::Contrails,
+    /// FlightGear's landmarks, once switched on
+    fg_stream: Option<fgscenery::Stream>,
     contrail_draw: contrails::DrawData,
     /// bird instances drawn last frame (the fps log)
     bird_insts: usize,

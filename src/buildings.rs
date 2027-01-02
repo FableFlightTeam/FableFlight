@@ -2229,7 +2229,14 @@ pub fn build(src: &Sources, id: TileId) -> Result<BuildingData> {
     // ground (an arcade or a bridge building over the street) are left alone.
     let street = crate::roads::surface_mask(&vt, ext, cx.unit_m);
     // Where a hand-made scenery pack has the buildings (scenery.rs), OSM's give way.
+    let fg = crate::fgscenery::set();
     let near_pack = crate::scenery::packs().iter().any(|p| p.local_of(cx.lat, cx.lon).length() < 8_000.0);
+    // (and where a FlightGear model stands over one, or beside its double, fgscenery.rs)
+    let in_fg = fg.as_ref().map_or(Vec::new(), |s| {
+        let at = |p: &[f32; 2]| id.lat_lon((p[0] / ext) as f64, (p[1] / ext) as f64);
+        let rings: Vec<Vec<(f64, f64)>> = vt.buildings.iter().map(|b| b.rings[0].iter().map(at).map(|(la, lo)| (la.to_degrees(), lo.to_degrees())).collect()).collect();
+        s.mask(&rings, &rels.iter().map(|r| r.hi).collect::<Vec<_>>())
+    });
     for bi in order {
         let b = &vt.buildings[bi];
         let on_street = rels[bi].lo < 3.0 && on_road(&street, &b.rings[0], ext);
@@ -2242,6 +2249,7 @@ pub fn build(src: &Sources, id: TileId) -> Result<BuildingData> {
         };
         if !on_street
             && !in_pack
+            && !in_fg.get(bi).is_some_and(|g| *g)
             && let Some(f) = building(&cx, &mut m, &vt.buildings, &rels, bi, &hoods, &landuse)
         {
             footprints.push(f);

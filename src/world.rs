@@ -10,7 +10,7 @@ use crate::weapons::{Target, TargetKey};
 use crate::sources::{Job, JobResult, Loader, DATA_ZOOM, GRID, GV};
 use glam::{DMat4, DVec3, DVec4, Vec3};
 // Fx hashing: these maps are hit many times a frame with small, locally made keys (no untrusted input).
-use rustc_hash::FxHashMap as HashMap;
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::collections::VecDeque;
 
 struct Tile {
@@ -308,6 +308,10 @@ pub struct World {
     mem_cap: Option<usize>,
     /// building tiles that did not fit and the frame to retry them.
     build_retry: HashMap<TileId, u64>,
+    /// building tiles to make again, the old ones drawn meanwhile (`remake_buildings`),
+    /// and those of them being made.
+    remake: HashSet<TileId>,
+    remaking: HashSet<TileId>,
     /// scenery reach while the gpu is short of memory.
     mem_k: f32,
     /// frame mem_k last went down.
@@ -368,7 +372,7 @@ impl Frustum {
 impl World {
     pub fn new(loader: Loader, max_zoom: u8) -> Self {
         let photo = Some(Box::new(crate::tiles3d::Photo::new(loader.src.google.clone(), Some(loader.src.clone()))));
-        Self { photo, flat: None, #[cfg(test)] test_blocks: Vec::new(), flat_surface: crate::gear::Surface::Asphalt, hide_bridge: None, loader, tiles: HashMap::default(), builds: HashMap::default(), frame: 0, in_flight: 0, max_zoom, lod_k: 0.62, reach_k: 1.0, city_k: 1.0, tile_cap: 700, mem_cap: None, build_retry: HashMap::default(), mem_k: 1.0, mem_t: 0, build_budget: u64::MAX, build_k: 1.0, build_t: 0, spare_builds: 12, all_round: false, max_build_jobs: 12, tree_far: 3200.0, tree_imp_k: 1.0, cars: (1.0, 2200.0, 1100.0), buildings_on: true, draw: Vec::new(), draw_shore: Vec::new(), draw_b: Vec::new(), wanted: Vec::new(), in_view: Vec::new(), frustum: None, craters: Vec::new(), tree_dims: Vec::new(), tick: 0, stats: (0, 0, 0), last_update: None, uploads: VecDeque::new(), fields: HashMap::default(), ocean: crate::ocean::Ocean::new() }
+        Self { photo, flat: None, #[cfg(test)] test_blocks: Vec::new(), flat_surface: crate::gear::Surface::Asphalt, hide_bridge: None, loader, tiles: HashMap::default(), builds: HashMap::default(), frame: 0, in_flight: 0, max_zoom, lod_k: 0.62, reach_k: 1.0, city_k: 1.0, tile_cap: 700, mem_cap: None, build_retry: HashMap::default(), remake: HashSet::default(), remaking: HashSet::default(), mem_k: 1.0, mem_t: 0, build_budget: u64::MAX, build_k: 1.0, build_t: 0, spare_builds: 12, all_round: false, max_build_jobs: 12, tree_far: 3200.0, tree_imp_k: 1.0, cars: (1.0, 2200.0, 1100.0), buildings_on: true, draw: Vec::new(), draw_shore: Vec::new(), draw_b: Vec::new(), wanted: Vec::new(), in_view: Vec::new(), frustum: None, craters: Vec::new(), tree_dims: Vec::new(), tick: 0, stats: (0, 0, 0), last_update: None, uploads: VecDeque::new(), fields: HashMap::default(), ocean: crate::ocean::Ocean::new() }
     }
 
     /// Tiles wanted but not yet asked for (at most 28 are on their way at once).
@@ -1204,12 +1208,16 @@ impl World {
                 Ok(JobResult::Buildings(id, res)) => {
                     self.in_flight -= 1;
                     budget -= 3;
+                    if res.is_err() {
+                        self.remaking.remove(&id);
+                    }
                     match res {
                         Ok(bd) => {
                             // The slot stays Loading until the geometry is all on the GPU.
                             bytes += bd.atlas.iter().map(|m| m.len()).sum::<usize>();
                             let Some(gpu) = r.upload_buildings(&bd) else {
                                 // retry later, it would only fail again.
+                                self.remaking.remove(&id);
                                 self.builds.remove(&id);
                                 self.build_retry.insert(id, self.frame + BUILD_RETRY);
                                 continue;
@@ -1365,7 +1373,21 @@ impl World {
         // Building tiles being made or waiting for the GPU: each is some
         // 150-250 MB of memory in a city until uploaded, so only a few at once
         // (`max_build_jobs`); the rest wait their turn in `wanted`.
-        let mut building = self.builds.values().filter(|s| matches!(s, BSlot::Loading)).count();
+        let mut building = self.builds.values().filter(|s| matches!(s, BSlot::Loading)).count() + self.remaking.len();
+        self.remake.retain(|id| self.builds.contains_key(id));
+        // (two at a time: the tiles not there yet matter more)
+        while self.remaking.len() < 2 && building < self.max_build_jobs && self.in_flight < 28 {
+            let dist = |id: &TileId| match self.builds.get(id) { Some(BSlot::Ready(b)) if !self.remaking.contains(id) => Some((b.center - cam).length()), _ => None };
+            let Some((_, id)) = self.remake.iter().filter_map(|id| Some((dist(id)?, *id))).min_by(|a, b| a.0.total_cmp(&b.0)) else { break };
+            self.remake.remove(&id);
+            self.remaking.insert(id);
+            self.in_flight += 1;
+            building += 1;
+            if let Some(ev) = self.loader.submit(1.0, Job::Buildings(id)) {
+                self.drop_loading(ev);
+                break;
+            }
+        }
         let mut sent = vec![false; self.wanted.len()];
         for k in 0..self.wanted.len() {
             if self.in_flight >= 28 {
@@ -1530,6 +1552,19 @@ impl World {
         }
     }
 
+    /// Make the building tiles again that reach into these places (centre,
+    /// radius in m): what stands there has changed (fgscenery.rs).
+    pub fn remake_buildings(&mut self, spots: &[(DVec3, f64)]) {
+        for id in self.builds.keys() {
+            let (la, lo) = id.lat_lon(0.5, 0.5);
+            let (c, r) = (geo::lla_to_pos(la, lo, 0.0), id.width_m());
+            // (the heights of the two differ: a wide margin costs little)
+            if spots.iter().any(|s| (s.0 - c).length() < s.1.min(2_000.0) + r) {
+                self.remake.insert(*id);
+            }
+        }
+    }
+
     fn drop_loading(&mut self, job: Job) {
         self.in_flight = self.in_flight.saturating_sub(1);
         match job {
@@ -1539,6 +1574,9 @@ impl World {
                 _ => {}
             },
             Job::Buildings(id) => {
+                if self.remaking.remove(&id) {
+                    self.remake.insert(id);
+                }
                 if matches!(self.builds.get(&id), Some(BSlot::Loading)) {
                     self.builds.remove(&id);
                 }
@@ -1581,6 +1619,7 @@ impl World {
             let bd = *data;
             let main = bd.cls[0];
             let tall = (0..buildings::HCLASS.len()).find(|&c| main[c] > if c == 0 { 0 } else { main[c - 1] }).map_or(1.0, |c| buildings::HCLASS[c].1);
+            self.remaking.remove(&id);
             let cars = cars::spawn(&bd.net, id.x.wrapping_mul(2246822519) ^ id.y.wrapping_mul(3266489917));
             self.builds.insert(id, BSlot::Ready(Box::new(BTile { center: bd.center, radius: bd.radius, gpu: Some(gpu), footprints: bd.footprints, last_used: self.frame, net: bd.net, cars, parked: bd.parked, trees: bd.trees, tree_var: bd.tree_var, chunks: bd.chunks, under: bd.under, cells: bd.cells, near_idx: bd.near_idx, ax: bd.ax, ay: bd.ay, shown: 0.0, mid_t: 0.0, fine_t: 0.0, tall, chimneys: bd.chimneys, yards: bd.yards })));
         }

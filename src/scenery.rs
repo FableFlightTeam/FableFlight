@@ -59,7 +59,10 @@ pub struct SceneryMat {
     pub p: [f32; 4],
     /// emission colour and strength (lit at night)
     pub emit: [f32; 4],
-    /// transmission (glass), flags (1 glass, 2 alpha cut-out, 4 lit, 8 takes the instance tint), unused
+    /// transmission (glass) or the night picture's layer (flag 16), flags (1 glass,
+    /// 2 alpha cut-out, 4 lit, 8 takes the instance tint, 16 glows at night as its
+    /// picture does, 32 is there at night only), how far the night picture lies
+    /// from the day's (flag 16)
     pub q: [f32; 4],
 }
 

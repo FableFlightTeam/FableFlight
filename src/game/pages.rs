@@ -373,6 +373,10 @@ impl Game {
         if self.mode != Mode::Menu && self.n_scenery > 0 {
             live += "  ·  EBAW: Bron: GRB, DHMV II, Luchtopnamen Digitaal Vlaanderen";
         }
+        if self.mode != Mode::Menu && fgscenery::set().is_some() {
+            live += "  ·  ";
+            live += t!("game.fg_scenery_credit");
+        }
         if self.mode == Mode::Menu && self.gclouds.shown {
             live += t!("game.clouds_live_cloud_maps_matt");
         }
